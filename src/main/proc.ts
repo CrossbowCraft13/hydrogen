@@ -25,6 +25,9 @@ export function killTree(child: ChildProcess) {
   }
 }
 
+/** How many programs Hydrogen has running right now. */
+export function running() { return children.size; }
+
 export function killAll() { for (const c of children) killTree(c); }
 
 /** Spawns without a shell. The caller owns the child; it is still ended when the app quits. */

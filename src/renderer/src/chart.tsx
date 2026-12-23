@@ -5,12 +5,12 @@ export interface Point { date: string; value: number }
 function niceMax(v: number) {
   if (v <= 4) return 4;
   const p = 10 ** Math.floor(Math.log10(v));
-  return [1, 2, 2.5, 5, 10].map((m) => m * p).find((m) => m >= v)!;
+  return [1, 2, 3, 4, 6, 8, 10].map((m) => m * p).find((m) => m >= v)!;
 }
 const label = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
 /** One measure over time: a line, a light fill, and a value for the day under the pointer. */
-export function TrendChart({ name, points, format }: { name: string; points: Point[]; format: (n: number) => string }) {
+export function TrendChart({ name, points, format, height: H = 210 }: { name: string; points: Point[]; format: (n: number) => string; height?: number }) {
   const box = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(800);
   const [at, setAt] = useState<number | null>(null);
@@ -20,7 +20,7 @@ export function TrendChart({ name, points, format }: { name: string; points: Poi
     return () => o.disconnect();
   }, []);
 
-  const H = 210, L = 46, R = 14, T = 14, B = 26;
+  const L = 46, R = 14, T = 14, B = 26;
   const low = Math.min(0, ...points.map((p) => p.value));
   const max = niceMax(Math.max(...points.map((p) => p.value), 1));
   const min = low < 0 ? -niceMax(-low) : 0;
@@ -38,7 +38,7 @@ export function TrendChart({ name, points, format }: { name: string; points: Poi
         onKeyDown={(e) => { const d = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0; if (d) { e.preventDefault(); setAt((a) => Math.max(0, Math.min(points.length - 1, (a ?? points.length - 1) + (a === null ? 0 : d)))); } }}>
         {[min, (min + max) / 2, max].map((v) => <g key={v}><line className="grid" x1={L} x2={w - R} y1={y(v)} y2={y(v)} /><text className="tick" x={L - 8} y={y(v) + 4} textAnchor="end">{format(v)}</text></g>)}
         <path className="area" d={`${line}L${x(points.length - 1)} ${y(0)}L${x(0)} ${y(0)}Z`} />
-        <path className="line" d={line} />
+        <path className="line" key={name} d={line} pathLength="1" />
         {marks.map((i, n) => <text key={n} className="tick" x={x(i)} y={H - 6} textAnchor={n === 0 ? 'start' : n === 2 ? 'end' : 'middle'}>{label(points[i].date)}</text>)}
         {at !== null && <line className="cross" x1={x(at)} x2={x(at)} y1={T} y2={H - B} />}
         <circle className="dot" cx={x(at ?? points.length - 1)} cy={y((shown ?? points[points.length - 1]).value)} r="5" />

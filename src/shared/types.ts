@@ -1,7 +1,9 @@
 export type Mode = 'manual' | 'auto';
 export type Format = 'video' | 'short';
 export type FormatPref = 'auto' | 'video' | 'short' | 'both';
-export type Accent = 'blue' | 'violet' | 'teal' | 'rose' | 'amber' | 'graphite';
+export type Accent = 'blue' | 'violet' | 'teal' | 'rose' | 'amber' | 'graphite' | 'aurora' | 'sunset' | 'ocean' | 'orchid' | 'ember' | 'neon';
+export type Background = 'plain' | 'glow' | 'shapes' | 'dots' | 'neon' | 'aurora' | 'orbits' | 'stars';
+export type View = 'simple' | 'advanced';
 
 export interface Settings {
   onboarded: boolean;
@@ -24,7 +26,14 @@ export interface Settings {
   hardwareAcceleration: boolean;
   paused: boolean;
   autoSuggested: boolean;
+  view: View;
+  background: Background;
+  showcase: 'newest' | 'viral';
+  autoUpdate: boolean;
 }
+
+/** Settings of the app itself. All the others belong to one channel. */
+export const APP_SETTINGS = ['accent', 'theme', 'launchAtLogin', 'hardwareAcceleration', 'view', 'background', 'showcase', 'autoUpdate'] as const satisfies readonly (keyof Settings)[];
 
 export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
@@ -44,6 +53,10 @@ export const DEFAULT_SETTINGS: Settings = {
   hardwareAcceleration: true,
   paused: false,
   autoSuggested: false,
+  view: 'simple',
+  background: 'plain',
+  showcase: 'newest',
+  autoUpdate: true,
 };
 
 /**
@@ -151,7 +164,78 @@ export interface EngineStatus {
   until: number | null;
 }
 
+/** An idea from the owner that steers what Hermes plans next. */
+export interface Nudge { id: string; at: number; text: string; /** Videos planned with it so far. */ videoIds: string[] }
+/** After this many videos a nudge has done its work. */
+export const NUDGE_VIDEOS = 3;
+
+export type StepId = 'idea' | 'scenes' | 'animation' | 'sound' | 'edit' | 'title' | 'approval' | 'upload' | 'learn';
+export interface VideoStep {
+  id: StepId; name: string; who: 'hermes' | 'claude' | 'hydrogen' | 'you';
+  state: 'waiting' | 'active' | 'done';
+  /** 0 to 100. */
+  percent: number;
+  /** True when it is worked out from time or typical amounts, and not counted. */
+  estimate: boolean;
+  detail: string;
+  log: { at: number; text: string }[];
+}
+/** How far the video in progress is. */
+export interface VideoProgress { videoId: string | null; title: string; percent: number; estimate: boolean; steps: VideoStep[] }
+
+export interface ChannelTab { id: string; title: string; avatar: string; onboarded: boolean; phase: EngineStatus['phase']; attention: boolean; percent: number | null }
+
+/** Something Hydrogen talks to. Craft apps use their own id. */
+export type NodeId = 'hydrogen' | 'claude' | 'hermes' | 'youtube' | 'analytics' | 'github' | 'files' | 'blender' | 'ffmpeg' | (string & {});
+export interface LiveCall { id: number; at: number; from: NodeId; to: NodeId; text: string; channelId: string | null; ms: number | null; ok: boolean | null }
+export interface Live {
+  startedAt: number;
+  nodes: { id: NodeId; name: string; ready: boolean; calls: number; failed: number; averageMs: number | null; last: { at: number; text: string } | null }[];
+  /** Calls that have not ended yet. */
+  active: LiveCall[];
+  /** Newest first. */
+  recent: LiveCall[];
+}
+
+export interface SystemStats { cpu: number; memoryUsed: number; memoryTotal: number; diskFree: number; diskTotal: number; programs: number; cores: number }
+
+export interface UpdateStatus {
+  version: string;
+  phase: 'off' | 'idle' | 'checking' | 'downloading' | 'ready' | 'error';
+  next: string | null; progress: number; checkedAt: number | null; message: string;
+}
+
+/** A video that is live on the channel, whether Hydrogen made it or not. */
+export interface LibraryItem {
+  youtubeId: string;
+  /** Set when Hydrogen made it. */
+  videoId: string | null;
+  title: string; format: Format; publishedAt: number; seconds: number; thumbnail: string;
+  metrics: Metrics;
+  history: { at: number; views: number }[];
+  viewsPerHour: number;
+  /** Measured between two recent readings, or the average since it was published. */
+  recent: boolean;
+  /** Likes and comments for every 100 views. */
+  engagement: number | null;
+  /** Views compared with the channel's middle video of the same format. */
+  timesUsual: number | null;
+  /** 0 to 100, Hydrogen's own comparison with the rest of the channel. */
+  score: number | null;
+}
+
+export type VideoWithMetrics = Video & { metrics: Metrics | null };
+
 export interface Snapshot {
+  channelId: string;
+  /** Added next to the first one, so the steps about the app itself are skipped in setup. */
+  extraChannel: boolean;
+  channels: ChannelTab[];
+  nudges: Nudge[];
+  progress: VideoProgress | null;
+  showcase: { newest: VideoWithMetrics | null; viral: VideoWithMetrics | null };
+  live: Live;
+  update: UpdateStatus;
   settings: Settings;
   engine: EngineStatus;
   claude: { installed: boolean; signedIn: boolean; email: string | null; plan: string | null; signInUrl: string | null };
@@ -159,7 +243,7 @@ export interface Snapshot {
   youtube: { hasClient: boolean; connected: boolean; channel: Channel | null; needsReconnect: boolean };
   tools: ToolStatus[];
   hardware: Hardware | null;
-  videos: (Video & { metrics: Metrics | null })[];
+  videos: VideoWithMetrics[];
   days: ChannelDay[];
   lessons: Lesson[];
   notices: Notice[];

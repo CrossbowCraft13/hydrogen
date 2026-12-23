@@ -1,42 +1,62 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ChannelDay, Metrics, Notice, Snapshot, Video } from '../../shared/types';
+import type { Metrics, Notice, Snapshot, Video, VideoProgress } from '../../shared/types';
+import { AllNumbers, CallLog, Computer, Evidence, Queue, Services, Strategy, VideoTable } from './Advanced';
+import { lessMotion } from './Backdrop';
 import { h, useAction } from './bridge';
 import { TrendChart } from './chart';
-import { ago, count, money, when } from './format';
+import { ChannelTabs, NudgeButton } from './Channels';
+import { ago, count, when } from './format';
+import { Library } from './Library';
+import { MEASURES, type Key } from './measures';
 import { SettingsSheet, VideoSheet } from './sheets';
-import { Button, Choices, Icon, Mark, Problem } from './ui';
+import { Overall, Steps } from './Steps';
+import { Showcase } from './Showcase';
+import { Button, Choices, Icon, Mark, Problem, usePopover } from './ui';
+import { Web } from './Web';
 
-type Key = 'views' | 'minutes' | 'subscribers' | 'revenue';
-const MEASURES: { key: Key; name: string; value: (d: ChannelDay) => number; format: (n: number) => string }[] = [
-  { key: 'views', name: 'Views', value: (d) => d.views, format: count },
-  { key: 'minutes', name: 'Watch hours', value: (d) => d.minutes / 60, format: (n) => (n < 10 && n % 1 ? n.toFixed(1) : count(n)) },
-  { key: 'subscribers', name: 'New subscribers', value: (d) => d.subscribers, format: count },
-  { key: 'revenue', name: 'Revenue', value: (d) => d.revenue ?? 0, format: money },
-];
 const WORKING = new Set(['planning', 'producing', 'describing', 'publishing', 'learning']);
 
 export function Dashboard({ s }: { s: Snapshot }) {
   const [open, setOpen] = useState<string | null>(null);
   const [settings, setSettings] = useState(false);
+  const [library, setLibrary] = useState(false);
   const waiting = s.videos.find((v) => v.status === 'awaiting_approval');
-  const video = s.videos.find((v) => v.id === open);
+  const video = s.videos.find((v) => v.id === open) ?? [s.showcase.newest, s.showcase.viral].find((v) => v?.id === open);
+  const { view } = s.settings;
   return (
     <>
       <header className="top">
-        <div className="top-name"><Mark size={26} />{s.youtube.channel?.title ?? 'Hydrogen'}</div>
+        <Mark size={26} />
+        <ChannelTabs channels={s.channels} at={s.channelId} />
         <div className="top-tools">
+          {s.update.phase === 'ready' && <button type="button" className="button update" onClick={() => h.updateInstall()} title={`Hydrogen ${s.update.next} is ready`}><Icon name="refresh" />Update</button>}
+          <Choices label="View" value={view} options={[{ value: 'simple', label: 'Simple' }, { value: 'advanced', label: 'Advanced' }]} onChange={(v) => { setLibrary(false); void h.settings({ view: v }); }} />
+          <button type="button" className={`button posted ${library ? 'on' : ''}`} aria-pressed={library} onClick={() => setLibrary(!library)}><Icon name="grid" /><span>Posted</span></button>
+          <NudgeButton key={s.channelId} nudges={s.nudges} />
           <Choices label="Mode" value={s.settings.mode} options={[{ value: 'manual', label: 'Manual' }, { value: 'auto', label: 'Automatic' }]} onChange={(m) => h.mode(m)} />
           <Bell notices={s.notices} onReview={setOpen} onSettings={() => setSettings(true)} />
-          <button type="button" className="icon-button" aria-label="Settings" onClick={() => setSettings(true)}><Icon name="gear" /></button>
+          <button type="button" className="icon-button gear" aria-label="Settings" onClick={() => setSettings(true)}><Icon name="gear" /></button>
         </div>
       </header>
-      <main className="dash">
-        <Now s={s} waiting={waiting ?? null} onReview={setOpen} />
-        <Numbers s={s} />
-        <Videos videos={s.videos} onOpen={setOpen} />
-        {s.lessons.length > 0 && <section><h2>What Hermes has learned</h2><ul className="lessons">{s.lessons.slice(0, 5).map((l) => <li key={l.id}>{l.text}</li>)}</ul></section>}
-      </main>
-      {video && <VideoSheet key={video.id} video={video} onClose={() => setOpen(null)} />}
+      {library ? <Library key={s.channelId} s={s} onOpen={setOpen} onClose={() => setLibrary(false)} /> : <main className={`dash ${view}`} key={`${s.channelId}-${view}`}>
+        <div className="dash-main">
+          <Now s={s} waiting={waiting ?? null} onReview={setOpen} />
+          {view === 'advanced' && <><Web live={s.live} channels={s.channels} progress={s.progress} /><div className="pair"><CallLog s={s} /><Services s={s} /></div></>}
+          {view === 'advanced' && s.days.length > 1 ? <AllNumbers s={s} /> : <Numbers s={s} />}
+          {view === 'advanced' ? <>
+            <div className="pair thirds"><Queue s={s} onOpen={setOpen} /><Strategy s={s} /><Computer s={s} /></div>
+            <VideoTable s={s} onOpen={setOpen} />
+            <Evidence s={s} />
+          </> : (s.videos.length > 0 || s.lessons.length > 0) && (
+            <div className="pair">
+              <Videos videos={s.videos} progress={s.progress} onOpen={setOpen} />
+              {s.lessons.length > 0 && <section className="panel"><h2>What Hermes has learned</h2><ul className="lessons">{s.lessons.slice(0, 6).map((l) => <li key={l.id}>{l.text}</li>)}</ul></section>}
+            </div>
+          )}
+        </div>
+        <Showcase s={s} onOpen={setOpen} />
+      </main>}
+      {video && <VideoSheet key={video.id} video={video} progress={s.progress?.videoId === video.id ? s.progress : null} onClose={() => setOpen(null)} />}
       {settings && <SettingsSheet s={s} onClose={() => setSettings(false)} />}
     </>
   );
@@ -47,22 +67,49 @@ function Now({ s, waiting, onReview }: { s: Snapshot; waiting: Video | null; onR
   const current = s.videos.find((v) => ['planned', 'producing', 'describing', 'publishing'].includes(v.status));
   const latest = working && current ? s.activity.find((a) => a.videoId === current.id) : null;
   if (waiting) return (
-    <section className="now attention">
+    <section className="panel now attention">
+      <div className="now-row">
       <img src={`media://${waiting.id}/${waiting.format === 'video' ? 'thumbnail.png' : 'sheet.jpg'}?${waiting.updatedAt}`} alt="" />
       <div className="now-text"><h1>{waiting.title}</h1><p>Finished and waiting for you.</p></div>
       <Button kind="main" onClick={() => onReview(waiting.id)}>Review</Button>
+      </div>
+      {s.progress && <Steps progress={s.progress} deep={s.settings.view === 'advanced'} />}
     </section>
   );
   return (
-    <section className="now">
+    <section className="panel now">
+      <div className="now-row">
       <Mark size={64} moving={working} />
       <div className="now-text">
         <h1>{s.engine.text || 'Starting'}{s.engine.until ? ` ${when(s.engine.until)}` : ''}</h1>
         <p aria-live="polite">{working && current ? <><b>{current.title}</b>{latest && <span>{latest.text}, {ago(latest.at)}</span>}</> : s.engine.phase === 'paused' ? 'Nothing is made or published until you resume. Uploads that are already scheduled still go out.' : s.activity[0]?.text}</p>
       </div>
+      {s.progress && working && <Overall progress={s.progress} />}
       <Button onClick={() => h.pause(!s.settings.paused)}><Icon name={s.settings.paused ? 'play' : 'pause'} />{s.settings.paused ? 'Resume' : 'Pause'}</Button>
+      </div>
+      {s.progress && <Steps progress={s.progress} deep={s.settings.view === 'advanced'} />}
     </section>
   );
+}
+
+/** Counts up to a new value instead of jumping to it. */
+function Rolling({ value, format }: { value: number; format: (n: number) => string }) {
+  const [shown, setShown] = useState(lessMotion() ? value : 0);
+  const from = useRef(shown);
+  useEffect(() => {
+    if (lessMotion()) { setShown(value); return; }
+    const start = performance.now(), a = from.current;
+    let f = 0;
+    const go = (t: number) => {
+      const k = Math.min(1, (t - start) / 900), e = 1 - (1 - k) ** 4;
+      from.current = k === 1 ? value : a + (value - a) * e;
+      setShown(from.current);
+      if (k < 1) f = requestAnimationFrame(go);
+    };
+    f = requestAnimationFrame(go);
+    return () => cancelAnimationFrame(f);
+  }, [value]);
+  return <>{format(shown)}</>;
 }
 
 function Numbers({ s }: { s: Snapshot }) {
@@ -73,9 +120,9 @@ function Numbers({ s }: { s: Snapshot }) {
   const paid = days.some((d) => d.revenue !== null);
   const m = MEASURES.find((x) => x.key === key)!;
   const points = useMemo(() => days.map((d) => ({ date: d.date, value: m.value(d) })), [s.days, key]);
-  if (!days.length) return <section className="numbers-empty"><h2>Last 28 days</h2><p>Numbers appear here about two days after your first video. That is how long YouTube takes to count.</p></section>;
+  if (!days.length) return <section className="panel numbers-empty"><h2>Last 28 days</h2><p>Numbers appear here about two days after your first video. That is how long YouTube takes to count.</p></section>;
   return (
-    <section>
+    <section className="panel numbers">
       <div className="section-head"><h2>Last 28 days</h2><button type="button" className="icon-button" aria-label="Refresh the numbers" disabled={a.busy} onClick={() => a.run(h.refresh)}><Icon name="refresh" /></button></div>
       <Problem text={a.error} />
       <div className="stats" role="tablist" aria-label="Measure">
@@ -86,13 +133,13 @@ function Numbers({ s }: { s: Snapshot }) {
           const off = x.key === 'revenue' && !paid;
           return (
             <button key={x.key} type="button" role="tab" aria-selected={key === x.key} disabled={off} onClick={() => setKey(x.key)}>
-              <span className="stat-name">{x.name}</span><span className="stat-value">{off ? 'Not yet' : x.format(total)}</span>
+              <span className="stat-name">{x.name}</span><span className="stat-value">{off ? 'Not yet' : <Rolling value={total} format={x.format} />}</span>
               <span className="stat-change">{off ? 'After the Partner Program' : change === null ? '' : `${change >= 0 ? 'Up' : 'Down'} ${Math.abs(change)}%`}</span>
             </button>
           );
         })}
       </div>
-      {points.length > 1 && <TrendChart name={m.name} points={points} format={m.format} />}
+      {points.length > 1 && <TrendChart name={m.name} points={points} format={m.format} height={Math.round(Math.max(210, Math.min(330, innerHeight * .27)))} />}
     </section>
   );
 }
@@ -100,11 +147,11 @@ function Numbers({ s }: { s: Snapshot }) {
 const STATE: Partial<Record<Video['status'], string>> = {
   planned: 'Planned', producing: 'Being made', describing: 'Being made', awaiting_approval: 'Waiting for you', publishing: 'Uploading', failed: 'Given up',
 };
-function Videos({ videos, onOpen }: { videos: (Video & { metrics: Metrics | null })[]; onOpen: (id: string) => void }) {
+function Videos({ videos, progress, onOpen }: { videos: (Video & { metrics: Metrics | null })[]; progress: VideoProgress | null; onOpen: (id: string) => void }) {
   const [all, setAll] = useState(false);
   if (!videos.length) return null;
   return (
-    <section>
+    <section className="panel">
       <h2>Videos</h2>
       <table className="videos">
         <thead><tr><th scope="col">Title</th><th scope="col">Views</th><th scope="col">Watched</th><th scope="col">Click rate</th></tr></thead>
@@ -112,7 +159,7 @@ function Videos({ videos, onOpen }: { videos: (Video & { metrics: Metrics | null
           {videos.slice(0, all ? undefined : 8).map((v) => (
             <tr key={v.id} onClick={() => onOpen(v.id)}>
               <td><button type="button" onClick={(e) => { e.stopPropagation(); onOpen(v.id); }}>{v.title}</button>
-                <span>{v.format === 'short' ? 'Short, ' : ''}{v.status === 'published' ? ago(v.publishedAt!) : v.status === 'scheduled' ? `goes out ${when(v.publishAt!)}` : (STATE[v.status] ?? v.status).toLowerCase()}</span></td>
+                <span>{v.format === 'short' ? 'Short, ' : ''}{v.status === 'published' ? ago(v.publishedAt!) : v.status === 'scheduled' ? `goes out ${when(v.publishAt!)}` : `${(STATE[v.status] ?? v.status).toLowerCase()}${progress?.videoId === v.id ? `, ${progress.estimate ? 'about ' : ''}${progress.percent}%` : ''}`}</span></td>
               <td>{v.metrics ? count(v.metrics.views) : ''}</td>
               <td>{v.metrics?.averageViewPercentage !== undefined ? `${Math.round(v.metrics.averageViewPercentage)}%` : ''}</td>
               <td>{v.metrics?.clickRate !== undefined ? `${v.metrics.clickRate.toFixed(1)}%` : ''}</td>
@@ -126,21 +173,12 @@ function Videos({ videos, onOpen }: { videos: (Video & { metrics: Metrics | null
 }
 
 function Bell({ notices, onReview, onSettings }: { notices: Notice[]; onReview: (id: string) => void; onSettings: () => void }) {
-  const [open, setOpen] = useState(false);
   const a = useAction();
-  const box = useRef<HTMLDivElement>(null);
   const unread = notices.filter((n) => !n.read).length;
-  const close = () => { setOpen(false); if (unread) void h.noticesRead(); };
-  useEffect(() => {
-    if (!open) return;
-    const out = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) close(); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
-    addEventListener('mousedown', out); addEventListener('keydown', esc);
-    return () => { removeEventListener('mousedown', out); removeEventListener('keydown', esc); };
-  });
+  const { open, setOpen, box } = usePopover(() => { if (unread) void h.noticesRead(); });
   const act = (n: Notice) => {
     const x = n.action!;
-    close();
+    setOpen(false);
     if (x.type === 'open-url') void h.openUrl(x.url);
     if (x.type === 'review') onReview(x.videoId);
     if (x.type === 'set-mode') void h.mode(x.mode);
@@ -148,10 +186,10 @@ function Bell({ notices, onReview, onSettings }: { notices: Notice[]; onReview: 
     if (x.type === 'connect-youtube' || x.type === 'connect-claude') onSettings();
   };
   return (
-    <div className="bell" ref={box}>
-      <button type="button" className="icon-button" aria-label={unread ? `Notifications, ${unread} new` : 'Notifications'} aria-expanded={open} onClick={() => (open ? close() : setOpen(true))}><Icon name="bell" />{unread > 0 && <i className="badge" />}</button>
+    <div className="pop-anchor bell" ref={box}>
+      <button type="button" className="icon-button" aria-label={unread ? `Notifications, ${unread} new` : 'Notifications'} aria-expanded={open} data-unread={unread > 0} onClick={() => setOpen(!open)}><Icon name="bell" />{unread > 0 && <i className="badge" />}</button>
       {open && (
-        <div className="notices" role="region" aria-label="Notifications">
+        <div className="popover notices" role="region" aria-label="Notifications">
           {notices.length === 0 && <p className="hint">Nothing needs you. Big decisions by Hermes show up here.</p>}
           <ul>{notices.map((n) => (
             <li key={n.id} data-unread={!n.read}><div className="notice-head"><b>{n.title}</b><span>{ago(n.at)}</span></div><p>{n.body}</p>{n.action && <Button onClick={() => act(n)}>{n.action.label}</Button>}</li>

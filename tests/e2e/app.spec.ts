@@ -1,6 +1,6 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { real } from '../integration/find';
@@ -112,17 +112,21 @@ test.skip(!real.claude || !real.hermes || !real.blender || !real.filmcraft, 'nee
 
 test.beforeAll(async () => {
   google = await startGoogle();
+  google.state.multi = true;
   google.state.channel = { id: 'UC1', title: 'Untitled', description: '' };
   llm = await startLlm(model);
-  const h = join(home, 'hermes');
-  mkdirSync(h, { recursive: true });
-  for (const [k, v] of [['model.provider', 'custom'], ['model.base_url', `${llm.url}/v1`], ['model.default', 'mock'], ['model.api_key', 'x']]) execFileSync(real.hermes!, ['config', 'set', k, v], { env: { ...process.env, HERMES_HOME: h } });
+  standIn(join(home, 'hermes'));
   await launch();
 });
+/** Points one channel's Hermes at the stand-in model. */
+function standIn(h: string) {
+  mkdirSync(h, { recursive: true });
+  for (const [k, v] of [['model.provider', 'custom'], ['model.base_url', `${llm.url}/v1`], ['model.default', 'mock'], ['model.api_key', 'x']]) execFileSync(real.hermes!, ['config', 'set', k, v], { env: { ...process.env, HERMES_HOME: h } });
+}
 test.afterAll(async () => { await app?.close(); google?.close(); llm?.close(); });
 
 test('from first start to a channel that runs itself', async () => {
-  test.setTimeout(600_000);
+  test.setTimeout(1_000_000);
 
   await test.step('startup and look', async () => {
     await expect(page.getByRole('img', { name: 'Hydrogen' })).toBeVisible();
@@ -182,6 +186,9 @@ test('from first start to a channel that runs itself', async () => {
   await test.step('the first video is made and waits', async () => {
     await expect(page.getByRole('heading', { name: /Hermes is choosing|Claude is making/ })).toBeVisible({ timeout: 60_000 });
     await expect(page.getByRole('heading', { name: 'Claude is making the video' })).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByRole('group', { name: /^Idea, Hermes, 100%/ })).toBeVisible();
+    await expect(page.getByRole('group', { name: /^Scenes, Claude, about \d+%/ })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole('progressbar', { name: 'Whole video' })).toBeVisible();
     await shot('making');
     await expect(page.getByText('Finished and waiting for you.')).toBeVisible({ timeout: 300_000 });
     expect(checks.at(-1)).toContain('Passed');
@@ -191,11 +198,27 @@ test('from first start to a channel that runs itself', async () => {
     await page.getByRole('button', { name: 'Notifications, 1 new' }).click();
     await expect(page.getByText('A video is ready for you')).toBeVisible();
     await page.getByRole('region', { name: 'Notifications' }).getByRole('button', { name: 'Review' }).click();
-    const video = page.locator('video');
+    const video = page.getByRole('dialog').locator('video');
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.duration), { timeout: 20_000 }).toBeGreaterThan(SECONDS - 1);
     await video.evaluate((v: HTMLVideoElement) => { v.currentTime = 30; });
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState >= 2 && !v.seeking)).toBe(true);
     await shot('review');
+  });
+
+  await test.step('the showcase plays the finished video', async () => {
+    await page.getByRole('button', { name: 'Close' }).click();
+    const show = page.getByRole('complementary', { name: 'Showcase' });
+    await expect.poll(() => show.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime), { timeout: 20_000 }).toBeGreaterThan(.2);
+  });
+
+  await test.step('a nudge for the next video', async () => {
+    await page.getByRole('button', { name: /^Nudge/ }).click();
+    await page.getByRole('textbox', { name: 'Nudge the next videos' }).fill('Something with volcanoes');
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Waiting for the next plan', { exact: false })).toBeVisible();
+    await shot('nudge');
+    await page.keyboard.press('Escape');
+    await page.getByRole('main').getByRole('button', { name: 'Review' }).click();
   });
 
   await test.step('a change, then approval', async () => {
@@ -220,9 +243,93 @@ test('from first start to a channel that runs itself', async () => {
     await expect(page.getByRole('heading', { name: /The next video is ready and goes out/ })).toBeVisible({ timeout: 300_000 });
     expect(google.state.uploads).toHaveLength(2);
     expect(google.state.videos.get('vid2').status.privacyStatus).toBe('private');
+    const plans = llm.seen.filter((r: any) => textOf(r).includes('Decide the next video'));
+    expect(textOf(plans[0])).not.toContain('volcanoes');
+    expect(plans.some((r: any) => textOf(r).includes('- Something with volcanoes'))).toBe(true);
+    await page.getByRole('button', { name: /^Nudge/ }).click();
+    await expect(page.getByText('Used for 1 of 3 videos')).toBeVisible();
+    await page.keyboard.press('Escape');
     expect(llm.seen.some((r: any) => r.api === 'anthropic' && textOf(r).includes('Move the camera closer for the reveal'))).toBe(true);
     await expect(page.getByRole('tab', { name: /Views/ })).toBeVisible();
     await shot('dashboard');
+  });
+
+  await test.step('advanced view', async () => {
+    await page.getByRole('radio', { name: 'Advanced' }).click();
+    const web = page.getByRole('region', { name: 'Live connections' });
+    await expect(web).toBeVisible();
+    await web.getByRole('button', { name: /^Blender/ }).hover({ force: true }); // It floats until it is pointed at.
+    await web.getByRole('button', { name: /^Blender/ }).click();
+    await expect(web.getByRole('button', { name: /^Blender/ })).toHaveAttribute('aria-pressed', 'true');
+    await expect(web.getByText(/\d+ calls?/)).toBeVisible();
+    await expect(page.getByText(/Claude to Blender/).first()).toBeAttached();
+    await expect(page.getByRole('meter', { name: 'Memory' })).toBeAttached();
+    await shot('advanced');
+    await page.getByRole('radio', { name: 'Simple' }).click();
+    await expect(web).toBeHidden();
+  });
+
+  await test.step('posted videos and their numbers', async () => {
+    google.state.others = [{ id: 'old1', title: 'Made by hand', views: 5400, at: Date.now() - 9e8 }, { id: 'old2', title: 'An older one', views: 900, at: Date.now() - 19e8 }];
+    await page.getByRole('button', { name: 'Posted' }).click();
+    await expect(page.getByText('3 posts')).toBeVisible({ timeout: 20_000 });
+    const post = page.getByRole('listitem').filter({ hasText: 'Made by hand' });
+    await expect(post.getByText('Engagement')).toBeHidden();
+    await post.hover();
+    await expect(post.getByText('Engagement')).toBeVisible();
+    await expect(post.getByRole('img', { name: /Hydrogen score \d+ of 100/ })).toBeVisible();
+    await shot('posted');
+    await page.getByRole('radio', { name: 'Shorts' }).click();
+    await expect(page.getByText('Nothing of this kind is posted yet.')).toBeVisible();
+    await page.getByRole('button', { name: 'Back to the dashboard' }).click();
+  });
+
+  await test.step('a second channel works next to the first', async () => {
+    const main = () => page.getByRole('tab', { name: 'Midnight Zone' });
+    await page.getByRole('button', { name: 'Add a channel' }).click();
+    await expect(page.getByRole('heading', { name: 'Connect your YouTube channel' })).toBeVisible();
+    standIn(join(home, 'channels', readdirSync(join(home, 'channels'))[0], 'hermes'));
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.getByRole('alert')).toContainText('already in Hydrogen');
+    expect(google.state.revokes).toBe(0);
+    google.state.channel = { id: 'UC2', title: 'Tiny Robots', description: '' };
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.getByRole('tab', { name: /Tiny Robots/ })).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
+    // The first channel is there all along, and setup waits where it was left.
+    await main().click();
+    await expect(page.getByRole('heading', { name: /The next video is ready/ })).toBeVisible();
+    await page.getByRole('tab', { name: /Tiny Robots/ }).click();
+    await next(); await next(); await next();
+    await page.getByRole('textbox', { name: 'What the channel is about' }).fill('Little robots that repair things nobody notices.');
+    await next(); await next(); await next();
+    await shot('second-ready');
+    await page.getByRole('button', { name: /Start Hydrogen|Install and start/ }).click();
+    const rest = page.getByRole('button', { name: 'Start without the rest' });
+    await expect(rest.or(page.getByRole('button', { name: 'Settings' }))).toBeVisible({ timeout: 120_000 });
+    if (await rest.isVisible()) await rest.click();
+    await expect(page.getByRole('heading', { name: 'Claude is making the video' })).toBeVisible({ timeout: 120_000 });
+    await shot('second-channel');
+    await main().click();
+    await expect(page.getByRole('heading', { name: /The next video is ready/ })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Tiny Robots/ }).getByText(/\d+%/)).toBeVisible();
+    await page.getByRole('tab', { name: /Tiny Robots/ }).click();
+    await expect(page.getByText('Finished and waiting for you.')).toBeVisible({ timeout: 300_000 });
+    expect(google.state.uploads).toHaveLength(2);
+    const [id] = readdirSync(join(home, 'channels'));
+    expect(readFileSync(join(home, 'channels', id, 'hermes', 'SOUL.md'), 'utf8')).toContain('Little robots');
+    expect(readFileSync(join(home, 'hermes', 'SOUL.md'), 'utf8')).not.toContain('Little robots');
+
+    // Removed and connected again, it comes back as it was.
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: 'Remove', exact: true }).click();
+    await page.getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect(page.getByRole('tab', { name: /Tiny Robots/ })).toBeHidden();
+    expect(google.state.revokes).toBe(0);
+    await page.getByRole('button', { name: 'Add a channel' }).click();
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.getByText('Finished and waiting for you.')).toBeVisible({ timeout: 20_000 });
+    await main().click();
+    await expect(page.getByRole('heading', { name: /The next video is ready/ })).toBeVisible();
   });
 
   await test.step('settings, dark mode and hardware acceleration', async () => {
@@ -231,6 +338,11 @@ test('from first start to a channel that runs itself', async () => {
     await page.getByRole('radio', { name: 'Dark' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await shot('settings');
+    await page.getByRole('radio', { name: 'Ocean' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-accent', 'ocean');
+    await page.getByRole('radio', { name: /Floating neon/ }).click();
+    await expect(page.locator('.backdrop.neon').first()).toBeAttached();
+    await shot('backgrounds');
     await page.getByRole('switch', { name: 'Hardware acceleration' }).click();
     await expect(page.getByText('Off. Everything runs on the processor.', { exact: false })).toBeVisible();
     await page.getByRole('switch', { name: 'Hardware acceleration' }).click();

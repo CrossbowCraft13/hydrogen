@@ -49,6 +49,8 @@ export interface UploadRequest {
   signal: AbortSignal;
 }
 
+export interface Upload { id: string; title: string; publishedAt: number; seconds: number; thumbnail: string }
+
 export interface TrendItem { title: string; channel: string; views: number; publishedAt: string; seconds: number }
 
 /** Reads Google's downloaded client file, or returns null when it is not one for a desktop app. */
@@ -126,10 +128,11 @@ export class YouTube {
     } finally { server.close(); server.closeAllConnections(); }
   }
 
-  async disconnect() {
+  /** Google withdraws every sign-in of the same account at once, so `revoke` is only for the last channel. */
+  async disconnect(revoke = true) {
     const t = this.store.tokens();
     this.store.save(null);
-    if (t) await fetch(`${this.at.revoke}?token=${encodeURIComponent(t.refresh)}`, { method: 'POST' }).catch(() => {});
+    if (t && revoke) await fetch(`${this.at.revoke}?token=${encodeURIComponent(t.refresh)}`, { method: 'POST' }).catch(() => {});
   }
 
   private async tokenRequest(params: Record<string, string>) {
@@ -330,6 +333,31 @@ export class YouTube {
   async comments(id: string): Promise<string[]> {
     const r = await this.get('commentThreads', { part: 'snippet', videoId: id, order: 'relevance', maxResults: '30', textFormat: 'plainText' }).catch(ignoreRefusal);
     return (r?.items ?? []).map((c: any) => String(c.snippet.topLevelComment.snippet.textDisplay).slice(0, 300));
+  }
+
+  /** The channel's public videos, newest first, including those made without Hydrogen. */
+  async uploads(max = 200): Promise<Upload[]> {
+    const list = (await this.get('channels', { part: 'contentDetails', mine: 'true' })).items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+    if (!list) return [];
+    const ids: string[] = [];
+    for (let page: string | undefined = ''; page !== undefined && ids.length < max;) {
+      let r;
+      try { r = await this.get('playlistItems', { part: 'contentDetails', playlistId: list, maxResults: '50', ...(page ? { pageToken: page } : {}) }); } catch (e) {
+        if (e instanceof YouTubeError && e.status === 404) break; // A channel without videos has no such list yet.
+        throw e;
+      }
+      ids.push(...(r.items ?? []).map((i: any) => i.contentDetails.videoId));
+      page = r.nextPageToken;
+    }
+    const out: Upload[] = [];
+    for (let i = 0; i < ids.length; i += 50) {
+      const r = await this.get('videos', { part: 'snippet,contentDetails,status', id: ids.slice(i, i + 50).join(',') });
+      for (const v of r.items ?? []) if (v.status.privacyStatus === 'public') out.push({
+        id: v.id, title: v.snippet.title, publishedAt: Date.parse(v.snippet.publishedAt), seconds: isoSeconds(v.contentDetails?.duration ?? ''),
+        thumbnail: v.snippet.thumbnails?.maxres?.url ?? v.snippet.thumbnails?.high?.url ?? v.snippet.thumbnails?.medium?.url ?? '',
+      });
+    }
+    return out;
   }
 
   /** What people are watching in this niche lately. Searches have a small daily allowance, so call this sparingly. */

@@ -1,22 +1,29 @@
-import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, Notification, powerSaveBlocker, protocol, safeStorage, shell, Tray } from 'electron';
-import { createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, shell, Tray } from 'electron';
+import { autoUpdater } from 'electron-updater';
+import { createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { cpus, freemem, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { Api, Link } from '../shared/api';
-import { DEFAULT_SETTINGS, type Channel, type Hardware, type Settings, type Snapshot } from '../shared/types';
+import { APP_SETTINGS, DEFAULT_SETTINGS, type Channel, type Hardware, type NodeId, type Settings, type Snapshot, type Video, type VideoWithMetrics } from '../shared/types';
 import { Claude, type ClaudeAccount } from './agents/claude';
 import { Hermes } from './agents/hermes';
 import { identityPrompt, IdentitySchema } from './agents/prompts';
 import { Db } from './db';
 import { Engine } from './engine';
-import { killAll } from './proc';
+import { readLibrary, refreshLibrary } from './library';
+import { LiveLog, watchClaude, watchHermes, watchYouTube } from './live';
+import { killAll, running } from './proc';
+import { ProgressMeter } from './progress';
+import { FIRST, Registry } from './registry';
 import { findHardware } from './studio/hardware';
 import { Tools } from './tools';
+import { Updater } from './updater';
 import { GOOGLE, parseClient, ReconnectError, YouTube, type GoogleClient, type Tokens } from './youtube';
 
 // Automated tests point the app at stand-in services. Nothing here is read in normal use.
 const test = process.env.HYDROGEN_TEST ? JSON.parse(process.env.HYDROGEN_TEST) as {
-  home: string; google?: typeof GOOGLE; claudeEnv?: Record<string, string>; hermesEnv?: Record<string, string>; hermesReady?: boolean; browser?: boolean;
+  home: string; google?: typeof GOOGLE; claudeEnv?: Record<string, string>; hermesEnv?: Record<string, string>; hermesReady?: boolean; browser?: boolean; updates?: string;
 } : null;
 if (test) app.setPath('userData', test.home);
 
@@ -30,19 +37,21 @@ mkdirSync(root, { recursive: true });
 protocol.registerSchemesAsPrivileged([{ scheme: 'media', privileges: { stream: true, supportFetchAPI: true, secure: true } }]);
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
-const db = new Db(join(root, 'hydrogen.db'));
-if (!db.settings().hardwareAcceleration) app.disableHardwareAcceleration();
+/** The first channel's database. The app's own settings, the channel list and the Google key are here too. */
+const appDb = new Db(join(root, 'hydrogen.db'));
+const registry = new Registry(root, appDb);
+if (!appDb.settings().hardwareAcceleration) app.disableHardwareAcceleration();
 
 // Secrets: encrypted by Windows for this user account.
 
 /** Test runs on Linux have no system keyring. Windows always encrypts with the signed-in user's key. */
 if (process.env.HYDROGEN_TEST && process.platform === 'linux') void app.whenReady().then(() => safeStorage.setUsePlainTextEncryption(true));
-function seal(key: string, value: unknown) {
+function seal(db: Db, key: string, value: unknown) {
   if (value === null) { db.set(key, null); return; }
   if (!safeStorage.isEncryptionAvailable()) throw new Error('This computer cannot store the sign-in safely.');
   db.set(key, safeStorage.encryptString(JSON.stringify(value)).toString('base64'));
 }
-function unseal<T>(key: string): T | null {
+function unseal<T>(db: Db, key: string): T | null {
   const v = db.get<string>(key);
   if (!v) return null;
   try { return JSON.parse(safeStorage.decryptString(Buffer.from(v, 'base64'))) as T; } catch { return null; }
@@ -56,19 +65,13 @@ const bundledClient = (): GoogleClient | null => {
 
 const tools = new Tools(join(root, 'programs'), JSON.parse(readFileSync(join(res, 'craft.json'), 'utf8')), () => changed());
 const claude = new Claude(tools.claude, { command: process.execPath, args: [join(__dirname, 'studio-mcp.cjs')], env: { ELECTRON_RUN_AS_NODE: '1' } }, test?.claudeEnv);
-const hermes = new Hermes(tools.hermes, join(root, 'hermes'), tools.claude, test?.hermesEnv);
-const youtube = new YouTube({
-  client: () => unseal<GoogleClient>('googleClient') ?? bundledClient(),
-  tokens: () => unseal<Tokens>('googleTokens'),
-  save: (t) => seal('googleTokens', t),
-}, test?.google);
-
+const live = new LiveLog(() => changed());
+const googleClient = () => unseal<GoogleClient>(appDb, 'googleClient') ?? bundledClient();
 let account: ClaudeAccount = { signedIn: false, email: null, plan: null };
 let hardware: (Hardware & { encoders: string[] }) | null = null;
-let hardwareFor = '';
+let looking: { key: string; found: ReturnType<typeof findHardware> } | null = null;
 let signIn: ReturnType<Claude['signIn']> | null = null;
 let signInUrl: string | null = null;
-let connecting: AbortController | null = null;
 
 const media = () => {
   const dir = app.isPackaged ? join(process.resourcesPath, 'ffmpeg') : join(app.getAppPath(), 'vendor', 'ffmpeg');
@@ -77,60 +80,133 @@ const media = () => {
 };
 
 async function studio() {
-  const s = db.settings();
+  const s = appDb.settings();
   const key = `${tools.blender()}|${s.hardwareAcceleration}`;
-  if (!hardware || hardwareFor !== key) {
-    hardware = await findHardware(media().ffmpeg, tools.blender(), s.hardwareAcceleration);
-    hardwareFor = key;
-    changed();
+  if (looking?.key !== key) { // Channels that start together share one search.
+    const mine = looking = { key, found: findHardware(media().ffmpeg, tools.blender(), s.hardwareAcceleration) };
+    mine.found.then((h) => { if (looking === mine) { hardware = h; changed(); } }, () => { if (looking === mine) looking = null; });
   }
+  const found = await looking.found;
   return {
-    blender: tools.blender(), filmcraft: tools.craftCli('filmcraft'), media: media(), encoders: hardware.encoders,
+    blender: tools.blender(), filmcraft: tools.craftCli('filmcraft'), media: media(), encoders: found.encoders,
     // Eevee needs a graphics card even when Cycles finds none it supports, so only the switch decides here.
     gpu: s.hardwareAcceleration, craft: (dir: string) => tools.craftServers(dir),
   };
 }
 
-const engine = new Engine({
-  db, hermes, claude, youtube, studio, videosDir: join(root, 'videos'), kit: join(res, 'hydrogen_kit.py'),
-  region: (app.getLocaleCountryCode() || 'US').toUpperCase(),
-  channelName: () => db.get<Channel>('channel')?.title ?? 'the channel',
-  blocked: () => !tools.claude() || !account.signedIn ? 'Claude needs you to sign in'
-    : !tools.hermes() || !db.get('hermesReady') ? 'Hermes is not set up yet'
-      : !youtube.connected || !db.get('channel') || db.get('youtubeLost') ? 'YouTube is not connected'
-        : !tools.ready ? 'Blender or FilmCraft is missing' : null,
-  changed: () => changed(),
-  signedOut: () => {
-    account.signedIn = false;
-    if (!alreadyAsked('connect-claude')) db.addNotice('action', 'Claude is signed out', 'Sign in again so work can continue.', { type: 'connect-claude', label: 'Sign in' });
-  },
-  youtubeLost: () => {
-    db.set('youtubeLost', true);
-    if (!alreadyAsked('connect-youtube')) db.addNotice('action', 'YouTube is disconnected', 'Google ended the connection. Connect again so videos can be published.', { type: 'connect-youtube', label: 'Connect' });
-  },
-});
-const alreadyAsked = (type: string) => db.notices(10).some((n) => !n.read && n.action?.type === type);
+// Channels. Each one has its own database, Hermes memory, YouTube sign-in and engine, and they all run at once.
+
+interface Slot { id: string; dir: string; db: Db; hermes: Hermes; youtube: YouTube; engine: Engine; meter: ProgressMeter; connecting: AbortController | null; hermesSetup: Promise<void> | null; lastNotice: number }
+
+function openSlot(id: string): Slot {
+  const dir = registry.dir(id);
+  mkdirSync(dir, { recursive: true });
+  const db = id === FIRST ? appDb : new Db(join(dir, 'hydrogen.db'));
+  const hermes = new Hermes(tools.hermes, join(dir, 'hermes'), tools.claude, test?.hermesEnv);
+  const youtube = watchYouTube(new YouTube({ client: googleClient, tokens: () => unseal<Tokens>(db, 'googleTokens'), save: (t) => seal(db, 'googleTokens', t) }, test?.google), live, id);
+  const alreadyAsked = (type: string) => db.notices(10).some((n) => !n.read && n.action?.type === type);
+  const engine = new Engine({
+    db, hermes: watchHermes(hermes, live, id), claude: watchClaude(claude, live, id), youtube, studio, videosDir: join(dir, 'videos'), kit: join(res, 'hydrogen_kit.py'),
+    region: (app.getLocaleCountryCode() || 'US').toUpperCase(),
+    channelName: () => db.get<Channel>('channel')?.title ?? 'the channel',
+    blocked: () => !tools.claude() || !account.signedIn ? 'Claude needs you to sign in'
+      : !tools.hermes() || !db.get('hermesReady') ? 'Hermes is not set up yet'
+        : !youtube.connected || !db.get('channel') || db.get('youtubeLost') ? 'YouTube is not connected'
+          : !tools.ready ? 'Blender or FilmCraft is missing' : null,
+    changed: () => changed(),
+    signedOut: () => {
+      account.signedIn = false;
+      if (!slots.some((s) => s.db.notices(10).some((n) => !n.read && n.action?.type === 'connect-claude'))) db.addNotice('action', 'Claude is signed out', 'Sign in again so work can continue.', { type: 'connect-claude', label: 'Sign in' });
+    },
+    youtubeLost: () => {
+      db.set('youtubeLost', true);
+      if (!alreadyAsked('connect-youtube')) db.addNotice('action', 'YouTube is disconnected', 'Google ended the connection. Connect again so videos can be published.', { type: 'connect-youtube', label: 'Connect' });
+    },
+  });
+  return { id, dir, db, hermes, youtube, engine, meter: new ProgressMeter(db), connecting: null, hermesSetup: null, lastNotice: db.notices(1)[0]?.id ?? 0 };
+}
+
+let slots: Slot[] = [];
+const active = (): Slot => slots.find((s) => s.id === registry.active()) ?? slots[0];
+/** The channel a video belongs to, so a click still lands right after switching channels. */
+const owner = (videoId: string): Slot => slots.find((s) => s.db.video(videoId)) ?? active();
+const wakeAll = () => { for (const s of slots) s.engine.wake(); };
+const WORKING = ['planning', 'producing', 'describing', 'publishing', 'learning'];
+const working = (s: Slot) => WORKING.includes(s.engine.status().phase);
 
 async function checkClaude() {
   const before = account.signedIn;
   account = await claude.account();
-  if (!before && account.signedIn) engine.wake();
+  if (!before && account.signedIn) wakeAll();
   changed();
 }
 
 /** Hermes answers through the same Claude sign-in, so connecting one connects both. */
-async function setUpHermes() {
-  if (db.get('hermesReady') && tools.hermes()) return;
-  await tools.installHermes();
-  if (!test?.hermesReady) await hermes.configure();
-  db.set('hermesReady', true);
+function setUpHermes(s: Slot): Promise<void> {
+  if (s.db.get('hermesReady') && tools.hermes()) return Promise.resolve();
+  s.hermesSetup ??= (async () => {
+    await tools.installHermes();
+    if (!test?.hermesReady) await s.hermes.configure();
+    s.db.set('hermesReady', true);
+    changed();
+  })().finally(() => { s.hermesSetup = null; });
+  return s.hermesSetup;
 }
 
-async function loadChannel() {
-  const c = await youtube.channel();
-  db.set('channel', c);
-  if (c) db.set('youtubeLost', false);
+/** Takes a channel off YouTube's sign-in. The other channels may share its Google account, so theirs is left alone. */
+const signOutOfYouTube = (s: Slot) => s.youtube.disconnect(!slots.some((o) => o !== s && o.youtube.connected));
+
+async function loadChannel(s: Slot) {
+  const c = await s.youtube.channel();
+  if (c && slots.some((o) => o !== s && o.db.get<Channel>('channel')?.id === c.id)) {
+    await signOutOfYouTube(s);
+    s.db.set('channel', null);
+    changed();
+    throw new Error(`"${c.title}" is already in Hydrogen. Choose another channel on Google's page.`);
+  }
+  s.db.set('channel', c);
+  if (c) s.db.set('youtubeLost', false);
   changed();
+}
+
+/** A channel that was removed earlier comes back with its videos and Hermes' memory when it is connected again. */
+function bringBack(s: Slot): boolean {
+  const c = s.db.get<Channel>('channel');
+  const id = c && !s.db.settings().onboarded ? registry.earlier(c.id) : null;
+  if (!id) return false;
+  const old = openSlot(id);
+  seal(old.db, 'googleTokens', unseal<Tokens>(s.db, 'googleTokens'));
+  old.db.set('channel', c);
+  old.db.set('youtubeLost', false);
+  old.db.updateSettings({ paused: old.db.get<boolean>('pausedBefore') ?? false });
+  s.db.set('googleTokens', null);
+  registry.bringBack(id, s.id);
+  slots = slots.map((x) => (x === s ? old : x));
+  old.engine.wake();
+  changed();
+  return true;
+}
+
+// Updates
+
+const updates = WIN && app.isPackaged && (!test || test.updates) ? autoUpdater : null;
+if (updates && test?.updates) updates.setFeedURL({ provider: 'generic', url: test.updates });
+const updater = new Updater({
+  version: app.getVersion(),
+  source: updates,
+  automatic: () => appDb.settings().autoUpdate,
+  quiet: () => !slots.some(working) && !signIn && !slots.some((s) => s.connecting) && active().db.settings().onboarded
+    && !tools.statuses().some((t) => t.state === 'installing') && (!win?.isVisible() || win.isMinimized() || powerMonitor.getSystemIdleTime() > 300),
+  beforeInstall: () => { appDb.set('startHidden', !win?.isVisible()); quitting = true; for (const s of slots) s.engine.stop(); },
+  changed: () => changed(),
+});
+
+function tellAboutUpdate() {
+  const before = appDb.get<string>('version');
+  const now = app.getVersion();
+  if (before === now) return;
+  appDb.set('version', now);
+  if (before || appDb.settings().onboarded) active().db.addNotice('info', `Hydrogen was updated to ${now}`, 'Everything you had is still here.', { type: 'open-url', label: 'See what is new', url: `https://github.com/CrossbowCraft13/hydrogen/releases/tag/v${now}` });
 }
 
 // The window
@@ -139,19 +215,57 @@ let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
 
+/** What the app and one channel are set to, as one list. */
+const settingsOf = (s: Slot): Settings => ({ ...s.db.settings(), ...Object.fromEntries(APP_SETTINGS.map((k) => [k, appDb.settings()[k]])) });
+
+function showcase(db: Db, videos: VideoWithMetrics[]): Snapshot['showcase'] {
+  const done = videos.filter((v) => ['published', 'scheduled', 'publishing', 'awaiting_approval'].includes(v.status) && existsSync(join(v.dir, 'final.mp4')));
+  // A channel without Shorts shows its videos instead.
+  const pool = done.some((v) => v.format === 'short') ? done.filter((v) => v.format === 'short') : done;
+  const out = pool.filter((v) => v.status === 'published');
+  const viral = out.reduce<VideoWithMetrics | null>((a, v) => ((v.metrics?.views ?? 0) > (a?.metrics?.views ?? 0) ? v : a), null);
+  return { newest: out.at(-1) ?? pool.at(-1) ?? null, viral };
+}
+
+function nodes(): { id: NodeId; name: string; ready: boolean }[] {
+  return [
+    { id: 'hydrogen', name: 'Hydrogen', ready: true }, { id: 'hermes', name: 'Hermes', ready: Boolean(tools.hermes()) }, { id: 'claude', name: 'Claude', ready: account.signedIn },
+    { id: 'youtube', name: 'YouTube', ready: slots.some((s) => s.youtube.connected) }, { id: 'analytics', name: 'Analytics', ready: slots.some((s) => s.youtube.connected) },
+    { id: 'github', name: 'Updates', ready: updater.status().phase !== 'off' }, { id: 'files', name: 'Project files', ready: true }, { id: 'ffmpeg', name: 'FFmpeg', ready: true },
+    { id: 'blender', name: 'Blender', ready: Boolean(tools.blender()) },
+    ...tools.craft.filter((c) => c.install || tools.craftCli(c.id)).map((c) => ({ id: c.id, name: c.name, ready: Boolean(tools.craftCli(c.id)) })),
+  ];
+}
+
 function snapshot(): Snapshot {
+  const at = active();
+  const { db, youtube, engine } = at;
+  const progress = new Map(slots.map((s) => [s, s.meter.read(s.engine.status(), s.db.settings().mode)]));
+  const clean = (v: Video): VideoWithMetrics => ({ ...v, uploadUrl: null, metrics: db.latestMetrics(v.id) });
+  const all = db.videos().filter((v) => v.status !== 'discarded').map(clean);
   return {
-    settings: db.settings(),
+    channelId: at.id,
+    extraChannel: at.id !== FIRST,
+    channels: slots.map((s) => {
+      const c = s.db.get<Channel>('channel');
+      return { id: s.id, title: c?.title ?? 'New channel', avatar: c?.avatar ?? '', onboarded: s.db.settings().onboarded, phase: s.engine.status().phase, attention: s.db.notices(20).some((n) => !n.read && n.kind !== 'info'), percent: working(s) ? progress.get(s)?.percent ?? null : null };
+    }),
+    nudges: db.nudges(),
+    progress: progress.get(at) ?? null,
+    showcase: showcase(db, all),
+    live: live.view(nodes()),
+    update: updater.status(),
+    settings: settingsOf(at),
     engine: engine.status(),
     claude: { installed: Boolean(tools.claude()), ...account, signInUrl },
     hermes: { installed: Boolean(tools.hermes() && db.get('hermesReady')) },
     youtube: {
-      hasClient: Boolean(unseal('googleClient') ?? bundledClient()), connected: youtube.connected, channel: youtube.connected ? db.get<Channel>('channel') : null,
+      hasClient: Boolean(googleClient()), connected: youtube.connected, channel: youtube.connected ? db.get<Channel>('channel') : null,
       needsReconnect: Boolean(db.get('youtubeLost')),
     },
     tools: tools.statuses(),
     hardware,
-    videos: db.videos().filter((v) => v.status !== 'discarded').reverse().slice(0, 60).map((v) => ({ ...v, uploadUrl: null, metrics: db.latestMetrics(v.id) })),
+    videos: all.reverse().slice(0, 60),
     days: db.days(56),
     lessons: db.lessons(12),
     notices: db.notices(),
@@ -161,29 +275,38 @@ function snapshot(): Snapshot {
 }
 
 let pending: NodeJS.Timeout | null = null;
-let lastNotice = db.notices(1)[0]?.id ?? 0;
 let blocker: number | null = null;
 function changed() {
   pending ??= setTimeout(() => {
     pending = null;
+    if (!slots.length) return;
     win?.webContents.send('state', snapshot());
     // Rendering can take hours. Keep the computer awake for it, and only for it.
-    const working = ['planning', 'producing', 'describing', 'publishing', 'learning'].includes(engine.status().phase);
-    if (working && blocker === null) blocker = powerSaveBlocker.start('prevent-app-suspension');
-    if (!working && blocker !== null) { powerSaveBlocker.stop(blocker); blocker = null; }
-    const fresh = db.notices(10).filter((n) => n.id > lastNotice);
-    lastNotice = Math.max(lastNotice, ...fresh.map((n) => n.id));
-    if (!win?.isFocused()) for (const n of fresh) if (n.kind !== 'info') { const o = new Notification({ title: n.title, body: n.body }); o.on('click', show); o.show(); }
-    tray?.setToolTip(`Hydrogen. ${engine.status().text}`.slice(0, 120));
+    const busy = slots.some(working);
+    if (busy && blocker === null) blocker = powerSaveBlocker.start('prevent-app-suspension');
+    if (!busy && blocker !== null) { powerSaveBlocker.stop(blocker); blocker = null; }
+    for (const s of slots) {
+      const fresh = s.db.notices(10).filter((n) => n.id > s.lastNotice);
+      s.lastNotice = Math.max(s.lastNotice, ...fresh.map((n) => n.id));
+      if (win?.isFocused()) continue;
+      for (const n of fresh) if (n.kind !== 'info') {
+        const o = new Notification({ title: slots.length > 1 ? `${s.db.get<Channel>('channel')?.title ?? 'New channel'}: ${n.title}` : n.title, body: n.body });
+        o.on('click', () => { registry.select(s.id); changed(); show(); });
+        o.show();
+      }
+    }
+    const lines = slots.length > 1 ? slots.map((s) => `${s.db.get<Channel>('channel')?.title ?? 'New channel'}: ${s.engine.status().text}`).join('\n') : `Hydrogen. ${active().engine.status().text}`;
+    tray?.setToolTip(lines.slice(0, 120));
   }, 120);
 }
 
 function show() { if (!win) createWindow(); else { win.show(); if (win.isMinimized()) win.restore(); win.focus(); } }
 
 function createWindow() {
-  const dark = db.settings().theme === 'dark';
+  const dark = appDb.settings().theme === 'dark';
+  const area = screen.getPrimaryDisplay().workAreaSize;
   win = new BrowserWindow({
-    width: 1120, height: 780, minWidth: 860, minHeight: 620, show: false, backgroundColor: dark ? '#0f1114' : '#f7f8f9', title: 'Hydrogen',
+    width: Math.max(1120, Math.min(1680, Math.round(area.width * .84))), height: Math.max(780, Math.min(1050, Math.round(area.height * .88))), minWidth: 860, minHeight: 620, show: false, backgroundColor: dark ? '#0f1114' : '#f7f8f9', title: 'Hydrogen',
     icon: join(res, 'icon.png'), titleBarStyle: 'hidden', ...(WIN ? { titleBarOverlay: { color: '#00000000', symbolColor: '#808790', height: 40 } } : {}),
     webPreferences: { preload: join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
@@ -194,10 +317,10 @@ function createWindow() {
   win.on('focus', () => { if (!account.signedIn && tools.claude() && !signIn) void checkClaude(); });
   win.on('close', (e) => {
     // Closing the window keeps the channel running. Quit is in the tray menu.
-    if (quitting || !db.settings().onboarded || !tray) return;
+    if (quitting || !slots.some((s) => s.db.settings().onboarded) || !tray) return;
     e.preventDefault();
     win?.hide();
-    if (!db.get('trayTold')) { db.set('trayTold', true); new Notification({ title: 'Hydrogen keeps working', body: 'Your channel runs in the background. To stop it, right-click the icon near the clock.' }).show(); }
+    if (!appDb.get('trayTold')) { appDb.set('trayTold', true); new Notification({ title: 'Hydrogen keeps working', body: 'Your channels run in the background. To stop it, right-click the icon near the clock.' }).show(); }
   });
   win.on('closed', () => { win = null; });
   void win.loadFile(join(__dirname, '..', 'renderer', 'index.html'));
@@ -214,20 +337,26 @@ const LINKS: Record<Link, () => string> = {
   'google-audience': () => 'https://console.cloud.google.com/auth/audience',
   'google-client': () => 'https://console.cloud.google.com/auth/clients/create',
   'create-channel': () => 'https://www.youtube.com/create_channel',
-  'channel-studio': () => `https://studio.youtube.com/channel/${db.get<Channel>('channel')?.id ?? ''}/editing/profile`,
+  'channel-studio': () => `https://studio.youtube.com/channel/${active().db.get<Channel>('channel')?.id ?? ''}/editing/profile`,
   'claude-usage': () => 'https://claude.ai/settings/usage',
 };
 
-const picture = (kind: 'avatar' | 'banner') => join(root, 'identity', kind === 'avatar' ? 'Hydrogen profile picture.png' : 'banner.jpg');
+const picture = (s: Slot, kind: 'avatar' | 'banner') => join(s.dir, 'identity', kind === 'avatar' ? 'Hydrogen profile picture.png' : 'banner.jpg');
 
-function login(s: Settings) { if (app.isPackaged && WIN && !test) app.setLoginItemSettings({ openAtLogin: s.launchAtLogin && s.onboarded, args: ['--hidden'] }); }
+function login() {
+  if (app.isPackaged && WIN && !test) app.setLoginItemSettings({ openAtLogin: appDb.settings().launchAtLogin && slots.some((s) => s.db.settings().onboarded), args: ['--hidden'] });
+}
+
+let cpuBefore = { idle: 0, all: 0 };
 
 const api: Api = {
   state: async () => snapshot(),
   settings: async (patch) => {
     const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => k in DEFAULT_SETTINGS && !['onboarded', 'mode', 'paused'].includes(k)));
-    const s = db.updateSettings(clean);
-    if ('launchAtLogin' in clean) login(s);
+    const mine = Object.entries(clean).filter(([k]) => !(APP_SETTINGS as readonly string[]).includes(k));
+    if (mine.length) active().db.updateSettings(Object.fromEntries(mine));
+    if (mine.length < Object.keys(clean).length) appDb.updateSettings(Object.fromEntries(Object.entries(clean).filter(([k]) => (APP_SETTINGS as readonly string[]).includes(k))));
+    if ('launchAtLogin' in clean) login();
     if ('hardwareAcceleration' in clean) void studio();
     changed();
   },
@@ -243,9 +372,9 @@ const api: Api = {
       await checkClaude();
       if (!account.signedIn) throw new Error('The sign-in was not finished.');
     }
-    await setUpHermes();
-    db.markNoticesRead(db.notices().filter((n) => n.action?.type === 'connect-claude').map((n) => n.id));
-    engine.wake();
+    for (const s of slots) await setUpHermes(s);
+    for (const { db } of slots) db.markNoticesRead(db.notices().filter((n) => n.action?.type === 'connect-claude').map((n) => n.id));
+    wakeAll();
     changed();
   },
   claudeCode: async (code) => { signIn?.submitCode(code); },
@@ -254,70 +383,133 @@ const api: Api = {
   googleClient: async (json) => {
     const c = parseClient(json);
     if (!c) throw new Error('That is not the right file. It should be the JSON file of a "Desktop app" client.');
-    seal('googleClient', c);
+    seal(appDb, 'googleClient', c);
     changed();
   },
   youtubeConnect: async () => {
-    connecting?.abort();
-    connecting = new AbortController();
-    try { await youtube.connect(openExternal, connecting.signal); } finally { connecting = null; }
+    const s = active();
+    s.connecting?.abort();
+    const mine = s.connecting = new AbortController();
+    try { await s.youtube.connect(openExternal, mine.signal); } finally { if (s.connecting === mine) s.connecting = null; }
     show();
-    await loadChannel();
-    db.markNoticesRead(db.notices().filter((n) => n.action?.type === 'connect-youtube').map((n) => n.id));
-    engine.wake();
+    await loadChannel(s);
+    if (bringBack(s)) return;
+    s.db.markNoticesRead(s.db.notices().filter((n) => n.action?.type === 'connect-youtube').map((n) => n.id));
+    s.engine.wake();
   },
-  youtubeCancel: async () => { connecting?.abort(); },
-  youtubeDisconnect: async () => { engine.stop(); await youtube.disconnect(); db.set('channel', null); changed(); },
-  youtubeCheck: loadChannel,
+  youtubeCancel: async () => { active().connecting?.abort(); },
+  youtubeDisconnect: async () => { const s = active(); s.engine.stop(); await signOutOfYouTube(s); s.db.set('channel', null); changed(); },
+  youtubeCheck: () => loadChannel(active()),
 
   identityDraft: async (about) => {
     if (!about.trim()) throw new Error('Say in a few words what the channel is about.');
-    return claude.ask(identityPrompt(about.trim(), db.get<Channel>('channel')?.title ?? ''), IdentitySchema, 'sonnet');
+    return claude.ask(identityPrompt(about.trim(), active().db.get<Channel>('channel')?.title ?? ''), IdentitySchema, 'sonnet');
   },
   identityPicture: async (kind, data) => {
     const m = /^data:image\/(?:png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(data);
     if (!m || (kind !== 'avatar' && kind !== 'banner')) throw new Error('That picture could not be used.');
-    mkdirSync(join(root, 'identity'), { recursive: true });
-    writeFileSync(picture(kind), Buffer.from(m[1], 'base64'));
+    const s = active();
+    mkdirSync(join(s.dir, 'identity'), { recursive: true });
+    writeFileSync(picture(s, kind), Buffer.from(m[1], 'base64'));
   },
   identityApply: async (d) => {
+    const s = active();
+    const { db, youtube } = s;
     const c = db.get<Channel>('channel');
     if (!c) throw new Error('Connect your YouTube channel first.');
     db.set('keywords', d.keywords);
     if (d.description !== c.description || d.keywords.length) await youtube.updateChannel(c.id, { description: d.description, keywords: d.keywords, language: db.settings().language });
-    if (d.banner) await youtube.setBanner(picture('banner'));
-    await loadChannel();
+    if (d.banner) await youtube.setBanner(picture(s, 'banner'));
+    await loadChannel(s);
     return { finishOnYouTube: d.avatar || d.name.trim() !== c.title };
   },
   finishOnYouTube: async (name) => {
     clipboard.writeText(name);
     openExternal(LINKS['channel-studio']());
-    if (existsSync(picture('avatar')) && !test) shell.showItemInFolder(picture('avatar'));
+    const file = picture(active(), 'avatar');
+    if (existsSync(file) && !test) shell.showItemInFolder(file);
   },
 
   installStudio: async () => { const r = await tools.installStudio(); void studio(); return r; },
   finish: async () => {
-    if (!db.settings().about.trim()) throw new Error('Tell Hydrogen what the channel is about first.');
-    login(db.updateSettings({ onboarded: true }));
-    engine.wake();
+    const s = active();
+    if (!s.db.settings().about.trim()) throw new Error('Tell Hydrogen what the channel is about first.');
+    await setUpHermes(s);
+    s.db.updateSettings({ onboarded: true });
+    login();
+    s.engine.wake();
     changed();
   },
 
-  mode: async (m) => { if (m === 'auto' || m === 'manual') engine.setMode(m); changed(); },
-  pause: async (p) => engine.pause(Boolean(p)),
-  approve: async (id, title, description) => engine.approve(id, { title, description }),
-  change: async (id, feedback) => engine.requestChanges(id, feedback),
-  discard: async (id) => engine.discard(id),
-  noticesRead: async () => { db.markNoticesRead(); changed(); },
+  mode: async (m) => { if (m === 'auto' || m === 'manual') active().engine.setMode(m); changed(); },
+  pause: async (p) => active().engine.pause(Boolean(p)),
+  approve: async (id, title, description) => owner(id).engine.approve(id, { title, description }),
+  change: async (id, feedback) => owner(id).engine.requestChanges(id, feedback),
+  discard: async (id) => owner(id).engine.discard(id),
+  noticesRead: async () => { active().db.markNoticesRead(); changed(); },
   refresh: async () => {
-    try { await loadChannel(); await engine.refresh(); } catch (e) {
-      if (e instanceof ReconnectError) { db.set('youtubeLost', true); changed(); }
+    const s = active();
+    try { await loadChannel(s); await s.engine.refresh(); } catch (e) {
+      if (e instanceof ReconnectError) { s.db.set('youtubeLost', true); changed(); }
       throw e;
     }
   },
+
+  channelAdd: async () => {
+    const unfinished = slots.find((s) => !s.db.settings().onboarded);
+    if (unfinished) { registry.select(unfinished.id); changed(); return; }
+    const { language, model } = active().db.settings();
+    const s = openSlot(registry.add());
+    s.db.updateSettings({ language, model });
+    slots = [...slots, s];
+    changed();
+    // Hermes gets a separate memory for this channel. If it fails now, the last step of setup tries again and says why.
+    setUpHermes(s).catch(() => {});
+  },
+  channelSelect: async (id) => { registry.select(id); changed(); },
+  channelRemove: async (id) => {
+    const s = slots.find((x) => x.id === id);
+    if (!s) return;
+    const c = s.db.get<Channel>('channel');
+    registry.remove(id, s.db.settings().onboarded ? c?.id ?? null : null);
+    s.connecting?.abort();
+    s.db.set('pausedBefore', s.db.settings().paused);
+    s.engine.pause(true);
+    await signOutOfYouTube(s);
+    slots = slots.filter((x) => x !== s);
+    login();
+    changed();
+  },
+
+  library: async (fresh) => {
+    const s = active();
+    if (fresh && s.youtube.connected) await refreshLibrary(s.db, s.youtube);
+    return readLibrary(s.db);
+  },
+  nudge: async (text) => {
+    const t = String(text).trim().slice(0, 600);
+    if (t.length < 3) throw new Error('Write a few words about your idea.');
+    const { db } = active();
+    if (db.nudges().length >= 5) throw new Error('Five nudges are waiting already. Remove one first.');
+    db.addNudge(t);
+    changed();
+  },
+  nudgeRemove: async (id) => { active().db.removeNudge(id); changed(); },
+
+  system: async () => {
+    const now = cpus().reduce((a, c) => { const t = c.times; return { idle: a.idle + t.idle, all: a.all + t.user + t.nice + t.sys + t.irq + t.idle }; }, { idle: 0, all: 0 });
+    const all = now.all - cpuBefore.all;
+    const cpu = all > 0 ? 1 - (now.idle - cpuBefore.idle) / all : 0;
+    cpuBefore = now;
+    const disk = statfsSync(root);
+    return { cpu, memoryUsed: totalmem() - freemem(), memoryTotal: totalmem(), diskFree: disk.bavail * disk.bsize, diskTotal: disk.blocks * disk.bsize, programs: running(), cores: cpus().length };
+  },
+  updateCheck: async () => { if (updates) await live.track('hydrogen', 'github', 'Looking for a new version', null, () => updater.check()); },
+  updateInstall: async () => updater.install(),
+
   link: async (l) => { if (l in LINKS) openExternal(LINKS[l]()); },
   openUrl: async (url) => openExternal(url),
-  showFiles: async (id) => { const v = db.video(id); if (v && existsSync(v.dir)) void shell.openPath(v.dir); },
+  showFiles: async (id) => { const v = owner(id).db.video(id); if (v && existsSync(v.dir)) void shell.openPath(v.dir); },
 };
 
 ipcMain.handle('api', async (e, name: keyof Api, args: unknown[]) => {
@@ -328,7 +520,7 @@ ipcMain.handle('api', async (e, name: keyof Api, args: unknown[]) => {
 /** Serves a video's own files to the player, with seeking. */
 function serveMedia(req: Request): Response {
   const u = new URL(req.url);
-  const v = db.video(u.hostname);
+  const v = owner(u.hostname).db.video(u.hostname);
   const name = u.pathname.slice(1);
   const file = v && ['final.mp4', 'thumbnail.png', 'sheet.jpg'].includes(name) ? join(v.dir, name) : null;
   if (!file || !existsSync(file)) return new Response(null, { status: 404 });
@@ -346,22 +538,33 @@ function serveMedia(req: Request): Response {
 
 app.on('second-instance', show);
 app.on('activate', show);
-app.on('window-all-closed', () => { if (!tray || !db.settings().onboarded) app.quit(); });
-app.on('before-quit', () => { quitting = true; engine.stop(); signIn?.cancel(); killAll(); });
+app.on('window-all-closed', () => { if (!tray || !slots.some((s) => s.db.settings().onboarded)) app.quit(); });
+app.on('before-quit', () => { quitting = true; for (const s of slots) s.engine.stop(); signIn?.cancel(); killAll(); });
 
 void app.whenReady().then(async () => {
   app.setAppUserModelId('com.crossbowcraft13.hydrogen');
+  slots = registry.ids().map(openSlot);
+  tellAboutUpdate();
   protocol.handle('media', serveMedia);
   try {
     tray = new Tray(nativeImage.createFromPath(join(res, 'icon.png')).resize({ width: 32, height: 32 }));
-    tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open Hydrogen', click: show }, { label: 'Pause or resume', click: () => engine.pause(!db.settings().paused) }, { type: 'separator' }, { label: 'Quit', click: () => app.quit() }]));
+    tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open Hydrogen', click: show }, { label: 'Pause or resume all channels', click: () => { const stop = slots.some((s) => !s.db.settings().paused); for (const s of slots) s.engine.pause(stop); } }, { type: 'separator' }, { label: 'Quit', click: () => app.quit() }]));
     tray.on('click', show);
   } catch { tray = null; }
-  if (!process.argv.includes('--hidden') || !db.settings().onboarded) createWindow();
+  const hidden = process.argv.includes('--hidden') || appDb.get<boolean>('startHidden');
+  appDb.set('startHidden', false);
+  if (!hidden || !active().db.settings().onboarded) createWindow();
   await checkClaude();
-  if (youtube.connected) void loadChannel().catch((e) => { if (e instanceof ReconnectError) { db.set('youtubeLost', true); changed(); } });
+  for (const s of slots) {
+    if (s.youtube.connected) void loadChannel(s).catch((e) => { if (e instanceof ReconnectError) { s.db.set('youtubeLost', true); changed(); } });
+    if (account.signedIn && s.id !== FIRST) setUpHermes(s).catch(() => {});
+  }
   if (tools.blender()) void studio();
-  void engine.kick();
-  setInterval(() => void engine.kick(), 60_000);
+  for (const s of slots) void s.engine.kick();
+  setInterval(() => { for (const s of slots) void s.engine.kick(); }, 60_000);
+  // Frames are counted in another process, so progress is read again while something is being made.
+  setInterval(() => { if (win?.isVisible() && slots.some(working)) changed(); }, 1500);
+  setInterval(() => updater.tick(), test?.updates ? 1000 : 60_000);
+  if (appDb.settings().autoUpdate) setTimeout(() => void api.updateCheck(), test ? 0 : 15_000);
   setInterval(() => { if (!signIn) void checkClaude(); }, 30 * 60_000);
 });

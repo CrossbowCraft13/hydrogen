@@ -1,0 +1,29 @@
+name: Publish release
+# Started by the owner only: Actions, Publish release, Run workflow.
+# It publishes the files that the Windows workflow already built and tested for this commit. Installed copies then update themselves.
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the tested files
+        run: |
+          run=$(gh run list --workflow windows.yml --commit "$GITHUB_SHA" --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$run" ]; then echo "::error::The Windows build of this commit has not passed yet. Wait for it, then run this again."; exit 1; fi
+          gh run download "$run" --name installer --dir files
+      - name: Publish
+        run: |
+          version=$(node -p "require('./package.json').version")
+          setup="files/Hydrogen-Setup-$version.exe"
+          grep -q "^version: $version$" files/latest.yml
+          test -f "$setup.blockmap"
+          { cat "notes/$version.md"; printf '\nSHA-256: `%s`\n' "$(sha256sum "$setup" | cut -d' ' -f1)"; } > notes.md
+          gh release create "v$version" "$setup" "$setup.blockmap" files/latest.yml --target "$GITHUB_SHA" --title "Hydrogen $version" --notes-file notes.md

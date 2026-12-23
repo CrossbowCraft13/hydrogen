@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
-import type { Metrics, Snapshot, Video } from '../../shared/types';
+import type { Accent, Metrics, Snapshot, UpdateStatus, Video, VideoProgress } from '../../shared/types';
+import { Backdrop } from './Backdrop';
 import { h, useAction } from './bridge';
 import { ago, count, money, when } from './format';
 import { ConnectYouTube, GoogleKey } from './GoogleKey';
-import { ACCENTS, LANGUAGES, THEMES } from './options';
+import { ACCENTS, BACKGROUNDS, GRADIENTS, LANGUAGES, THEMES } from './options';
 import { Rhythm } from './Rhythm';
+import { Overall, Steps } from './Steps';
 import { Button, Choices, Problem, Row, Sheet, Switch } from './ui';
 
-export function VideoSheet({ video: v, onClose }: { video: Video & { metrics: Metrics | null }; onClose: () => void }) {
+export function VideoSheet({ video: v, progress, onClose }: { video: Video & { metrics: Metrics | null }; progress: VideoProgress | null; onClose: () => void }) {
   const a = useAction();
   const [title, setTitle] = useState(v.details?.title ?? v.title);
   const [description, setDescription] = useState(v.details?.description ?? '');
@@ -19,6 +21,7 @@ export function VideoSheet({ video: v, onClose }: { video: Video & { metrics: Me
   const m = v.metrics;
   return (
     <Sheet title={waiting ? 'Ready for you' : v.title} wide onClose={onClose}>
+      {progress && !waiting && <div className="sheet-progress"><Overall progress={progress} /><Steps progress={progress} /></div>}
       <div className={`review ${v.format}`}>
         {finished ? <video src={`media://${v.id}/final.mp4`} poster={v.format === 'video' ? `media://${v.id}/thumbnail.png` : undefined} controls preload="metadata" /> : (
           <div className="brief"><p>{v.brief.premise}</p><ul>{v.brief.beats.map((b, i) => <li key={i}>{b}</li>)}</ul></div>
@@ -59,9 +62,27 @@ export function VideoSheet({ video: v, onClose }: { video: Video & { metrics: Me
   );
 }
 
+function Swatches({ label, list, value }: { label: string; list: { value: Accent; label: string }[]; value: Accent }) {
+  return <div className="swatches small" role="radiogroup" aria-label={label}>{list.map((a) => <button key={a.value} type="button" role="radio" aria-checked={value === a.value} aria-label={a.label} title={a.label} data-accent={a.value} onClick={() => h.settings({ accent: a.value })}><i /></button>)}</div>;
+}
+
+function updateLine(u: UpdateStatus): string {
+  switch (u.phase) {
+    case 'off': return 'This copy does not update itself.';
+    case 'checking': return 'Looking for a new version';
+    case 'downloading': return `Downloading ${u.next}, ${Math.round(u.progress * 100)}%`;
+    case 'ready': return `${u.next} is ready. It installs when nothing is being made and you are not using the app.`;
+    case 'error': return u.message;
+    default: return u.checkedAt ? `Up to date, checked ${ago(u.checkedAt)}` : 'Not checked yet';
+  }
+}
+
 export function SettingsSheet({ s, onClose }: { s: Snapshot; onClose: () => void }) {
   const claude = useAction();
   const yt = useAction();
+  const update = useAction();
+  const remove = useAction();
+  const [sure, setSure] = useState(false);
   const [about, setAbout] = useState(s.settings.about);
   const set = h.settings;
   useEffect(() => { // Saved shortly after typing stops.
@@ -72,9 +93,12 @@ export function SettingsSheet({ s, onClose }: { s: Snapshot; onClose: () => void
   const lost = s.youtube.needsReconnect || !s.youtube.connected;
   return (
     <Sheet title="Settings" onClose={onClose}>
-      <h3>Channel</h3>
+      <h3>{s.channels.length > 1 ? `Channel: ${s.youtube.channel?.title ?? 'not connected'}` : 'Channel'}</h3>
       <label className="field"><span>What it is about</span><textarea rows={4} value={about} onChange={(e) => setAbout(e.target.value)} /></label>
       <Rhythm s={s.settings} />
+      {s.channels.length > 1 && <div className="rows"><Row title="Remove this channel" note={sure ? 'It stops here and is signed out. Nothing on YouTube changes. Connect it again later and Hermes still remembers it.' : undefined}>
+        {sure ? <Button kind="danger" busy={remove.busy} onClick={async () => { if (await remove.run(() => h.channelRemove(s.channelId))) onClose(); }}>Remove</Button> : <Button kind="quiet" onClick={() => setSure(true)}>Remove</Button>}
+      </Row><Problem text={remove.error} /></div>}
       <h3>Connections</h3>
       <div className="rows">
         <Row title="Claude and Hermes" note={s.claude.signedIn ? `Signed in${s.claude.email ? ` as ${s.claude.email}` : ''}` : 'Signed out'}>
@@ -98,9 +122,23 @@ export function SettingsSheet({ s, onClose }: { s: Snapshot; onClose: () => void
       </div>
       <h3>Look</h3>
       <div className="rows">
-        <Row title="Color"><div className="swatches small" role="radiogroup" aria-label="Color">{ACCENTS.map((a) => <button key={a.value} type="button" role="radio" aria-checked={s.settings.accent === a.value} aria-label={a.label} data-accent={a.value} onClick={() => set({ accent: a.value })}><i /></button>)}</div></Row>
+        <Row title="Color"><Swatches label="Color" list={ACCENTS} value={s.settings.accent} /></Row>
+        <Row title="Gradient"><Swatches label="Gradient" list={GRADIENTS} value={s.settings.accent} /></Row>
         <Row title="Appearance"><Choices label="Appearance" value={s.settings.theme} options={THEMES} onChange={(theme) => set({ theme })} /></Row>
         <Row title="Language"><Choices label="Language" value={s.settings.language} options={LANGUAGES} onChange={(language) => set({ language })} /></Row>
+      </div>
+      <h3>Background</h3>
+      <div className="backgrounds" role="radiogroup" aria-label="Background">{BACKGROUNDS.map((b) => (
+        <button key={b.value} type="button" role="radio" aria-checked={s.settings.background === b.value} onClick={() => set({ background: b.value })}><span className="preview"><Backdrop kind={b.value} /></span><b>{b.label}</b><span>{b.moving ? 'Moving' : 'Still'}</span></button>
+      ))}</div>
+      <h3>Updates</h3>
+      <div className="rows">
+        <Row title={`Hydrogen ${s.update.version}`} note={updateLine(s.update)}>
+          {s.update.phase === 'ready' ? <Button kind="main" onClick={() => h.updateInstall()}>Restart and update</Button>
+            : s.update.phase !== 'off' && <Button kind="quiet" busy={update.busy || s.update.phase === 'checking' || s.update.phase === 'downloading'} onClick={() => update.run(h.updateCheck)}>Check now</Button>}
+        </Row>
+        <Row title="Update automatically"><Switch label="Update automatically" on={s.settings.autoUpdate} onChange={(autoUpdate) => set({ autoUpdate })} /></Row>
+        <Problem text={update.error} />
       </div>
     </Sheet>
   );

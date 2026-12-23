@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 
 /** One proton, one electron. While something is being made, the electron moves. */
 export function Mark({ size = 28, moving = false }: { size?: number; moving?: boolean }) {
@@ -19,8 +19,30 @@ export function Choices<T extends string | number | null>({ label, value, option
   label: string; value: T; options: { value: T; label: string; note?: string }[]; onChange: (v: T) => void;
 }) {
   const big = options.some((o) => o.note);
+  const box = useRef<HTMLDivElement>(null);
+  const thumb = useRef<HTMLElement>(null);
+  useLayoutEffect(() => { // The highlight slides from the old choice to the new one.
+    if (big) return;
+    const put = (slide: boolean) => {
+      const on = box.current?.querySelector<HTMLElement>('[aria-checked=true]');
+      const t = thumb.current;
+      if (!t) return;
+      t.style.transition = slide ? '' : 'none';
+      t.style.opacity = on ? '1' : '0';
+      if (on) Object.assign(t.style, { width: `${on.offsetWidth}px`, height: `${on.offsetHeight}px`, transform: `translate(${on.offsetLeft}px, ${on.offsetTop}px)` });
+    };
+    put(Boolean(thumb.current?.style.width));
+    let size = `${box.current!.offsetWidth}x${box.current!.offsetHeight}`;
+    const watch = new ResizeObserver(() => { // Also when a panel that was still closed opens.
+      const next = `${box.current?.offsetWidth}x${box.current?.offsetHeight}`;
+      if (next !== size) { size = next; put(false); }
+    });
+    watch.observe(box.current!);
+    return () => watch.disconnect();
+  }, [value, big, options.length]);
   return (
-    <div className={big ? 'choices big' : 'choices'} role="radiogroup" aria-label={label}>
+    <div ref={box} className={big ? 'choices big' : 'choices'} role="radiogroup" aria-label={label}>
+      {!big && <i className="thumb" ref={thumb} aria-hidden="true" />}
       {options.map((o) => (
         <button key={String(o.value)} type="button" role="radio" aria-checked={o.value === value} onClick={() => onChange(o.value)}>
           <span className="choice-name">{o.label}</span>{o.note && <span className="choice-note">{o.note}</span>}
@@ -40,6 +62,21 @@ export function Switch({ label, on, onChange }: { label: string; on: boolean; on
 
 export function Problem({ text }: { text: string }) { return text ? <p className="problem" role="alert">{text}</p> : null; }
 
+/** A small panel under a button. Escape and a click outside close it. */
+export function usePopover(onClose?: () => void) {
+  const [open, set] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const setOpen = (v: boolean) => { if (open && !v) onClose?.(); set(v); };
+  useEffect(() => {
+    if (!open) return;
+    const out = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    addEventListener('mousedown', out); addEventListener('keydown', esc);
+    return () => { removeEventListener('mousedown', out); removeEventListener('keydown', esc); };
+  });
+  return { open, setOpen, box };
+}
+
 /** A panel over the page. Escape and a click outside close it. */
 export function Sheet({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -56,7 +93,8 @@ export function Sheet({ title, onClose, wide, children }: { title: string; onClo
 
 const PATHS = {
   close: 'M6 6l12 12M18 6L6 18', bell: 'M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16zM10 20.5h4', gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 4.5v5M8 14.5v5',
-  play: 'M8 5.5v13l10.5-6.5L8 5.5z', pause: 'M8.5 6v12M15.5 6v12', check: 'M5 12.5l4.5 4.5L19 7.5', back: 'M14.5 6l-6 6 6 6', refresh: 'M19 12a7 7 0 1 1-2-4.9M19 4v4h-4',
+  play: 'M8 5.5v13l10.5-6.5L8 5.5z', pause: 'M8.5 6v12M15.5 6v12', check: 'M5 12.5l4.5 4.5L19 7.5', back: 'M14.5 6l-6 6 6 6', refresh: 'M19 12a7 7 0 1 1-2-4.9M19 4v4h-4', plus: 'M12 5.5v13M5.500 12h13',
+  grid: 'M4.500 4.500h6v6h-6ZM13.500 4.500h6v6h-6ZM4.500 13.500h6v6h-6ZM13.500 13.500h6v6h-6Z', nudge: 'M4 12h9M10 8l4 4-4 4M18 5.500c2 4 2 9 0 13',
 };
 export function Icon({ name }: { name: keyof typeof PATHS }) {
   return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[name]} /></svg>;

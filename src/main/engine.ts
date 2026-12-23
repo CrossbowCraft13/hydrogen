@@ -195,8 +195,9 @@ export class Engine {
     const trends = await this.trends(s);
     const rejected: string[] = [];
     for (let i = 0; i < 3; i++) {
+      const nudges = db.nudges();
       const brief: Brief = await this.d.hermes.ask(P.planPrompt({
-        settings: s, strategy: db.strategy(), lessons: db.lessons(), trends, now: this.now(), rejected,
+        settings: s, strategy: db.strategy(), lessons: db.lessons(), trends, now: this.now(), rejected, nudges: nudges.map((n) => n.text),
         videos: this.withMetrics(db.videos('published', 'scheduled')),
       }), P.BriefSchema, { signal: this.abort?.signal });
       if (s.format === 'video' || s.format === 'short') brief.format = s.format;
@@ -210,7 +211,8 @@ export class Engine {
         createdAt: this.now(), updatedAt: this.now(),
       };
       db.saveVideo(v);
-      db.addActivity('hermes', `Planned "${brief.title}"`, id);
+      db.useNudges(nudges.map((n) => n.id), id);
+      db.addActivity('hermes', `Planned "${brief.title}"${nudges.length ? ', following your nudge' : ''}`, id);
       return;
     }
     throw new Error('Hermes kept repeating earlier videos.');

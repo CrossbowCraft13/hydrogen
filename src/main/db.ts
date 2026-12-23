@@ -1,8 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
 import type {
-  Activity, ChannelDay, Lesson, Metrics, Notice, NoticeAction, Settings, Strategy, Video, VideoStatus,
+  Activity, ChannelDay, Lesson, Metrics, Notice, NoticeAction, Nudge, Settings, Strategy, Video, VideoStatus,
 } from '../shared/types';
-import { DEFAULT_SETTINGS } from '../shared/types';
+import { DEFAULT_SETTINGS, NUDGE_VIDEOS } from '../shared/types';
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -44,6 +45,23 @@ export class Db {
   }
 
   strategy(): Strategy | null { return this.get<Strategy>('strategy'); }
+
+  // Nudges: ideas from the owner for the next few videos
+
+  nudges(): Nudge[] { return this.get<Nudge[]>('nudges') ?? []; }
+
+  addNudge(text: string): Nudge {
+    const n: Nudge = { id: randomUUID(), at: this.now(), text, videoIds: [] };
+    this.set('nudges', [...this.nudges(), n]);
+    return n;
+  }
+
+  removeNudge(id: string) { this.set('nudges', this.nudges().filter((n) => n.id !== id)); }
+
+  /** Counts a planned video toward the nudges Hermes saw, and drops the ones that are done. */
+  useNudges(ids: string[], videoId: string) {
+    this.set('nudges', this.nudges().map((n) => (ids.includes(n.id) ? { ...n, videoIds: [...n.videoIds, videoId] } : n)).filter((n) => n.videoIds.length < NUDGE_VIDEOS));
+  }
 
   // Videos
 
@@ -133,6 +151,12 @@ export class Db {
   addActivity(actor: Activity['actor'], text: string, videoId: string | null = null) {
     this.db.prepare('INSERT INTO activity (at, video_id, actor, text) VALUES (?, ?, ?, ?)').run(this.now(), videoId, actor, text);
     this.db.exec('DELETE FROM activity WHERE id <= (SELECT MAX(id) FROM activity) - 2000');
+  }
+
+  /** Everything that was done for one video, oldest first. */
+  activityOf(videoId: string): Pick<Activity, 'at' | 'actor' | 'text'>[] {
+    const rows = this.db.prepare('SELECT at, actor, text FROM activity WHERE video_id = ? ORDER BY id').all(videoId) as Record<string, unknown>[];
+    return rows.map((r) => ({ at: Number(r.at), actor: r.actor as Activity['actor'], text: String(r.text) }));
   }
 
   activity(limit = 40): Activity[] {

@@ -17,3 +17,14 @@ export function when(t: number, now = Date.now()): string {
   const days = Math.floor((t - start.getTime()) / 86_400_000);
   return days === 0 ? `today at ${time}` : days === 1 ? `tomorrow at ${time}` : `${d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })} at ${time}`;
 }
+
+/** How long something took, such as "0.4 s", "12 s" or "3 min 5 s". */
+export function took(ms: number): string {
+  const s = ms / 1000;
+  if (s < 10) return `${s.toFixed(1)} s`;
+  if (s < 60) return `${Math.round(s)} s`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m} min ${Math.round(s % 60)} s` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+export const clock = (t: number) => new Date(t).toLocaleTimeString('en-GB');
+export const size = (bytes: number) => bytes >= 1e12 ? `${(bytes / 1e12).toFixed(1)} TB` : `${Math.round(bytes / 1e9)} GB`;
