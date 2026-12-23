@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Metrics, Notice, Snapshot, Video, VideoProgress } from '../../shared/types';
-import { AllNumbers, CallLog, Computer, Evidence, Queue, Services, Strategy, VideoTable } from './Advanced';
+import { AllNumbers, CallLog, Computer, Evidence, KeptThings, Queue, Services, Strategy, VideoTable } from './Advanced';
 import { lessMotion } from './Backdrop';
 import { h, useAction } from './bridge';
 import { TrendChart } from './chart';
@@ -34,6 +34,7 @@ export function Dashboard({ s }: { s: Snapshot }) {
           <button type="button" className={`button posted ${library ? 'on' : ''}`} aria-pressed={library} onClick={() => setLibrary(!library)}><Icon name="grid" /><span>Posted</span></button>
           <NudgeButton key={s.channelId} nudges={s.nudges} />
           <Choices label="Mode" value={s.settings.mode} options={[{ value: 'manual', label: 'Manual' }, { value: 'auto', label: 'Automatic' }]} onChange={(m) => h.mode(m)} />
+          <PowerButton s={s} />
           <Bell notices={s.notices} onReview={setOpen} onSettings={() => setSettings(true)} />
           <button type="button" className="icon-button gear" aria-label="Settings" onClick={() => setSettings(true)}><Icon name="gear" /></button>
         </div>
@@ -46,6 +47,7 @@ export function Dashboard({ s }: { s: Snapshot }) {
           {view === 'advanced' ? <>
             <div className="pair thirds"><Queue s={s} onOpen={setOpen} /><Strategy s={s} /><Computer s={s} /></div>
             <VideoTable s={s} onOpen={setOpen} />
+            <KeptThings s={s} />
             <Evidence s={s} />
           </> : (s.videos.length > 0 || s.lessons.length > 0) && (
             <div className="pair">
@@ -62,6 +64,37 @@ export function Dashboard({ s }: { s: Snapshot }) {
   );
 }
 
+/** One switch. Lit means: sleep when there is nothing to do, wake when there is. */
+function PowerButton({ s }: { s: Snapshot }) {
+  const a = useAction();
+  const { open, setOpen, box } = usePopover();
+  const on = s.settings.powerControl;
+  const { problem, wakeBlocked, wakeAt } = s.power;
+  // Said once when it is switched on, not all the time.
+  useEffect(() => { if (on && wakeBlocked) setOpen(true); }, [on, wakeBlocked]);
+  const press = () => {
+    if (!on && problem) { setOpen(!open); return; }
+    void h.settings({ powerControl: !on });
+    setOpen(false);
+  };
+  const text = problem ?? (on ? `Power control is on. The computer sleeps when everything is done${wakeAt ? ` and wakes ${when(wakeAt)}` : ''}.` : 'Power control is off. The computer stays on.');
+  return (
+    <div className="pop-anchor" ref={box}>
+      <button type="button" className={`icon-button power ${on ? 'lit' : ''}`} aria-pressed={on} aria-label="Power control" title={text} onClick={press}><Icon name="power" /></button>
+      {open && (problem || wakeBlocked) && <div className="popover power-box" role="region" aria-label="Power control">
+        {on && wakeBlocked ? <><p>Windows is set never to wake up by itself, so Hydrogen will not put the computer to sleep.</p><Button kind="main" busy={a.busy} onClick={() => a.run(h.powerAllowWake)}>Allow waking up</Button><Problem text={a.error} /></> : <p>{problem}</p>}
+      </div>}
+    </div>
+  );
+}
+
+/** The last minute before the computer sleeps. */
+function Countdown({ at }: { at: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(t); }, []);
+  return <div className="countdown" role="status"><Icon name="power" /><p>Everything is done. Going to sleep in {Math.max(0, Math.ceil((at - now) / 1000))} seconds.</p><Button onClick={() => h.stayAwake()}>Stay awake</Button></div>;
+}
+
 function Now({ s, waiting, onReview }: { s: Snapshot; waiting: Video | null; onReview: (id: string) => void }) {
   const working = WORKING.has(s.engine.phase);
   const current = s.videos.find((v) => ['planned', 'producing', 'describing', 'publishing'].includes(v.status));
@@ -76,12 +109,15 @@ function Now({ s, waiting, onReview }: { s: Snapshot; waiting: Video | null; onR
       {s.progress && <Steps progress={s.progress} deep={s.settings.view === 'advanced'} />}
     </section>
   );
+  const stand = s.using.claude && s.using.claude !== s.settings.provider ? s.providers.find((p) => p.id === s.using.claude)?.name : null;
   return (
     <section className="panel now">
+      {s.power.sleepAt && <Countdown at={s.power.sleepAt} />}
       <div className="now-row">
       <Mark size={64} moving={working} />
       <div className="now-text">
         <h1>{s.engine.text || 'Starting'}{s.engine.until ? ` ${when(s.engine.until)}` : ''}</h1>
+        {stand && working && <p className="stand-in">{stand} stands in until the limit ends.</p>}
         <p aria-live="polite">{working && current ? <><b>{current.title}</b>{latest && <span>{latest.text}, {ago(latest.at)}</span>}</> : s.engine.phase === 'paused' ? 'Nothing is made or published until you resume. Uploads that are already scheduled still go out.' : s.activity[0]?.text}</p>
       </div>
       {s.progress && working && <Overall progress={s.progress} />}
@@ -183,7 +219,7 @@ function Bell({ notices, onReview, onSettings }: { notices: Notice[]; onReview: 
     if (x.type === 'review') onReview(x.videoId);
     if (x.type === 'set-mode') void h.mode(x.mode);
     if (x.type === 'resume') void h.pause(false);
-    if (x.type === 'connect-youtube' || x.type === 'connect-claude') onSettings();
+    if (x.type === 'connect-youtube' || x.type === 'connect-claude' || x.type === 'connect-ai') onSettings();
   };
   return (
     <div className="pop-anchor bell" ref={box}>

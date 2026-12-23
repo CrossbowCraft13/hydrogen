@@ -2,13 +2,14 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { agentEnv, run } from '../proc';
+import { CLAUDE_ROUTE, type Route } from '../providers/router';
 import { classify } from './errors';
 
 /** Hermes' official plugin that answers through the user's own signed-in Claude Code. */
 export const CLAUDE_PLUGIN = 'claude-subscription-directsdk';
 const PROVIDER = 'claude-subscription-directsdk-experimental';
 
-export interface AskOptions { signal?: AbortSignal }
+export interface AskOptions { signal?: AbortSignal; via?: Route }
 
 /**
  * Hermes Agent with its own home folder, so its memory is about this channel only and any
@@ -37,17 +38,16 @@ export class Hermes {
     return bin;
   }
 
-  /** Connects Hermes to Claude. Safe to run again. */
-  async configure() {
+  /** Gets Hermes ready, with its connection to the owner's Claude plan when that is used. Safe to run again. */
+  async configure(claude = true) {
     const bin = this.command();
     const env = this.vars();
-    const list = await run(bin, ['plugins', 'list'], { env, timeoutMs: 120_000 });
-    if (!list.stdout.includes('claude-subscription')) {
+    if (claude && !(await run(bin, ['plugins', 'list'], { env, timeoutMs: 120_000 })).stdout.includes('claude-subscription')) {
       const r = await run(bin, ['plugins', 'install', CLAUDE_PLUGIN], { env, timeoutMs: 5 * 60_000 });
       if (r.code !== 0) throw new Error(`Hermes could not add its Claude connection: ${(r.stderr || r.stdout).trim().slice(-300)}`);
     }
     for (const [key, value] of [
-      ['model.provider', PROVIDER], ['model.default', 'sonnet'],
+      ...(claude ? [['model.provider', PROVIDER], ['model.default', 'sonnet']] : []),
       ['memory.memory_char_limit', '12000'], ['memory.user_char_limit', '4000'],
     ]) {
       const r = await run(bin, ['config', 'set', key, value], { env, timeoutMs: 60_000 });
@@ -74,6 +74,12 @@ export class Hermes {
     }
   }
 
+  /** The owner's Claude plan is Hermes' own setting. Anything else is named for this one question. */
+  private modelArgs(via: Route): string[] {
+    const effort = via.effort === 'auto' ? [] : ['--reasoning', via.effort];
+    return via.openai ? ['--provider', 'custom', '--base-url', via.openai.url, '--api-key', via.openai.key, '--model', via.quick, ...effort] : effort;
+  }
+
   private async chat(prompt: string, o: AskOptions): Promise<string> {
     const file = join(this.home, `query-${process.pid}-${Date.now()}.txt`);
     writeFileSync(file, prompt);
@@ -81,7 +87,7 @@ export class Hermes {
       const r = await run(this.command(), [
         'chat', '--query-file', file, '--format', 'stream-json', '--source', 'tool',
         // Memory and skills only. Viewer comments pass through here, so Hermes gets no shell, files or web.
-        '--toolsets', 'memory,skills', '--max-turns', '16',
+        '--toolsets', 'memory,skills', '--max-turns', '16', ...this.modelArgs(o.via ?? CLAUDE_ROUTE),
       ], { env: this.vars(), cwd: this.home, timeoutMs: 20 * 60_000, signal: o.signal });
       const events = r.stdout.split(/\r?\n/).flatMap((l) => { try { return l.startsWith('{') ? [JSON.parse(l)] : []; } catch { return []; } });
       const result = events.findLast((e) => e.type === 'result');

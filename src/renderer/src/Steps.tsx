@@ -1,13 +1,16 @@
 import { useState, type CSSProperties } from 'react';
 import type { VideoProgress, VideoStep } from '../../shared/types';
-import { clock } from './format';
+import { clock, left, when } from './format';
 import { Icon } from './ui';
 
 const WHO = { hermes: 'Hermes', claude: 'Claude', hydrogen: 'Hydrogen', you: 'You' };
 
 /** How far the whole video is. */
 export function Overall({ progress: p }: { progress: VideoProgress }) {
-  return <div className="overall" role="progressbar" aria-label="Whole video" aria-valuemin={0} aria-valuemax={100} aria-valuenow={p.percent}><b>{p.percent}<small>%</small></b><span>{p.videoId === null ? 'estimated' : p.estimate ? 'done, estimated' : 'done'}</span></div>;
+  return <div className="overall" role="progressbar" aria-label="Whole video" aria-valuemin={0} aria-valuemax={100} aria-valuenow={p.percent}>
+    <b>{p.percent}<small>%</small></b>
+    <span className="eta" title={p.left ? `Finished ${when(Date.now() + p.left)}, if nothing gets in the way` : undefined}>{p.left ? `about ${left(p.left)} left` : p.videoId === null ? 'estimated' : p.steps.some((x) => x.id === 'approval' && x.state === 'active') ? 'done, estimated' : 'working out the time left'}</span>
+  </div>;
 }
 
 const value = (s: VideoStep) => s.id === 'approval' && s.state !== 'done' ? (s.state === 'active' ? 'Your turn' : '') : `${s.percent}%`;

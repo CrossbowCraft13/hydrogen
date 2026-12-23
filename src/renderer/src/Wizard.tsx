@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Snapshot } from '../../shared/types';
+import type { ProviderView, Snapshot } from '../../shared/types';
+import { Connect, Connected, Model } from './Ai';
 import { h, useAction } from './bridge';
 import { ChannelTabs } from './Channels';
 import { ConnectYouTube, GoogleKey } from './GoogleKey';
 import { ACCENTS, GRADIENTS, LANGUAGES, THEMES } from './options';
+import { MessageKinds, messagesOn, MessagesReady, MessagesSetup } from './Messages';
 import { fit, fromSvg, readFile } from './pictures';
 import { Rhythm } from './Rhythm';
-import { Button, Choices, Icon, Mark, Problem, Row, Switch } from './ui';
+import { Button, Choices, Icon, Mark, Problem, Row, Select, Switch } from './ui';
 
 interface StepProps { s: Snapshot; next: () => void }
 
@@ -49,6 +51,62 @@ function Look({ s, next }: StepProps) {
   );
 }
 
+const FREE: ProviderView['kind'][] = ['free', 'local'];
+/** Which AI does the work. The next step connects it. */
+function AiStep({ s, next }: StepProps) {
+  const now = s.providers.find((p) => p.id === s.settings.provider)!;
+  const kind = now.kind === 'subscription' ? 'claude' : FREE.includes(now.kind) ? 'free' : 'key';
+  return <Frame title="Choose your AI" lead="It animates your videos, and it thinks for Hermes, who runs the channel. You can change it at any time." action={<Button kind="main" onClick={next}>Continue</Button>}>
+    <Choices label="AI" value={kind} onChange={(k) => { if (k !== kind) void h.settings({ provider: k === 'claude' ? 'claude' : k === 'free' ? 'openrouter-free' : 'openai' }); }} options={[
+      { value: 'claude', label: 'Your Claude plan, recommended', note: 'Makes the best videos by far. Needs a paid Claude subscription.' },
+      { value: 'free', label: 'A free AI', note: 'No subscription. The videos are simpler, and online ones have a daily limit.' },
+      { value: 'key', label: 'Another AI', note: 'OpenAI, DeepSeek, Grok and others, with your own key.' },
+    ]} />
+  </Frame>;
+}
+
+function ConnectStep(p: StepProps) { return p.s.settings.provider === 'claude' ? <ClaudeStep {...p} /> : <OtherAiStep {...p} />; }
+
+function OtherAiStep({ s, next }: StepProps) {
+  const a = useAction();
+  const p = s.providers.find((x) => x.id === s.settings.provider)!;
+  const free = FREE.includes(p.kind);
+  const list = s.providers.filter((x) => (free ? FREE.includes(x.kind) : x.kind === 'key' || x.kind === 'custom'));
+  const done = p.ready && s.claude.installed && s.hermes.installed;
+  const setUp = () => a.run(h.agentsSetUp);
+  return (
+    <Frame title="Connect your AI" lead="Hydrogen tries it out once and chooses a model that suits the work."
+      action={done ? <Button kind="main" onClick={next}>Continue</Button> : p.ready && <Button kind="main" busy={a.busy} onClick={setUp}>{a.busy ? s.claude.installed ? 'Setting up Hermes' : 'Installing Claude Code' : 'Set up Claude Code and Hermes'}</Button>}>
+      {free ? <Choices label="Free AI" value={p.id} options={list.map((x) => ({ value: x.id, label: x.name.replace(', free models', '') }))} onChange={(provider) => h.settings({ provider })} />
+        : <Select label="AI" value={p.id} options={list.map((x) => ({ value: x.id, label: x.name }))} onChange={(provider) => h.settings({ provider })} />}
+      {p.ready ? <><Connected p={p} /><div className="rows"><Model s={s} p={p} /></div>{a.busy && <p className="hint">This takes several minutes, once. Claude Code is only the tool here. It uses {p.name}, and needs no Claude account.</p>}</> : <Connect key={p.id} p={p} onDone={() => { if (!s.hermes.installed) void setUp(); }} />}
+      <Problem text={a.error} />
+    </Frame>
+  );
+}
+
+/** For later evenings when the plan's limit is reached. Optional, and closed until asked for. */
+function Backup({ s }: { s: Snapshot }) {
+  const [open, setOpen] = useState(false);
+  const [id, setId] = useState('openrouter-free');
+  const now = s.providers.find((p) => p.id === s.settings.fallback);
+  if (now?.ready) return <p className="ok"><Icon name="check" /> {now.name} takes over when your Claude limit is reached.</p>;
+  if (!open) return <button type="button" className="link" onClick={() => setOpen(true)}>Add a free backup for when your limit is reached</button>;
+  const list = s.providers.filter((p) => FREE.includes(p.kind));
+  const p = list.find((x) => x.id === id)!;
+  return <div className="stack wide">
+    <Choices label="Backup" value={id} options={list.map((x) => ({ value: x.id as string, label: x.name.replace(', free models', '') }))} onChange={setId} />
+    {p.ready ? <Button onClick={() => h.settings({ fallback: p.id })}>Use {p.name}</Button> : <Connect key={id} p={p} onDone={() => void h.settings({ fallback: id })} />}
+  </div>;
+}
+
+function MessagesStep({ s, next }: StepProps) {
+  const on = messagesOn(s);
+  return <Frame title="Get news on your phone" lead="Hermes writes to you when a video is out or needs your word, and you can answer from anywhere." action={<Button kind={on ? 'main' : 'plain'} onClick={next}>{on ? 'Continue' : 'Skip for now'}</Button>}>
+    {on ? <><MessagesReady s={s} /><MessageKinds s={s} /></> : <MessagesSetup s={s} />}
+  </Frame>;
+}
+
 function ClaudeStep({ s, next }: StepProps) {
   const a = useAction();
   const [code, setCode] = useState('');
@@ -58,6 +116,7 @@ function ClaudeStep({ s, next }: StepProps) {
     <Frame title="Connect Claude" lead="Claude animates and edits. Hermes plans, writes and learns. One sign-in connects both, and it stays between you and Anthropic."
       action={done ? <Button kind="main" onClick={next}>Continue</Button> : <Button kind="main" busy={a.busy} onClick={() => a.run(h.claudeSignIn)}>{a.busy ? stage : s.claude.signedIn ? 'Set up Hermes' : 'Sign in with Claude'}</Button>}>
       {done && <p className="ok"><Icon name="check" /> Connected{s.claude.email ? ` as ${s.claude.email}` : ''}. Hermes is ready.</p>}
+      {done && <Backup s={s} />}
       {a.busy && !s.claude.installed && <p className="hint">This takes a minute or two, once.</p>}
       {a.busy && s.claude.signedIn && !s.hermes.installed && <p className="hint">Hermes brings its own tools, so this can take several minutes.</p>}
       {a.busy && s.claude.signInUrl && (
@@ -208,12 +267,13 @@ function Ready({ s }: StepProps) {
           </li>
         ))}
       </ul>
-      <div className="rows"><Row title="Start with Windows" note="Hydrogen has to be running to make videos."><Switch label="Start with Windows" on={s.settings.launchAtLogin} onChange={(launchAtLogin) => h.settings({ launchAtLogin })} /></Row></div>
+      <div className="rows"><Row title="Start with Windows" note="Hydrogen has to be running to make videos."><Switch label="Start with Windows" on={s.settings.launchAtLogin} onChange={(launchAtLogin) => h.settings({ launchAtLogin })} /></Row>
+        {!s.power.problem && <Row title="Sleep when everything is done" note="The computer wakes by itself for the next piece of work."><Switch label="Sleep when everything is done" on={s.settings.powerControl} onChange={(powerControl) => h.settings({ powerControl })} /></Row>}</div>
       <Problem text={a.error} />
     </Frame>
   );
 }
 
-const STEPS = [Look, ClaudeStep, Language, ModeStep, YouTubeStep, Identity, About, RhythmStep, Ready];
+const STEPS = [Look, AiStep, ConnectStep, Language, ModeStep, YouTubeStep, Identity, About, RhythmStep, MessagesStep, Ready];
 /** A further channel only needs what belongs to the channel. */
 const EXTRA_STEPS = [YouTubeStep, Identity, About, RhythmStep, ModeStep, Ready];

@@ -1,11 +1,15 @@
 // A stand-in for Google's sign-in, YouTube and YouTube Analytics.
 import { createServer } from 'node:http';
 
+const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAUElEQVR42u3PQQkAAAgEsAthHPtHMYcRfAuDFViq57UICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICFwWdGZhHgPapSIAAAAASUVORK5CYII=', 'base64');
+
 export function startGoogle(port = 0) {
   const s = {
     channel: { id: 'UC1', title: 'My Channel', description: 'Old words' }, uploads: [], videos: new Map(), thumbnails: [], banners: 0, branding: null,
     refreshes: 0, revoked: false, scopes: null, failChunks: 0, monetized: false, views: () => 1000, dropAfterLastChunk: false, quota: false, now: () => Date.now(),
     /** With `multi`, each sign-in stays with the channel that was chosen for it. */
+    /** Other people's channels, by handle, for nudges that name one. */
+    known: new Map(), deleted: [],
     multi: false, signedIn: new Map(), others: [], revokes: 0,
   };
   const server = createServer(async (req, res) => {
@@ -28,10 +32,15 @@ export function startGoogle(port = 0) {
       }
       return json({ access_token: 'first', refresh_token: 'r1', expires_in: 3600, scope: s.scopes });
     }
+    if (p === '/picture.png') { res.setHeader('content-type', 'image/png'); res.end(PICTURE); return; }
     if (p === '/revoke') s.revokes++;
     if (p === '/revoke') return json({});
     if (!req.headers.authorization?.startsWith('Bearer ')) return error(401, 'authError');
     if (p === '/api/channels' && req.method === 'PUT') { s.branding = JSON.parse(body); s.channel.description = s.branding.brandingSettings.channel.description; return json({}); }
+    if (p === '/api/channels' && (u.searchParams.has('forHandle') || u.searchParams.has('id'))) {
+      const who = u.searchParams.get('forHandle') ?? u.searchParams.get('id');
+      return json({ items: s.known.has(who) ? [{ id: who, contentDetails: { relatedPlaylists: { uploads: `known:${who}` } } }] : [] });
+    }
     const mine = s.signedIn.get(req.headers.authorization.slice(7)) ?? s.channel;
     if (p === '/api/channels') return json({ items: mine ? [{ id: mine.id, contentDetails: { relatedPlaylists: { uploads: `UU${mine.id}` } }, snippet: { title: mine.title, description: mine.description, thumbnails: {} }, statistics: { subscriberCount: '12', viewCount: '3400', videoCount: String(s.videos.size) }, brandingSettings: { channel: { title: mine.title, country: 'US' } } }] : [] });
     if (p === '/upload/channelBanners/insert') { s.banners++; return json({ url: 'x' }); }
@@ -59,11 +68,21 @@ export function startGoogle(port = 0) {
       res.statusCode = 308; if (up.got) res.setHeader('range', `bytes=0-${up.got - 1}`); res.end(); return;
     }
     if (p === '/upload/thumbnails/set') { s.thumbnails.push(u.searchParams.get('videoId')); return json({}); }
+    if (p === '/api/playlistItems' && u.searchParams.get('playlistId').startsWith('known:')) return json({ items: s.known.get(u.searchParams.get('playlistId').slice(6)).map((_, i) => ({ contentDetails: { videoId: `known${i}` } })) });
     if (p === '/api/playlistItems') {
       const all = [...s.videos.keys(), ...s.others.map((o) => o.id)];
       const from = Number(u.searchParams.get('pageToken') ?? 0), max = Number(u.searchParams.get('maxResults'));
       return json({ items: all.slice(from, from + max).map((videoId) => ({ contentDetails: { videoId } })), ...(from + max < all.length ? { nextPageToken: String(from + max) } : {}) });
     }
+    if (p === '/api/videos' && req.method === 'DELETE') {
+      const id = u.searchParams.get('id');
+      const there = s.videos.delete(id) || s.others.some((o) => o.id === id);
+      s.others = s.others.filter((o) => o.id !== id);
+      if (!there) return error(404, 'videoNotFound');
+      s.deleted.push(id);
+      res.statusCode = 204; res.end(); return;
+    }
+    if (p === '/api/videos' && u.searchParams.get('id').startsWith('known')) return json({ items: u.searchParams.get('id').split(',').map((id, i) => ({ id, snippet: { title: [...s.known.values()][0][i], thumbnails: { high: { url: `http://127.0.0.1:${server.address().port}/picture.png` } } }, contentDetails: { duration: `PT${30 + i}S` } })) });
     if (p === '/api/videos') {
       const items = u.searchParams.get('id').split(',').filter((id) => s.videos.has(id) || s.others.some((o) => o.id === id) || id.startsWith('trend')).map((id) => {
         const other = s.others.find((o) => o.id === id);

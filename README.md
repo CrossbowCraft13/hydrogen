@@ -4,9 +4,9 @@ A Windows app that runs a YouTube channel. Hermes Agent plans each video, writes
 
 ## Setup
 
-Run the newest `Hydrogen-Setup-<version>.exe` from [Releases](https://github.com/CrossbowCraft13/hydrogen/releases/latest). The app asks its questions one at a time, once. Two things need you:
+Run the newest `Hydrogen-Setup-<version>.exe` from [Releases](https://github.com/CrossbowCraft13/hydrogen/releases/latest). The app asks its questions one at a time, once. Connecting your phone is one of them, and can be skipped. Two things need you:
 
-1. **Claude.** Hydrogen installs Claude Code with Anthropic's installer and opens Anthropic's sign-in page. A paid Claude plan is needed. Hermes uses the same sign-in. Hydrogen never sees the password or the token.
+1. **An AI.** Recommended is a paid Claude plan: Hydrogen installs Claude Code with Anthropic's installer and opens Anthropic's sign-in page, and Hermes uses the same sign-in. Hydrogen never sees the password or the token. Without a plan, choose a free AI or one of your own. See [Which AI](#which-ai).
 2. **A Google key.** Google requires every app that uploads to YouTube to have one. The app links to the three pages where you make it, for free, in about five minutes. Choose **External** and press **Publish app**, or Google signs you out every week.
 
 On the last step Hydrogen downloads Blender, FilmCraft, EffectCraft, AniCraft, SoundCraft and PhotoCraft if they are missing.
@@ -15,24 +15,59 @@ On the last step Hydrogen downloads Blender, FilmCraft, EffectCraft, AniCraft, S
 
 | Step | Who | What happens |
 | --- | --- | --- |
-| Plan | Hermes | Picks the next idea from the channel's results, its lessons and what works in the niche |
-| Make | Claude | Writes scenes, renders, narrates, mixes and edits, and checks its own frames |
+| Plan | Hermes | Picks the next idea from the channel's results, its lessons, your nudges and what works in the niche |
+| Prepare | Claude | One Claude writes the script, records the narration, fixes the look and splits the video into scenes |
+| Animate | Claudes | Up to six at once, each on its own scene and in its own folder |
+| Edit | Claude | The first one joins the scenes, mixes the sound and makes the thumbnail |
 | Check | Hydrogen | Refuses a video that is black, frozen, silent, damaged or the wrong size or length |
+| Revise | Claude | Once. It sees its video described by someone who did not make it, and improves the weakest parts |
+| Inspect | Hermes | Once. It can send the video back for one fix |
 | Describe | Hermes | Title, description, tags |
-| Approve | You | Only in manual mode |
+| Approve | You | Only in manual mode, in the window or from your phone |
 | Publish | Hydrogen | Uploads, and schedules at the best time |
-| Critique | Hermes | One review of the animation, after publishing. Claude reads it before the next video |
+| Rate | Hermes | Tells Claude what it did well and what not, after publishing, and again when YouTube has numbers |
 | Learn | Hermes | Studies the numbers after 2 days, 1 week and 4 weeks |
+
+**Honest ratings.** Hermes has to name the fact behind every remark: something a frame shows, something Hydrogen measured, or a number from YouTube. Hydrogen throws away any remark without one.
+
+**What stays.** Claude offers characters, sets and music from each video. Hermes keeps the ones that turned out well, and later videos use them instead of building them again. Hermes also writes down the channel's look and holds every video to it. Both are in the settings.
 
 Hydrogen keeps working from the tray when the window is closed.
 
 ## The window
 
 - **Simple and Advanced.** Simple shows the current video, the last 28 days and your videos. Advanced adds a live web of every program Hydrogen talks to, a log of each call, the computer's load, and what Hermes has learned.
-- **Steps.** Idea, Scenes, Animation, Sound, Edit, Title, Approval, Upload, each with its percent. Rendered frames and uploaded bytes are counted. What cannot be counted is judged from the work so far and marked as estimated.
+- **Steps.** From Idea to Upload, each with its percent, and the time left beside the total. Rendered frames and uploaded bytes are counted. What cannot be counted is judged from the work so far and marked as estimated. The time gets better with every video.
 - **Channels.** The + beside the channel's name adds another one. Each has its own videos, Hermes memory and settings, and they work at the same time. A removed channel keeps its files, and comes back when it is connected again.
-- **Nudge.** An idea for Hermes to use in the next three videos it plans. The video being made now does not change.
-- **Posted.** Everything on the channel, with its numbers when you point at it. The score is Hydrogen's own: it compares a post with the others of its kind on the same channel. All other numbers come from YouTube.
+- **Nudge.** An idea or a style for the next video, the next 3, 10 or 25, or all of them. Name a channel, such as @somechannel, and Hydrogen looks at its newest preview pictures so that Hermes can follow its look and format. It never takes over characters, footage or titles. The video being made now does not change.
+- **Power.** See [Power control](#power-control).
+- **Posted.** Everything on the channel, with its numbers when you point at it. The score is Hydrogen's own: it compares a post with the others of its kind on the same channel. All other numbers come from YouTube. You can delete a video there too. That deletes it from YouTube for good, so only you can do it, never Hermes or an automatic step.
+
+## Which AI
+
+Claude Code does the animating, and Hermes runs the channel. The AI behind each of them is your choice, in the setup and in Settings.
+
+| | What | Good to know |
+| --- | --- | --- |
+| Recommended | Your Claude plan | The best videos |
+| Free | OpenRouter's free models, Google Gemini | Need a free account. Daily limit, simpler videos |
+| Free | Ollama, LM Studio | Run on your computer without a limit. Need a strong graphics card |
+| Your own key | Claude API, OpenAI, OpenRouter, DeepSeek, Z.ai, Kimi, Grok, Groq, Mistral, or any other address | You pay the maker for what you use |
+
+- **Backup.** A second AI that takes over while the first is at its limit, and steps back when the limit ends.
+- **Model.** Hydrogen tries the models out with one small question and picks one that can use tools and see pictures. You can pick another.
+- **Effort.** How long the AI thinks, or automatic.
+- Keys are encrypted with your Windows account. Claude Code and Hermes never get them: they talk to Hydrogen on your computer, and Hydrogen adds the key.
+
+## Power control
+
+The power button in the top bar. When it is lit, the computer goes to sleep once everything is done or every AI is at its limit, and wakes by itself for the next piece of work. It does not sleep while someone uses the computer, while another program is busy, or when Windows could not wake it again. There is a one-minute countdown first.
+
+In Settings you choose whether a backup AI keeps the computer awake at your Claude limit, or whether it sleeps until the limit ends. While a video waits for your answer from the phone, the computer wakes every 45 minutes to look for it.
+
+## On your phone
+
+Hermes can write to you on Telegram, Discord or Slack through a bot of your own: when a video is out, when it needs your word, when something is wrong, or when the computer sleeps and wakes. You choose which. Answer with `approve`, `change: ...`, `discard`, `status`, `pause` or `resume`. The bot only listens to you. It knows you by a code from the setup.
 
 ## Updates
 
@@ -52,8 +87,8 @@ On by default, with a switch in Settings. Blender renders on the graphics card (
 
 - Claude Code gets the video's own folder, Blender, ffmpeg and the ArtCraft apps. It has no shell and no web access. The ffmpeg tool refuses paths outside the folder.
 - The scripts Claude writes for Blender are ordinary Python programs. Blender does not sandbox them, so they run with your user's rights.
-- Hermes gets its memory and skills only, in its own folder, separate from any other Hermes on the computer.
-- Google's tokens are encrypted with your Windows account.
+- Hermes gets its memory and skills only, in its own folder, separate from any other Hermes on the computer. For messages it has a second folder without any AI, so nothing that arrives there is ever read by a model.
+- Google's tokens, AI keys and the bot's token are encrypted with your Windows account.
 - Everything is stored in `%APPDATA%\Hydrogen`.
 
 ## Development
@@ -66,7 +101,7 @@ npm run build && npm run e2e
 npm run exe         # release/Hydrogen-Setup-<version>.exe, with its .blockmap and latest.yml
 ```
 
-Integration and end-to-end tests drive the real Claude Code, Hermes, Blender, FilmCraft and ffmpeg. Only the AI models' replies and Google's servers are stand-ins. `.github/workflows/windows.yml` does the same on a clean Windows machine, through the app's own installers and the built exe, and has the installed app update itself.
+Integration and end-to-end tests drive the real Claude Code, Hermes, Blender, FilmCraft and ffmpeg. Only the AI models' replies, Google's servers and Telegram are stand-ins. `.github/workflows/windows.yml` does the same on a clean Windows machine, through the app's own installers and the built exe, and has the installed app update itself.
 
 ### Publishing a version
 

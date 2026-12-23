@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   Activity, ChannelDay, Lesson, Metrics, Notice, NoticeAction, Nudge, Settings, Strategy, Video, VideoStatus,
 } from '../shared/types';
-import { DEFAULT_SETTINGS, NUDGE_VIDEOS } from '../shared/types';
+import { DEFAULT_SETTINGS, nudgeLength } from '../shared/types';
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -50,17 +50,19 @@ export class Db {
 
   nudges(): Nudge[] { return this.get<Nudge[]>('nudges') ?? []; }
 
-  addNudge(text: string): Nudge {
-    const n: Nudge = { id: randomUUID(), at: this.now(), text, videoIds: [] };
+  addNudge(text: string, videos?: number | null): Nudge {
+    const n: Nudge = { id: randomUUID(), at: this.now(), text, videoIds: [], ...(videos === undefined ? {} : { videos }) };
     this.set('nudges', [...this.nudges(), n]);
     return n;
   }
+
+  describeNudge(id: string, reference: string) { this.set('nudges', this.nudges().map((n) => (n.id === id ? { ...n, reference } : n))); }
 
   removeNudge(id: string) { this.set('nudges', this.nudges().filter((n) => n.id !== id)); }
 
   /** Counts a planned video toward the nudges Hermes saw, and drops the ones that are done. */
   useNudges(ids: string[], videoId: string) {
-    this.set('nudges', this.nudges().map((n) => (ids.includes(n.id) ? { ...n, videoIds: [...n.videoIds, videoId] } : n)).filter((n) => n.videoIds.length < NUDGE_VIDEOS));
+    this.set('nudges', this.nudges().map((n) => (ids.includes(n.id) ? { ...n, videoIds: [...n.videoIds, videoId] } : n)).filter((n) => n.videoIds.length < (nudgeLength(n) ?? Infinity)));
   }
 
   // Videos

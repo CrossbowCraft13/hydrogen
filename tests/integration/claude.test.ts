@@ -1,12 +1,15 @@
 import { build } from 'esbuild';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { Claude } from '../../src/main/agents/claude';
 import { LimitError } from '../../src/main/agents/errors';
+import { CLAUDE_ROUTE, Router } from '../../src/main/providers/router';
 import { findEncoders } from '../../src/main/studio/hardware';
+import { DEFAULT_SETTINGS } from '../../src/shared/types';
 import { startLlm, textOf } from '../mocks/llm.mjs';
 import { real } from './find';
 
@@ -79,7 +82,7 @@ describe.skipIf(!real.claude || !real.blender || !real.ffmpeg || !real.filmcraft
     let session = '';
     await claude.produce({
       job: { dir, format: 'video', targetSeconds: sceneSeconds, blender: real.blender, filmcraft: real.filmcraft, media: { ffmpeg: real.ffmpeg!, ffprobe: real.ffprobe! }, encoders: await findEncoders(real.ffmpeg!, true), gpu: true },
-      prompt: 'Make it.', model: 'sonnet', sessionId: null, signal: new AbortController().signal,
+      prompt: 'Make it.', via: CLAUDE_ROUTE, sessionId: null, signal: new AbortController().signal,
       craft: real.effectcraft ? [{ id: 'effectcraft', command: real.effectcraft, args: ['mcp', '--automation-read-root', dir, '--automation-write-root', dir] }] : [],
       onSession: (s) => { session = s; }, onActivity: (t) => activity.push(t),
     });
@@ -102,7 +105,7 @@ describe.skipIf(!real.claude || !real.blender || !real.ffmpeg || !real.filmcraft
     // The same session continues when something needs fixing.
     play([]);
     await claude.produce({
-      job: JSON.parse(readFileSync(join(dir, '.hydrogen', 'job.json'), 'utf8')), prompt: 'Change the ending.', model: 'sonnet', sessionId: session, craft: [],
+      job: JSON.parse(readFileSync(join(dir, '.hydrogen', 'job.json'), 'utf8')), prompt: 'Change the ending.', via: CLAUDE_ROUTE, sessionId: session, craft: [],
       signal: new AbortController().signal, onSession: () => {}, onActivity: () => {},
     });
     const all = textOf(llm.seen.findLast((r: any) => r.tools?.length));
@@ -114,11 +117,55 @@ describe.skipIf(!real.claude || !real.blender || !real.ffmpeg || !real.filmcraft
 describe.skipIf(!real.claude)('the real Claude Code', () => {
   it('answers a question in a fixed shape', async () => {
     script = (r) => (r.tools?.some((t: any) => t.name === 'StructuredOutput') ? { tool: { name: 'StructuredOutput', input: { name: 'Orbit' } } } : { text: 'done' });
-    expect(await claude.ask('Name it.', z.object({ name: z.string() }), 'sonnet')).toEqual({ name: 'Orbit' });
+    expect(await claude.ask('Name it.', z.object({ name: z.string() }))).toEqual({ name: 'Orbit' });
   });
   it('reports a usage limit as a limit, not a failure', async () => {
     script = () => ({ limit: true });
-    await expect(claude.ask('Name it.', z.object({ name: z.string() }), 'sonnet')).rejects.toBeInstanceOf(LimitError);
+    await expect(claude.ask('Name it.', z.object({ name: z.string() }))).rejects.toBeInstanceOf(LimitError);
+  });
+  it('works through another AI that only speaks OpenAI\'s form, with tools and pictures', async () => {
+    const settings = { ...DEFAULT_SETTINGS, effort: 'high' as const };
+    const kv = new Map<string, unknown>([['ai:custom', { url: llm.url, auto: 'other-model', sees: { 'other-model': true } }]]);
+    const router = new Router({ settings: () => settings, get: (k) => (kv.get(k) as any) ?? null, set: (k, v) => { kv.set(k, v); }, secret: () => 'the-real-key', setSecret: () => {}, claudeReady: () => false, changed: () => {} });
+    await router.relay.start();
+    try {
+      const via = router.route('custom');
+      // The owner's own Claude sign-in must not be used, or even be needed.
+      const other = new Claude(() => real.claude, { command: process.execPath, args: [studio], env: {} }, { CLAUDE_CONFIG_DIR: join(work, 'other'), CLAUDE_CODE_MAX_RETRIES: '0' });
+      const dir = mkdtempSync(join(realpathSync.native(tmpdir()), 'hydrogen-other-'));
+      const before = llm.seen.length;
+      let i = 0;
+      script = (r) => (r.tools?.some((t: any) => t.function?.name === 'Write') ? [{ text: 'I write it.', tool: { name: 'Write', input: { file_path: join(dir, 'a.txt'), content: 'made by another AI' } } }, { tool: { name: 'Write', input: { file_path: join(dir, 'scenes', 'one', 'b.txt'), content: 'in its folder' } } }][i++] ?? { text: 'Done.' } : { text: 'ok' });
+      const job = { dir, format: 'video' as const, targetSeconds: 6, blender: null, filmcraft: null, media: { ffmpeg: real.ffmpeg!, ffprobe: real.ffprobe! }, encoders: ['libx264'], gpu: false, sees: true };
+      const activity: string[] = [];
+      await other.produce({ job, prompt: 'Make it.', via, sessionId: null, craft: [], signal: new AbortController().signal, onSession: () => {}, onActivity: (t) => activity.push(t) });
+      expect(readFileSync(join(dir, 'a.txt'), 'utf8')).toBe('made by another AI');
+      expect(activity).toEqual(['Writing a.txt', 'Writing b.txt']);
+      const mine = llm.seen.slice(before);
+      expect(mine.every((r: any) => r.api === 'openai' && r.model === 'other-model')).toBe(true);
+      expect(mine.find((r: any) => r.tools?.length).tools.map((t: any) => t.function.name)).toContain('mcp__hydrogen__look');
+
+      // One Claude of a team can only write in the folder of its scene.
+      i = 0;
+      const second = mkdtempSync(join(realpathSync.native(tmpdir()), 'hydrogen-other-'));
+      script = (r) => (r.tools?.some((t: any) => t.function?.name === 'Write') ? [{ tool: { name: 'Write', input: { file_path: join(second, 'a.txt'), content: 'x' } } }, { tool: { name: 'Write', input: { file_path: join(second, 'scenes', 'one', 'b.txt'), content: 'x' } } }][i++] ?? { text: 'Done.' } : { text: 'ok' });
+      await other.produce({ job: { ...job, dir: second, part: 'one' }, folder: 'scenes/one', prompt: 'Make it.', via, sessionId: null, craft: [], signal: new AbortController().signal, onSession: () => {}, onActivity: () => {} });
+      expect(existsSync(join(second, 'a.txt'))).toBe(false);
+      expect(existsSync(join(second, 'scenes', 'one', 'b.txt'))).toBe(true);
+
+      // Pictures and fixed shapes.
+      execFileSync(real.ffmpeg!, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180', '-frames:v', '1', join(dir, 'p.jpg')]);
+      script = () => ({ text: 'F1: A cube.' });
+      expect(await other.look(join(dir, 'p.jpg'), 'What is it?', via)).toBe('F1: A cube.');
+      expect(JSON.stringify(llm.seen.at(-1).messages)).toMatch(/"url":"data:image\/\w+;base64,/);
+      expect(JSON.stringify(llm.seen.at(-1).messages)).not.toContain(process.cwd()); // Nothing about the computer goes along.
+      script = (r) => (r.tools?.some((t: any) => t.function?.name === 'StructuredOutput') ? { tool: { name: 'StructuredOutput', input: { name: 'Orbit' } } } : { text: 'done' });
+      expect(await other.ask('Name it.', z.object({ name: z.string() }), via)).toEqual({ name: 'Orbit' });
+      script = () => ({ limit: true });
+      const e = await other.ask('Name it.', z.object({ name: z.string() }), via).catch((x) => router.explain(via, x));
+      expect(e).toBeInstanceOf(LimitError);
+      expect(router.relay.limitedUntil('custom')).toBeGreaterThan(Date.now());
+    } finally { router.relay.stop(); }
   });
   it('sees that nobody is signed in', async () => {
     const c = new Claude(() => real.claude, { command: '', args: [], env: {} }, { CLAUDE_CONFIG_DIR: join(work, 'empty') });

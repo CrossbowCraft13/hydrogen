@@ -30,7 +30,10 @@ function numbers(log: string, key: string): number[] {
   return [...log.matchAll(new RegExp(`${key}[:=]\\s*(-?[\\d.]+)`, 'g'))].map((m) => Number(m[1]));
 }
 
-export interface QualityReport { ok: boolean; problems: string[]; seconds: number }
+/** What was measured in the file, for judging it by facts. */
+export interface Measures { seconds: number; frozen: number; silent: number; black: number; /** Average volume in dB. null without sound. */ loudness: number | null; cuts: number }
+
+export interface QualityReport { ok: boolean; problems: string[]; seconds: number; measures: Measures | null }
 
 export interface QualityTarget { format: Format; targetSeconds: number }
 
@@ -40,12 +43,13 @@ export interface QualityTarget { format: Format; targetSeconds: number }
  */
 export async function checkVideo(tools: MediaTools, dir: string, target: QualityTarget): Promise<QualityReport> {
   const file = join(dir, 'final.mp4');
-  if (!existsSync(file)) return { ok: false, problems: ['final.mp4 does not exist.'], seconds: 0 };
+  if (!existsSync(file)) return { ok: false, problems: ['final.mp4 does not exist.'], seconds: 0, measures: null };
   const problems: string[] = [];
 
   let p: Probe;
-  try { p = await probe(tools, file); } catch (e) { return { ok: false, problems: [(e as Error).message], seconds: 0 }; }
+  try { p = await probe(tools, file); } catch (e) { return { ok: false, problems: [(e as Error).message], seconds: 0, measures: null }; }
   const { seconds } = p;
+  let measures: Measures | null = null;
 
   if (!p.video) problems.push('There is no picture.');
   else {
@@ -61,7 +65,7 @@ export async function checkVideo(tools: MediaTools, dir: string, target: Quality
   if (!p.audio) problems.push('There is no sound.');
 
   if (p.video) {
-    const args = ['-hide_banner', '-nostats', '-i', file, '-vf', 'scale=320:-2,blackdetect=d=0.7:pix_th=0.08,freezedetect=n=-55dB:d=3'];
+    const args = ['-hide_banner', '-nostats', '-i', file, '-vf', 'scale=320:-2,blackdetect=d=0.7:pix_th=0.08,freezedetect=n=-55dB:d=3,scdet=threshold=12'];
     if (p.audio) args.push('-af', 'silencedetect=n=-45dB:d=2,volumedetect');
     const r = await run(tools.ffmpeg, [...args, '-f', 'null', '-'], { timeoutMs: 30 * 60_000 });
     if (r.code !== 0) problems.push('The file is damaged and does not play to the end.');
@@ -78,6 +82,7 @@ export async function checkVideo(tools: MediaTools, dir: string, target: Quality
     const freeze = durations('freeze');
     const silence = durations('silence');
     const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+    measures = { seconds, frozen: sum(freeze), silent: sum(silence), black: sum(black), loudness: p.audio ? numbers(log, 'mean_volume')[0] ?? null : null, cuts: numbers(log, 'lavfi\\.scd\\.time').length };
     if (firstBlack > 1) problems.push(`It opens on ${firstBlack.toFixed(1)} seconds of black. Start on the hook.`);
     if (sum(black) > seconds * 0.2) problems.push(`${sum(black).toFixed(0)} seconds are black.`);
     if (Math.max(0, ...freeze) > 8 || sum(freeze) > seconds * 0.35) problems.push(`The picture is frozen for ${sum(freeze).toFixed(0)} seconds. Keep something moving.`);
@@ -97,7 +102,23 @@ export async function checkVideo(tools: MediaTools, dir: string, target: Quality
       if (statSync(thumb).size > 40_000_000) problems.push('thumbnail.png is over 40 MB.');
     }
   }
-  return { ok: problems.length === 0, problems, seconds };
+  return { ok: problems.length === 0, problems, seconds, measures };
+}
+
+/** The gate for one scene of a team: the right shape and length, and something to see. */
+export async function checkScene(tools: MediaTools, file: string, format: Format, wanted: number): Promise<string[]> {
+  if (!existsSync(file)) return ['The file does not exist.'];
+  const p = await probe(tools, file).catch(() => null);
+  if (!p?.video) return ['There is no picture in it.'];
+  const out: string[] = [];
+  const ratio = p.video.width / p.video.height;
+  if (format === 'video' ? ratio < 1.7 : ratio > .6) out.push(`The frame is ${p.video.width}x${p.video.height}. It has to be ${format === 'video' ? '1920x1080' : '1080x1920'}.`);
+  else if (Math.min(p.video.width, p.video.height) < 720) out.push(`It is only ${p.video.width}x${p.video.height}. Render it at full size.`);
+  if (Math.abs(p.seconds - wanted) > Math.max(1, wanted * .15)) out.push(`It runs ${p.seconds.toFixed(1)} seconds instead of ${wanted.toFixed(1)}.`);
+  const r = await run(tools.ffmpeg, ['-hide_banner', '-nostats', '-i', file, '-an', '-vf', 'scale=320:-2,blackdetect=d=0.7:pix_th=0.08', '-f', 'null', '-'], { timeoutMs: 15 * 60_000 });
+  if (r.code !== 0) out.push('The file is damaged and does not play to the end.');
+  else if (numbers(r.stderr, 'black_duration').reduce((a, b) => a + b, 0) > p.seconds * .5) out.push('Most of it is black.');
+  return out;
 }
 
 /** One JPEG holding evenly spaced frames, so a whole video can be judged from a single image. */
@@ -107,4 +128,14 @@ export async function contactSheet(tools: MediaTools, file: string, out: string,
     '-y', '-v', 'error', '-i', file, '-vf', `fps=${n}/${Math.max(seconds, 1)},scale=480:-2,tile=4x3:padding=6:color=white`, '-frames:v', '1', '-q:v', '4', out,
   ], { timeoutMs: 15 * 60_000 });
   if (r.code !== 0 || !existsSync(out)) throw new Error(`Could not make a contact sheet: ${r.stderr.slice(-300)}`);
+}
+
+/** Several pictures on one sheet, four in a row. */
+export async function tile(tools: MediaTools, pictures: string[], out: string) {
+  if (!pictures.length) throw new Error('There are no pictures.');
+  const same = pictures.map((_, i) => `[${i}:v]scale=480:270:force_original_aspect_ratio=decrease,pad=480:270:(ow-iw)/2:(oh-ih)/2,setsar=1[p${i}]`).join(';');
+  const place = pictures.map((_, i) => `${(i % 4) * 486}_${Math.floor(i / 4) * 276}`).join('|');
+  const all = pictures.length === 1 ? '[p0]null[o]' : `${pictures.map((_, i) => `[p${i}]`).join('')}xstack=inputs=${pictures.length}:layout=${place}:fill=white[o]`;
+  const r = await run(tools.ffmpeg, ['-y', '-v', 'error', ...pictures.flatMap((p) => ['-i', p]), '-filter_complex', `${same};${all}`, '-map', '[o]', '-frames:v', '1', '-q:v', '4', out], { timeoutMs: 120_000 });
+  if (r.code !== 0 || !existsSync(out)) throw new Error(`The pictures could not be put together: ${r.stderr.slice(-300)}`);
 }

@@ -6,6 +6,7 @@ import { ago, took } from './format';
 /** One color and one drawing for everything Hydrogen talks to. */
 const LOOK: Record<string, { color: string; icon: string }> = {
   hydrogen: { color: 'var(--accent)', icon: '' },
+  ai: { color: '#5b8def', icon: 'M7 7h10v10H7ZM10 3.500V7M14 3.500V7M10 17v3.500M14 17v3.500M3.500 10H7M3.500 14H7M17 10h3.500M17 14h3.500' },
   claude: { color: '#e07a4f', icon: 'M12 4v16M4 12h16M6.5 6.5l11 11M17.5 6.5l-11 11' },
   hermes: { color: '#9a7bff', icon: 'M4 7c6 0 9 1 16-2-1 5-4 7-8 7.500 3 .5 5 0 6-.5-2 4-5 5-9 4.500l-3 3.500C6 15 4 12 4 7Z' },
   youtube: { color: '#f2495c', icon: 'M5 6.500h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2ZM10.500 9.500v5l4-2.500Z' },
@@ -26,7 +27,7 @@ const LOOK: Record<string, { color: string; icon: string }> = {
 const look = (id: string) => LOOK[id] ?? { color: '#8494a7', icon: 'M12 5v14M5 12h14' };
 
 /** Where things hang, from -1 to 1 in both directions. Claude's own tools fan out around Claude. */
-const FIXED: Record<string, [number, number]> = { hydrogen: [-.2, 0], hermes: [-.34, -.74], claude: [.34, 0], youtube: [-.84, -.3], analytics: [-.8, .5], github: [-.1, .86] };
+const FIXED: Record<string, [number, number]> = { hydrogen: [-.2, 0], hermes: [-.34, -.74], claude: [.34, 0], ai: [.12, -.62], youtube: [-.84, -.3], analytics: [-.8, .5], github: [-.1, .86] };
 function place(ids: string[]): Record<string, [number, number]> {
   const tools = ids.filter((id) => !FIXED[id]);
   return { ...FIXED, ...Object.fromEntries(tools.map((id, i) => {

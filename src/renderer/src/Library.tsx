@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { LibraryItem, Snapshot } from '../../shared/types';
 import { h, useAction } from './bridge';
 import { ago, count, money, took } from './format';
-import { Button, Choices, Icon, Problem } from './ui';
+import { Button, Choices, Icon, Problem, Sheet } from './ui';
 
 type Show = 'all' | 'video' | 'short';
 type Order = 'new' | 'views' | 'speed' | 'score';
@@ -15,6 +15,7 @@ export function Library({ s, onOpen, onClose }: { s: Snapshot; onOpen: (id: stri
   const [items, setItems] = useState<LibraryItem[] | null>(null);
   const [show, setShow] = useState<Show>('all');
   const [order, setOrder] = useState<Order>('new');
+  const [doomed, setDoomed] = useState<LibraryItem | null>(null);
   const a = useAction();
   useEffect(() => {
     let gone = false;
@@ -36,14 +37,27 @@ export function Library({ s, onOpen, onClose }: { s: Snapshot; onOpen: (id: stri
       <Problem text={a.error} />
       {items && !list.length && !a.busy && <p className="library-empty">{items.length ? 'Nothing of this kind is posted yet.' : 'Nothing is posted yet. Your videos appear here as soon as they are live.'}</p>}
       <ul className="posts">
-        {list.map((i, n) => <Post key={i.youtubeId} i={i} n={n} top={best >= 1.5 && i.timesUsual === best} made={s.videos.some((v) => v.id === i.videoId)} onOpen={onOpen} />)}
+        {list.map((i, n) => <Post key={i.youtubeId} i={i} n={n} top={best >= 1.5 && i.timesUsual === best} made={s.videos.some((v) => v.id === i.videoId)} onOpen={onOpen} onDelete={() => setDoomed(i)} />)}
       </ul>
+      {doomed && <Delete i={doomed} onClose={() => setDoomed(null)} onGone={() => { setItems((x) => x?.filter((y) => y.youtubeId !== doomed.youtubeId) ?? null); setDoomed(null); }} />}
       {list.some((i) => i.score !== null) && <p className="hint library-note">The score is Hydrogen's own, not YouTube's. It compares a post with the others of its kind on this channel: views per day, share watched, engagement and click rate.</p>}
     </main>
   );
 }
 
-function Post({ i, n, top, made, onOpen }: { i: LibraryItem; n: number; top: boolean; made: boolean; onOpen: (id: string) => void }) {
+/** The last question before a video is gone. Nobody but the owner can get here. */
+function Delete({ i, onClose, onGone }: { i: LibraryItem; onClose: () => void; onGone: () => void }) {
+  const a = useAction();
+  return (
+    <Sheet title="Delete from YouTube?" onClose={onClose}>
+      <p className="doomed"><b>{i.title}</b> and its {count(i.metrics.views)} views, comments and link will be gone for good. YouTube has no way to bring them back.{i.videoId ? ' The video file stays on this computer.' : ''}</p>
+      <Problem text={a.error} />
+      <div className="review-actions"><Button kind="danger" busy={a.busy} onClick={async () => { if (await a.run(() => h.libraryDelete(i.youtubeId))) onGone(); }}>Delete for good</Button><Button autoFocus onClick={onClose}>Keep it</Button></div>
+    </Sheet>
+  );
+}
+
+function Post({ i, n, top, made, onOpen, onDelete }: { i: LibraryItem; n: number; top: boolean; made: boolean; onOpen: (id: string) => void; onDelete: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const [near, setNear] = useState(false);
   const [broken, setBroken] = useState(false);
@@ -78,7 +92,7 @@ function Post({ i, n, top, made, onOpen }: { i: LibraryItem; n: number; top: boo
         </div>
         <Growth log={i.history} />
         <dl>{facts.filter(([, v]) => v !== null).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-        <div className="insight-foot"><Button tabIndex={near ? 0 : -1} onClick={() => h.openUrl(`https://youtu.be/${i.youtubeId}`)}>Watch</Button><Button kind="quiet" tabIndex={near ? 0 : -1} onClick={() => h.openUrl(`https://studio.youtube.com/video/${i.youtubeId}/analytics`)}>Studio</Button></div>
+        <div className="insight-foot"><Button tabIndex={near ? 0 : -1} onClick={() => h.openUrl(`https://youtu.be/${i.youtubeId}`)}>Watch</Button><Button kind="quiet" tabIndex={near ? 0 : -1} onClick={() => h.openUrl(`https://studio.youtube.com/video/${i.youtubeId}/analytics`)}>Studio</Button><button type="button" className="icon-button delete" aria-label={`Delete ${i.title}`} title="Delete from YouTube" tabIndex={near ? 0 : -1} onClick={onDelete}><Icon name="trash" /></button></div>
       </div>
     </li>
   );

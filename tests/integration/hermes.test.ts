@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { LimitError } from '../../src/main/agents/errors';
 import { Hermes } from '../../src/main/agents/hermes';
 import { run } from '../../src/main/proc';
+import { CLAUDE_ROUTE } from '../../src/main/providers/router';
 import { startLlm, textOf } from '../mocks/llm.mjs';
 import { real } from './find';
 
@@ -53,6 +54,18 @@ describe.skipIf(!real.hermes)('the real Hermes Agent', () => {
     script = () => ({ text: '{"idea":"Next"}' });
     await hermes.ask('And after that?', shape);
     expect(textOf(llm.seen.findLast((r: any) => r.tools?.length))).toContain('Short hooks beat long intros.');
+  });
+
+  it('thinks with another AI when a question says so', async () => {
+    const other = await startLlm((r: any) => (r.tools?.length ? { text: '{"idea":"From elsewhere"}' } : { text: 'A title' }));
+    try {
+      const via = { ...CLAUDE_ROUTE, id: 'custom' as const, quick: 'other-model', effort: 'low' as const, openai: { url: `${other.url}/v1`, key: 'door' } };
+      const before = llm.seen.length;
+      expect(await hermes.ask('What next?', shape, { via })).toEqual({ idea: 'From elsewhere' });
+      expect(other.seen.filter((r: any) => r.tools?.length).every((r: any) => r.model === 'other-model')).toBe(true);
+      expect(textOf(other.seen.find((r: any) => r.tools?.length))).toContain('deep sea creatures');
+      expect(llm.seen.length).toBe(before); // Not a word of it goes to the usual one.
+    } finally { other.close(); }
   });
 
   it('reports a usage limit as a limit', async () => {

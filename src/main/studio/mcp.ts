@@ -23,6 +23,12 @@ export interface Job {
   /** H.264 encoders that work on this computer, best first. */
   encoders: string[];
   gpu: boolean;
+  /** For one Claude of a team: the id of its scene. */
+  part?: string;
+  /** Processor threads for each render, when several Claudes render at the same time. */
+  threads?: number;
+  /** False for a model that cannot see. It gets measurements instead of pictures. */
+  sees?: boolean;
 }
 
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
@@ -63,9 +69,31 @@ export const blenderArgs = (dir: string, script: string, blend?: string) => [
   '--python-expr', `import sys; sys.path.insert(0, ${JSON.stringify(dir)})`, '--python', script,
 ];
 
+/** A frame in numbers, for a model that cannot see pictures: how bright each part is, and how much is going on there. */
+export async function describeFrame(media: MediaTools, file: string): Promise<string> {
+  const raw = join(tmpdir(), `hydrogen-frame-${process.pid}.raw`);
+  const r = await run(media.ffmpeg, ['-y', '-v', 'error', '-i', file, '-vf', 'scale=90:90,format=rgb24', '-f', 'rawvideo', raw], { timeoutMs: 60_000 });
+  if (r.code !== 0) return 'The frame could not be read.';
+  const px = readFileSync(raw);
+  const cells: string[] = [];
+  for (let cy = 0; cy < 3; cy++) for (let cx = 0; cx < 3; cx++) {
+    const sum = [0, 0, 0];
+    let square = 0, light = 0;
+    for (let y = cy * 30; y < cy * 30 + 30; y++) for (let x = cx * 30; x < cx * 30 + 30; x++) {
+      const i = (y * 90 + x) * 3;
+      const l = px[i] * .299 + px[i + 1] * .587 + px[i + 2] * .114;
+      for (let c = 0; c < 3; c++) sum[c] += px[i + c];
+      light += l; square += l * l;
+    }
+    const spread = Math.sqrt(Math.max(0, square / 900 - (light / 900) ** 2));
+    cells.push(`${['top', 'middle', 'bottom'][cy]} ${['left', 'center', 'right'][cx]} #${sum.map((v) => Math.round(v / 900).toString(16).padStart(2, '0')).join('')} detail ${Math.round(spread)}`);
+  }
+  return `average color and detail (0 is flat, over 40 is busy): ${cells.join('; ')}`;
+}
+
 export function makeTools(job: Job): Tool[] {
   const { dir, media } = job;
-  const notes = new Notes(dir);
+  const notes = new Notes(dir, job.part);
   const files = () => new Map(
     (readdirSync(dir, { recursive: true }) as string[]).flatMap((f) => {
       if (f.startsWith('.hydrogen')) return [];
@@ -98,7 +126,7 @@ export function makeTools(job: Job): Tool[] {
         let last = 0;
         const frames = new FrameCounter(notes, String(a.script));
         const r = await run(blender, [
-          ...blenderArgs(dir, script, a.blend ? inside(dir, a.blend) : undefined), '--', ...((a.args as string[] | undefined) ?? []).map(String),
+          ...(job.threads ? ['--threads', String(job.threads)] : []), ...blenderArgs(dir, script, a.blend ? inside(dir, a.blend) : undefined), '--', ...((a.args as string[] | undefined) ?? []).map(String),
         ], {
           cwd: dir,
           env: { ...process.env, HYDROGEN_FORMAT: job.format, HYDROGEN_GPU: job.gpu ? '1' : '0' },
@@ -188,6 +216,7 @@ export function makeTools(job: Job): Tool[] {
         const jpg = join(tmpdir(), `hydrogen-look-${process.pid}-${i}.jpg`);
         const r = await run(media.ffmpeg, ['-y', '-v', 'error', ...(t > 0 ? ['-ss', String(Number(t))] : []), '-i', file, '-frames:v', '1', '-vf', "scale='min(960,iw)':-2", '-q:v', '5', jpg], { timeoutMs: 120_000 });
         if (r.code !== 0 || !existsSync(jpg)) { out.push({ type: 'text', text: `No frame at ${t}s.` }); continue; }
+        if (job.sees === false) { out.push({ type: 'text', text: `${t}s: ${await describeFrame(media, jpg)}` }); continue; }
         if (times.length > 1) out.push({ type: 'text', text: `${t}s` });
         out.push({ type: 'image', data: readFileSync(jpg).toString('base64'), mimeType: 'image/jpeg' });
       }
