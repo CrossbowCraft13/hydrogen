@@ -56,6 +56,12 @@ export function checkFfmpegArgs(dir: string, args: string[]) {
   }
 }
 
+/** Blender's own builds ignore PYTHONPATH, so the project folder is put on the module path from inside. */
+export const blenderArgs = (dir: string, script: string, blend?: string) => [
+  '--background', '--factory-startup', ...(blend ? [blend] : []), '--python-exit-code', '1',
+  '--python-expr', `import sys; sys.path.insert(0, ${JSON.stringify(dir)})`, '--python', script,
+];
+
 export function makeTools(job: Job): Tool[] {
   const { dir, media } = job;
   const files = () => new Map(
@@ -88,11 +94,10 @@ export function makeTools(job: Job): Tool[] {
         const before = files();
         let last = 0;
         const r = await run(blender, [
-          '--background', '--factory-startup', ...(a.blend ? [inside(dir, a.blend)] : []),
-          '--python-exit-code', '1', '--python', script, '--', ...((a.args as string[] | undefined) ?? []).map(String),
+          ...blenderArgs(dir, script, a.blend ? inside(dir, a.blend) : undefined), '--', ...((a.args as string[] | undefined) ?? []).map(String),
         ], {
           cwd: dir,
-          env: { ...process.env, PYTHONPATH: dir, HYDROGEN_FORMAT: job.format, HYDROGEN_GPU: job.gpu ? '1' : '0' },
+          env: { ...process.env, HYDROGEN_FORMAT: job.format, HYDROGEN_GPU: job.gpu ? '1' : '0' },
           timeoutMs: Math.min(Number(a.timeout_minutes ?? 60), 360) * 60_000,
           onLine: (line) => {
             const m = /^Fra:\s*(\d+)/.exec(line) ?? /frame[ :]+(\d+)/i.exec(line);

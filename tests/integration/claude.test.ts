@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -10,7 +10,7 @@ import { findEncoders } from '../../src/main/studio/hardware';
 import { startLlm, textOf } from '../mocks/llm.mjs';
 import { real } from './find';
 
-const work = mkdtempSync(join(tmpdir(), 'hydrogen-claude-'));
+const work = mkdtempSync(join(realpathSync.native(tmpdir()), 'hydrogen-claude-'));
 const studio = join(work, 'studio.cjs');
 type Step = { tool?: { name: string; input: unknown }; text?: string; limit?: boolean };
 let script: (r: any) => Step = () => ({ text: 'ok' });
@@ -60,7 +60,7 @@ print('hello from blender')
 
 describe.skipIf(!real.claude || !real.blender || !real.ffmpeg || !real.filmcraft)('the real Claude Code with the studio tools', () => {
   it('makes a video with Blender, narration and ffmpeg, and cannot leave its folder', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'hydrogen-job-'));
+    const dir = mkdtempSync(join(realpathSync.native(tmpdir()), 'hydrogen-job-'));
     copyFileSync('resources/hydrogen_kit.py', join(dir, 'hydrogen_kit.py'));
     const outside = join(work, 'outside.txt');
     const results = play([
@@ -83,6 +83,8 @@ describe.skipIf(!real.claude || !real.blender || !real.ffmpeg || !real.filmcraft
       craft: real.effectcraft ? [{ id: 'effectcraft', command: real.effectcraft, args: ['mcp', '--automation-read-root', dir, '--automation-write-root', dir] }] : [],
       onSession: (s) => { session = s; }, onActivity: (t) => activity.push(t),
     });
+    expect(results[0]).toContain('scene.py');
+    expect(results[0]).not.toMatch(/denied|permission/i);
     expect(results[1]).toContain('hello from blender');
     expect(results[2]).toMatch(/line\.wav: \d/);
     expect(results[5]).toContain('image');

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { run } from '../../src/main/proc';
+import { blenderArgs } from '../../src/main/studio/mcp';
 import { probe } from '../../src/main/studio/media';
 import { real } from './find';
 
@@ -37,7 +38,7 @@ it.skipIf(!real.blender || !real.ffmpeg)('every helper works in this Blender', a
   const dir = mkdtempSync(join(tmpdir(), 'hydrogen-kit-'));
   copyFileSync('resources/hydrogen_kit.py', join(dir, 'hydrogen_kit.py'));
   writeFileSync(join(dir, 's.py'), script);
-  const r = await run(real.blender!, ['--background', '--factory-startup', '--python-exit-code', '1', '--python', join(dir, 's.py')], { cwd: dir, env: { ...process.env, PYTHONPATH: dir, HYDROGEN_FORMAT: 'video', HYDROGEN_GPU: '0' }, timeoutMs: 170_000 });
+  const r = await run(real.blender!, blenderArgs(dir, join(dir, 's.py')), { cwd: dir, env: { ...process.env, HYDROGEN_FORMAT: 'video', HYDROGEN_GPU: '0' }, timeoutMs: 170_000 });
   expect(r.stdout, r.stderr.slice(-2000)).toContain('ALL DONE');
   console.log(/BLENDER .*/.exec(r.stdout)?.[0]);
   for (const f of ['still.png', 'fx.wav', 'music.wav']) expect(statSync(join(dir, f)).size).toBeGreaterThan(1000);

@@ -1,5 +1,5 @@
 import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, Notification, powerSaveBlocker, protocol, safeStorage, shell, Tray } from 'electron';
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { Api, Link } from '../shared/api';
@@ -22,7 +22,9 @@ if (test) app.setPath('userData', test.home);
 
 const WIN = process.platform === 'win32';
 const res = app.isPackaged ? join(process.resourcesPath, 'app-resources') : join(app.getAppPath(), 'resources');
-const root = app.getPath('userData');
+mkdirSync(app.getPath('userData'), { recursive: true });
+/** Written out in full: Claude Code treats a short Windows name such as RUNNER~1 as a different folder. */
+const root = realpathSync.native(app.getPath('userData'));
 mkdirSync(root, { recursive: true });
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'media', privileges: { stream: true, supportFetchAPI: true, secure: true } }]);
