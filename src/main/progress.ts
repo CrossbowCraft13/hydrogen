@@ -52,7 +52,9 @@ export function making(v: Video, lines: Line[], notes: StudioNotes): { parts: Re
   let edited = team?.step === 'assemble';
   let at: StepId = again ? 'edit' : 'scenes';
   for (const l of now) {
-    const id = stepOf(l.text, edited);
+    let id = stepOf(l.text, edited);
+    // Only the supervisor edits the video. What the others join and mix is part of their own piece.
+    if (team && id === 'edit' && !l.text.startsWith('Supervisor: ')) id = l.text.startsWith('Sound: ') ? 'sound' : 'animation';
     if (!id) continue;
     if (id === 'edit') edited = true;
     at = id;

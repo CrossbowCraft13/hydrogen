@@ -127,11 +127,13 @@ describe('time left', () => {
     db.addActivity('claude', 'Supervisor: Looking at scene.mp4', 'v1');
     db.addActivity('claude', 'Squid: Writing squid.py', 'v1');
     db.addActivity('claude', 'Squid: Running squid.py in Blender', 'v1');
+    db.addActivity('claude', 'Light: Editing picture and sound', 'v1');
     const m = new ProgressMeter(db);
     const p = m.read(status('producing', 'Claude is directing 2 specialists'), 'auto')!;
     expect(p.crew.map((c) => c.text)).toEqual(['Looking at scene.mp4', 'Finished', 'Running squid.py in Blender', 'Waits for Squid', 'With the supervisor', 'Needs help', 'Reading the task']);
     expect(p.steps.filter((s) => s.state === 'active').map((s) => s.id)).toEqual(['animation', 'sound']);
     expect(p.steps.find((s) => s.id === 'scenes')).toMatchObject({ name: 'Plan', percent: 100, detail: '6 pieces' });
+    expect(p.steps.find((s) => s.id === 'edit')).toMatchObject({ state: 'waiting', percent: 0 });
     expect(p.steps.find((s) => s.id === 'sound')!.percent).toBeGreaterThan(40);
     v.status = 'describing'; db.saveVideo(v);
     expect(m.read(status('describing'), 'auto')!.crew).toEqual([]);
