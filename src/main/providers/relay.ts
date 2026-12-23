@@ -4,11 +4,13 @@ import type { AddressInfo } from 'node:net';
 import type { ProviderId } from '../../shared/types';
 import { LocalModels } from './local';
 import type { Preset } from './presets';
-import { errorBody, fromOpenAi, StreamTranslator, toOpenAi } from './translate';
+import { errorBody, fit, fromOpenAi, StreamTranslator, toOpenAi } from './translate';
 
 export interface Upstream { preset: Preset; key: string | null }
 
 const HOUR = 3_600_000;
+/** Claude Code and Hermes know these words, and sum up the conversation when they read them. */
+const TOO_LONG = 'prompt is too long: maximum context length exceeded';
 
 /** When a provider that said "too many requests" can be asked again. */
 export function resetOf(headers: Headers, now: number): number | null {
@@ -35,7 +37,7 @@ export class Relay {
   private readonly limits = new Map<ProviderId, number>();
   private readonly local: LocalModels;
 
-  constructor(private readonly upstream: (id: ProviderId) => Upstream | null, private readonly now: () => number = Date.now) { this.local = new LocalModels(now); }
+  constructor(private readonly upstream: (id: ProviderId) => Promise<Upstream | null>, private readonly now: () => number = Date.now) { this.local = new LocalModels(now); }
 
   async start(): Promise<void> {
     if (this.server) return;
@@ -64,7 +66,7 @@ export class Relay {
     // A web page can send requests to this address too, but never with the password.
     if (given !== this.token) return this.fail(res, 401, 'Not allowed.');
     const m = /^\/(claude|openai)\/([\w-]+)(\/v1\/[\w/.-]*)/.exec(req.url ?? '');
-    const up = m && this.upstream(m[2]);
+    const up = m && await this.upstream(m[2]);
     if (!m || !up) return this.fail(res, 404, 'There is no such AI.');
     const [, kind, id, path] = m;
     const parts: Buffer[] = [];
@@ -85,7 +87,7 @@ export class Relay {
         if (gone.signal.aborted) throw e;
         throw new Error(preset.kind === 'local' ? `${preset.name} is not running.` : `${preset.name} could not be reached.`);
       });
-      if (r.status === 429 || r.status === 402) this.limits.set(id, resetOf(r.headers, this.now()) ?? this.now() + (r.status === 402 ? 6 * HOUR : HOUR));
+      if (r.status === 429 || r.status === 402) this.limits.set(id, resetOf(r.headers, this.now()) ?? this.now() + (r.status === 402 ? 6 * HOUR : preset.pause ?? HOUR));
       else if (r.ok) this.limits.delete(id);
       return r;
     };
@@ -97,7 +99,14 @@ export class Relay {
       res.end();
     };
 
-    if (kind === 'openai') return pass(await ask(preset.openai + path.slice(3), req.method === 'GET' ? null : raw.toString()));
+    if (kind === 'openai') {
+      if (raw.length && (preset.blind || preset.most)) {
+        const small = fit(JSON.parse(raw.toString()), preset);
+        if (!small) return this.fail(res, 400, TOO_LONG);
+        raw = Buffer.from(JSON.stringify(small));
+      }
+      return pass(await ask(preset.openai + path.slice(3), req.method === 'GET' ? null : raw.toString()));
+    }
     if (preset.anthropic) {
       const more: Record<string, string> = { 'anthropic-version': String(req.headers['anthropic-version'] ?? '2023-06-01') };
       if (req.headers['anthropic-beta']) more['anthropic-beta'] = String(req.headers['anthropic-beta']);
@@ -113,11 +122,12 @@ export class Relay {
     }
     if (path !== '/v1/messages') return this.fail(res, 404, 'Not supported.');
     const google = /generativelanguage/.test(preset.openai);
-    const sent = toOpenAi(body, {
+    const sent = fit(toOpenAi(body, {
       newLimit: preset.newLimit, effort: preset.effort,
       // Gemini refuses its own earlier calls without their signature. After a restart the documented stand-in is used.
       extra: (call) => this.extras.get(call) ?? (google ? { google: { thought_signature: 'skip_thought_signature_validator' } } : undefined),
-    });
+    }), preset);
+    if (!sent) return this.fail(res, 400, TOO_LONG);
     let r = await ask(`${preset.openai}/chat/completions`, JSON.stringify(sent));
     if (r.status === 400 && sent.reasoning_effort) { // Not every model has the setting.
       const why = await r.text();

@@ -52,6 +52,7 @@ function Look({ s, next }: StepProps) {
 }
 
 const FREE: ProviderView['kind'][] = ['free', 'local'];
+const short = (name: string) => name.replace(/, free models| Gateway/, '');
 /** Which AI does the work. The next step connects it. */
 function AiStep({ s, next }: StepProps) {
   const now = s.providers.find((p) => p.id === s.settings.provider)!;
@@ -59,7 +60,7 @@ function AiStep({ s, next }: StepProps) {
   return <Frame title="Choose your AI" lead="It animates your videos, and it thinks for Hermes, who runs the channel. You can change it at any time." action={<Button kind="main" onClick={next}>Continue</Button>}>
     <Choices label="AI" value={kind} onChange={(k) => { if (k !== kind) void h.settings({ provider: k === 'claude' ? 'claude' : k === 'free' ? 'openrouter-free' : 'openai' }); }} options={[
       { value: 'claude', label: 'Your Claude plan, recommended', note: 'Makes the best videos by far. Needs a paid Claude subscription.' },
-      { value: 'free', label: 'A free AI', note: 'No subscription. The videos are simpler, and online ones have a daily limit.' },
+      { value: 'free', label: 'A free AI', note: 'No subscription. The videos are simpler, and most online ones have a daily limit.' },
       { value: 'key', label: 'Another AI', note: 'OpenAI, DeepSeek, Grok and others, with your own key.' },
     ]} />
   </Frame>;
@@ -77,7 +78,7 @@ function OtherAiStep({ s, next }: StepProps) {
   return (
     <Frame title="Connect your AI" lead="Hydrogen tries it out once and chooses a model that suits the work."
       action={done ? <Button kind="main" onClick={next}>Continue</Button> : p.ready && <Button kind="main" busy={a.busy} onClick={setUp}>{a.busy ? s.claude.installed ? 'Setting up Hermes' : 'Installing Claude Code' : 'Set up Claude Code and Hermes'}</Button>}>
-      {free ? <Choices label="Free AI" value={p.id} options={list.map((x) => ({ value: x.id, label: x.name.replace(', free models', '') }))} onChange={(provider) => h.settings({ provider })} />
+      {free ? <Choices label="Free AI" value={p.id} options={list.map((x) => ({ value: x.id, label: short(x.name) }))} onChange={(provider) => h.settings({ provider })} />
         : <Select label="AI" value={p.id} options={list.map((x) => ({ value: x.id, label: x.name }))} onChange={(provider) => h.settings({ provider })} />}
       {p.ready ? <><Connected p={p} /><div className="rows"><Model s={s} p={p} /></div>{a.busy && <p className="hint">This takes several minutes, once. Claude Code is only the tool here. It uses {p.name}, and needs no Claude account.</p>}</> : <Connect key={p.id} p={p} onDone={() => { if (!s.hermes.installed) void setUp(); }} />}
       <Problem text={a.error} />
@@ -95,7 +96,7 @@ function Backup({ s }: { s: Snapshot }) {
   const list = s.providers.filter((p) => FREE.includes(p.kind));
   const p = list.find((x) => x.id === id)!;
   return <div className="stack wide">
-    <Choices label="Backup" value={id} options={list.map((x) => ({ value: x.id as string, label: x.name.replace(', free models', '') }))} onChange={setId} />
+    <Choices label="Backup" value={id} options={list.map((x) => ({ value: x.id as string, label: short(x.name) }))} onChange={setId} />
     {p.ready ? <Button onClick={() => h.settings({ fallback: p.id })}>Use {p.name}</Button> : <Connect key={id} p={p} onDone={() => void h.settings({ fallback: id })} />}
   </div>;
 }

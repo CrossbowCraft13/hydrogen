@@ -63,6 +63,26 @@ export function toOpenAi(body: Json, o: TranslateOptions = {}): Json {
   };
 }
 
+/**
+ * Makes a request in OpenAI's form fit an AI without eyes or with little room. Old answers of tools are left out first,
+ * oldest first. Instructions and the latest steps are never touched. null means that this was not enough.
+ */
+export function fit(sent: Json, room: { blind?: boolean; most?: number }): Json | null {
+  if (!room.blind && !room.most) return sent;
+  const messages = (sent.messages ?? []).map((m: Json) => (room.blind && Array.isArray(m.content)
+    ? { ...m, content: m.content.map((c: Json) => (c.type === 'image_url' ? '(A picture. You cannot see pictures.)' : c.text ?? '')).join('\n\n') } : m)) as Json[];
+  const out = { ...sent, messages };
+  let size = Buffer.byteLength(JSON.stringify(out));
+  const most = room.most ?? Infinity;
+  for (let i = 0; i < messages.length - 6 && size > most; i++) {
+    const m = messages[i];
+    if (m.role !== 'tool' || typeof m.content !== 'string' || m.content.length < 400) continue;
+    messages[i] = { ...m, content: '(Left out to save room. Do it again if you still need the answer.)' };
+    size -= Buffer.byteLength(JSON.stringify(m)) - Buffer.byteLength(JSON.stringify(messages[i]));
+  }
+  return size > most ? null : out;
+}
+
 const STOP: Record<string, string> = { stop: 'end_turn', length: 'max_tokens', tool_calls: 'tool_use', function_call: 'tool_use', content_filter: 'refusal' };
 const input = (args: string): unknown => { try { return args ? JSON.parse(args) : {}; } catch { return {}; } };
 const used = (u: Json | undefined) => ({

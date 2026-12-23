@@ -167,6 +167,28 @@ describe.skipIf(!real.claude)('the real Claude Code', () => {
       expect(router.relay.limitedUntil('custom')).toBeGreaterThan(Date.now());
     } finally { router.relay.stop(); }
   });
+  it('gets through long work with an AI that forgets the start of long requests', async () => {
+    const kv = new Map<string, unknown>([['ai:deepai', { url: llm.url, auto: 'glm-5.3-flash' }]]);
+    const router = new Router({ settings: () => DEFAULT_SETTINGS, get: (k) => (kv.get(k) as any) ?? null, set: (k, v) => { kv.set(k, v); }, secret: () => 'k', setSecret: () => {}, claudeReady: () => false, changed: () => {} });
+    await router.relay.start();
+    try {
+      const other = new Claude(() => real.claude, { command: process.execPath, args: [studio], env: {} }, { CLAUDE_CONFIG_DIR: join(work, 'long'), CLAUDE_CODE_MAX_RETRIES: '0' });
+      const dir = mkdtempSync(join(realpathSync.native(tmpdir()), 'hydrogen-long-'));
+      for (let n = 0; n < 24; n++) writeFileSync(join(dir, `part${n}.txt`), `Part ${n}. ${'A squid drifts through the dark water and glows. '.repeat(400)}`);
+      const before = llm.seen.length;
+      let i = 0;
+      script = (r) => (r.tools?.some((t: any) => t.function?.name === 'Read') ? i < 24 ? { tool: { name: 'Read', input: { file_path: join(dir, `part${i++}.txt`) } } } : i++ === 24 ? { tool: { name: 'Write', input: { file_path: join(dir, 'end.txt'), content: 'done' } } } : { text: 'Done.' } : { text: 'ok' });
+      const job = { dir, format: 'video' as const, targetSeconds: 6, blender: null, filmcraft: null, media: { ffmpeg: real.ffmpeg!, ffprobe: real.ffprobe! }, encoders: ['libx264'], gpu: false, sees: false };
+      await other.produce({ job, prompt: 'Make the film about the glass squid.', via: router.route('deepai'), sessionId: null, craft: real.filmcraft ? [{ id: 'filmcraft', command: real.filmcraft, args: ['mcp'] }] : [], signal: new AbortController().signal, onSession: () => {}, onActivity: () => {} });
+      expect(readFileSync(join(dir, 'end.txt'), 'utf8')).toBe('done');
+      const mine = llm.seen.slice(before).filter((r: any) => r.tools?.length);
+      const sizes = mine.map(({ api: _a, ...r }: any) => Buffer.byteLength(JSON.stringify(r)));
+      expect(Math.max(...sizes)).toBeLessThanOrEqual(180_000);
+      expect(mine.length).toBeGreaterThan(24);
+      for (const r of mine) expect(textOf(r)).toContain('Make the film about the glass squid.');
+      expect(textOf(mine.at(-2))).toContain('Part 23.');
+    } finally { router.relay.stop(); }
+  });
   it('sees that nobody is signed in', async () => {
     const c = new Claude(() => real.claude, { command: '', args: [], env: {} }, { CLAUDE_CONFIG_DIR: join(work, 'empty') });
     expect((await c.account()).signedIn).toBe(false);

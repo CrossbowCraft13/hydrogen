@@ -308,6 +308,8 @@ export interface ProviderView {
   id: ProviderId; name: string; note: string;
   kind: 'subscription' | 'free' | 'local' | 'key' | 'custom';
   needsKey: boolean; hasKey: boolean; canGetKey: boolean;
+  /** What the owner has to know before choosing it. */
+  warning?: string;
   /** Only for the custom address and local programs. */
   url: string | null;
   ready: boolean;

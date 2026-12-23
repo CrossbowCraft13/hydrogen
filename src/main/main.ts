@@ -20,6 +20,7 @@ import { Power, windowsPower } from './power';
 import { killAll, running } from './proc';
 import { ProgressMeter } from './progress';
 import { preset } from './providers/presets';
+import { Gateway } from './providers/gateway';
 import { Router } from './providers/router';
 import { FIRST, Registry } from './registry';
 import { findHardware } from './studio/hardware';
@@ -75,9 +76,10 @@ const tools = new Tools(join(root, 'programs'), JSON.parse(readFileSync(join(res
 const claude = new Claude(tools.claude, { command: process.execPath, args: [join(__dirname, 'studio-mcp.cjs')], env: { ELECTRON_RUN_AS_NODE: '1' } }, test?.claudeEnv);
 const live = new LiveLog(() => changed());
 /** Which AI does the work. The Claude plan is Claude Code's own; keys for the others are encrypted like every other sign-in. */
+const gateway = new Gateway(join(root, 'programs'), join(root, 'deepai'));
 const router = new Router({
   settings: () => appDb.settings(), get: (k) => appDb.get(k), set: (k, v) => appDb.set(k, v), secret: (k) => unseal<string>(appDb, k), setSecret: (k, v) => seal(appDb, k, v),
-  claudeReady: () => account.signedIn, changed: () => changed(),
+  claudeReady: () => account.signedIn, changed: () => changed(), gateway: () => gateway.start(),
 });
 const memoryGb = totalmem() / 1024 ** 3;
 const googleClient = () => unseal<GoogleClient>(appDb, 'googleClient') ?? bundledClient();
@@ -618,7 +620,16 @@ const api: Api = {
   updateInstall: async () => updater.install(),
 
   providerConnect: async (id, key, url) => { await router.connect(id, String(key), String(url)); wakeAll(); },
-  providerForget: async (id) => { router.forget(id); const a = appDb.settings(); appDb.updateSettings({ models: Object.fromEntries(Object.entries(a.models).filter(([k]) => k !== id)), ...(a.fallback === id ? { fallback: null } : {}) }); changed(); },
+  providerForget: async (id) => {
+    router.forget(id);
+    const a = appDb.settings();
+    appDb.updateSettings({
+      models: Object.fromEntries(Object.entries(a.models).filter(([k]) => k !== id)),
+      ...(a.provider === id ? { provider: 'claude' } : {}), ...(a.hermesProvider === id ? { hermesProvider: 'same' } : {}), ...(a.fallback === id ? { fallback: null } : {}),
+    });
+    changed();
+    if (id === 'deepai') await gateway.remove();
+  },
   providerCheck: async (id, model) => {
     if (model !== null && (typeof model !== 'string' || model.length > 200)) throw new Error('Choose a model.');
     await router.check(id, model);
@@ -627,7 +638,7 @@ const api: Api = {
     wakeAll();
     changed();
   },
-  providerKeyPage: async (id) => { const page = preset(id)?.keyPage; if (page) openExternal(page); },
+  providerKeyPage: async (id) => { const page = id === 'deepai' ? await gateway.start() : preset(id)?.keyPage; if (page) openExternal(page); },
   agentsSetUp: async () => {
     if (!tools.claude()) await tools.installClaude();
     for (const s of slots) await setUpHermes(s);

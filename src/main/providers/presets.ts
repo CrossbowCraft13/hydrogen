@@ -1,6 +1,6 @@
 import type { ProviderId, ProviderView } from '../../shared/types';
 
-/** An AI that can stand behind Claude Code and Hermes. Only makers whose terms allow other apps to use them are listed. */
+/** An AI that can stand behind Claude Code and Hermes. The makers allow other apps to use them. The one exception carries a warning. */
 export interface Preset {
   id: ProviderId; name: string; note: string;
   kind: Exclude<ProviderView['kind'], 'subscription'>;
@@ -19,6 +19,14 @@ export interface Preset {
   newLimit?: boolean;
   /** Accepts reasoning_effort. */
   effort?: boolean;
+  /** What the owner has to know before choosing it. */
+  warning?: string;
+  /** No model takes pictures, whatever the list of models says. */
+  blind?: boolean;
+  /** The largest request in bytes. Longer ones lose their beginning without an error, so they are shortened here. */
+  most?: number;
+  /** How long to wait after "too many requests" when no time is given. */
+  pause?: number;
 }
 
 export const PRESETS: Preset[] = [
@@ -29,6 +37,11 @@ export const PRESETS: Preset[] = [
   {
     id: 'gemini', name: 'Google Gemini', kind: 'free', note: 'Has a free level with a daily limit. More with a paid account.', effort: true,
     openai: 'https://generativelanguage.googleapis.com/v1beta/openai', keyPage: 'https://aistudio.google.com/apikey', only: /gemini/i, prefer: [/gemini-[\d.]+-pro(?!.*(image|tts|live))/i, /gemini-[\d.]+-flash$/i, /flash/i],
+  },
+  {
+    id: 'deepai', name: 'DeepAI Gateway', kind: 'free', note: 'Free and without a daily limit. It cannot see pictures, so the videos are simpler. Sign in with Google or Apple on the page that opens, create a key there, and paste it here.',
+    warning: 'DeepAI does not allow other apps to use it like this. It could block your account, and this can stop working at any time. Use an account you can do without.',
+    openai: 'http://127.0.0.1:8787/v1', prefer: [/glm/i, /deepseek/i, /mimo/i, /gpt/i], blind: true, most: 180_000, pause: 5 * 60_000,
   },
   {
     id: 'ollama', name: 'Ollama', kind: 'local', note: 'Runs on this computer. Free and without a limit, but it needs a strong graphics card.',
@@ -52,14 +65,14 @@ export const PRESETS: Preset[] = [
 
 export const preset = (id: ProviderId) => PRESETS.find((p) => p.id === id) ?? null;
 
-export interface ListedModel { id: string; created?: number; context?: number; sees?: boolean; tools?: boolean }
+export interface ListedModel { id: string; created?: number; context?: number; sees?: boolean; tools?: boolean; /** false costs extra. */ free?: boolean }
 
 /** The last one is Hydrogen's own second name for a local model. */
 const NOT_CHAT = /embed|whisper|tts|speech|audio|transcri|moderation|rerank|dall-e|imagen?-|-image|guard|realtime|live|ocr|video|veo|lyria|robotics|computer-use|^hydrogen-/i;
 
 /** Puts the models that suit the work first. Pictures matter most: Claude checks its own frames. */
 export function rank(p: Preset, models: ListedModel[]): ListedModel[] {
-  const usable = models.filter((m) => !NOT_CHAT.test(m.id) && (!p.only || p.only.test(m.id)) && m.tools !== false);
+  const usable = models.filter((m) => !NOT_CHAT.test(m.id) && (!p.only || p.only.test(m.id)) && m.tools !== false && m.free !== false);
   const place = (m: ListedModel) => { const i = p.prefer.findIndex((r) => r.test(m.id)); return i < 0 ? p.prefer.length : i; };
   // Compares version numbers as numbers, so 5.10 comes before 5.9.
   const newer = (a: ListedModel, b: ListedModel) => (b.created ?? 0) - (a.created ?? 0) || b.id.localeCompare(a.id, 'en', { numeric: true });

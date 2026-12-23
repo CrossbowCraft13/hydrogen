@@ -30,6 +30,8 @@ export interface RouterDeps {
   setSecret: (key: string, value: string | null) => void;
   claudeReady: () => boolean;
   changed: () => void;
+  /** Starts DeepAI Gateway if it is not running, and gives its address. */
+  gateway?: () => Promise<string>;
   now?: () => number;
 }
 
@@ -42,7 +44,7 @@ export class Router {
 
   constructor(private readonly d: RouterDeps) {
     this.now = d.now ?? Date.now;
-    this.relay = new Relay((id) => { const p = this.place(id); return p && { preset: p, key: this.key(p) }; }, this.now);
+    this.relay = new Relay(async (id) => { const p = await this.reach(id); return p && { preset: p, key: this.key(p) }; }, this.now);
   }
 
   private saved(id: ProviderId): Saved { return this.d.get<Saved>(`ai:${id}`) ?? {}; }
@@ -56,6 +58,12 @@ export class Router {
     if (!p || !url) return p;
     const base = url.replace(/\/+$/, '').replace(/\/v1$/, '');
     return { ...p, openai: `${base}/v1`, ...(p.anthropic ? { anthropic: base } : {}) };
+  }
+
+  /** The same, for right before a request. DeepAI's program is started first, and its address can be a new one each time. */
+  private async reach(id: ProviderId): Promise<Preset | null> {
+    if (id === 'deepai' && this.d.gateway) { const url = await this.d.gateway(); if (this.saved(id).url !== url) this.save(id, { url }); }
+    return this.place(id);
   }
 
   ready(id: ProviderId): boolean {
@@ -80,6 +88,7 @@ export class Router {
         ...Object.fromEntries(['OPUS', 'SONNET', 'HAIKU', 'FABLE'].map((k) => [`ANTHROPIC_DEFAULT_${k}_MODEL`, model])),
         CLAUDE_CODE_SUBAGENT_MODEL: model, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
         ...(id === 'anthropic' ? {} : { CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '1', CLAUDE_CODE_MAX_OUTPUT_TOKENS: '16000', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '120000' }),
+        ...(p.most ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '100000', CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '45' } : {}), // 100000 is the lowest it takes.
       },
     };
   }
@@ -145,7 +154,7 @@ export class Router {
     const j = await r.json() as { data?: Record<string, any>[]; models?: Record<string, any>[] };
     return (j.data ?? j.models ?? []).map((m) => ({
       id: String(m.id ?? m.name).replace(/^models\//, ''), created: typeof m.created === 'number' ? m.created : undefined, context: m.context_length ?? m.context_window ?? undefined,
-      sees: m.architecture?.input_modalities ? m.architecture.input_modalities.includes('image') : undefined,
+      sees: m.architecture?.input_modalities ? m.architecture.input_modalities.includes('image') : undefined, free: m.tier ? m.tier === 'free' : undefined,
       tools: Array.isArray(m.supported_parameters) ? m.supported_parameters.includes('tools') : undefined,
     }));
   }
@@ -166,7 +175,7 @@ export class Router {
       return call ? String(call.input?.color ?? '').toLowerCase() : null;
     };
     let seen: string | null = null;
-    try { seen = await ask(true); } catch (e) { if ([401, 402, 403, 404, 429].includes((e as { status?: number }).status ?? 0)) throw e; }
+    if (!preset(id)?.blind) try { seen = await ask(true); } catch (e) { if ([401, 402, 403, 404, 429].includes((e as { status?: number }).status ?? 0)) throw e; }
     if (seen !== null) return { sees: seen.includes('blue') };
     if (await ask(false) === null) throw new Error('It does not use tools, so it cannot work in Blender.');
     return { sees: false };
@@ -174,7 +183,7 @@ export class Router {
 
   /** Finds a model that works. With `wanted` only that one is tried. */
   async check(id: ProviderId, wanted: string | null): Promise<void> {
-    const p = this.place(id);
+    const p = await this.reach(id);
     if (!p?.openai) throw new Error('Fill in the address first.');
     await this.relay.start();
     const listed = await this.list(p, this.key(p)).catch((e) => { if (wanted) return [] as ListedModel[]; throw e; });
@@ -233,7 +242,7 @@ export class Router {
         const model = this.model(p.id);
         const local = p.kind === 'local' || p.kind === 'custom';
         return {
-          id: p.id, name: p.name, note: p.note, kind: p.kind, needsKey: !local, hasKey: Boolean(this.key(p)), canGetKey: Boolean(p.keyPage), url: local ? this.saved(p.id).url ?? p.openai.replace(/\/v1$/, '') : null,
+          id: p.id, name: p.name, note: p.note, kind: p.kind, needsKey: !local, hasKey: Boolean(this.key(p)), canGetKey: Boolean(p.keyPage) || p.id === 'deepai', warning: p.warning, url: local ? this.saved(p.id).url ?? p.openai.replace(/\/v1$/, '') : null,
           ready: this.ready(p.id), model, models: (this.saved(p.id).models ?? []).map((m) => m.id), sees: model ? this.saved(p.id).sees?.[model] ?? null : null, limitedUntil: this.limitedUntil(p.id),
         };
       }),

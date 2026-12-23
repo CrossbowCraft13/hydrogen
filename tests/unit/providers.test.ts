@@ -6,7 +6,7 @@ import { teamSize } from '../../src/main/maker';
 import { PRESETS, preset, rank } from '../../src/main/providers/presets';
 import { resetOf } from '../../src/main/providers/relay';
 import { CLAUDE_ROUTE, Router } from '../../src/main/providers/router';
-import { fromOpenAi, StreamTranslator, toOpenAi } from '../../src/main/providers/translate';
+import { fit, fromOpenAi, StreamTranslator, toOpenAi } from '../../src/main/providers/translate';
 import { DEFAULT_SETTINGS, type Settings } from '../../src/shared/types';
 
 const HOUR = 3_600_000;
@@ -49,6 +49,17 @@ describe('translating between the two forms', () => {
     expect(t.end()).toBe('');
   });
 
+  it('makes room by leaving out old tool answers, never instructions or the latest steps', () => {
+    const tool = (n: number) => ({ role: 'tool', tool_call_id: `t${n}`, content: `${n}`.repeat(1000) });
+    const messages = [{ role: 'system', content: 's'.repeat(1000) }, { role: 'user', content: 'u'.repeat(1000) }, ...Array.from({ length: 9 }, (_, n) => tool(n))];
+    const out = fit({ messages }, { most: 9500 })!.messages;
+    expect(out.map((m: any) => m.content.startsWith('(Left out'))).toEqual([false, false, true, true, true, false, false, false, false, false, false]);
+    expect(out[2].tool_call_id).toBe('t0');
+    expect(messages[2].content).toHaveLength(1000);
+    expect(fit({ messages }, { most: 5000 })).toBeNull();
+    expect(fit({ messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AA' } }, { type: 'text', text: 'What is it?' }] }] }, { blind: true })).toEqual({ messages: [{ role: 'user', content: '(A picture. You cannot see pictures.)\n\nWhat is it?' }] });
+  });
+
   it('always answers with something Claude Code can read', () => {
     expect(new StreamTranslator('m').end()).toContain('"stop_reason":"end_turn"');
     expect(fromOpenAi({ choices: [{ message: { content: null, tool_calls: [{ id: 'a', function: { name: 'x', arguments: 'broken' } }] }, finish_reason: 'stop' }] }, 'm')).toMatchObject({ stop_reason: 'tool_use', content: [{ type: 'tool_use', input: {} }] });
@@ -64,7 +75,7 @@ describe('choosing a model', () => {
   });
   it('names every AI once and always with an address or a field for one', () => {
     expect(new Set(PRESETS.map((p) => p.id)).size).toBe(PRESETS.length);
-    for (const p of PRESETS) { expect(p.id === 'custom' || /^http/.test(p.openai)).toBe(true); if (p.kind === 'key' || p.kind === 'free') expect(p.keyPage).toMatch(/^https:/); }
+    for (const p of PRESETS) { expect(p.id === 'custom' || /^http/.test(p.openai)).toBe(true); if ((p.kind === 'key' || p.kind === 'free') && p.id !== 'deepai') expect(p.keyPage).toMatch(/^https:/); }
   });
 });
 
@@ -231,6 +242,32 @@ describe('the door between the agents and another AI', () => {
     const r = await fetch(`${router.relay.address('openai', 'lmstudio')}/chat/completions`, { method: 'POST', headers: { authorization: `Bearer ${router.relay.token}` }, body: JSON.stringify({ model: 'google/gemma-4', messages: [] }) });
     expect(r.status).toBe(200);
     expect(seen.at(-1)!.body.model).toBe('mine');
+  });
+
+  it('runs DeepAI through its own program: only free models, no pictures, nothing too long', async () => {
+    let starts = 0;
+    router.relay.stop();
+    router = new Router({ settings: () => settings, get: (k) => (kv.get(k) as any) ?? null, set: (k, v) => { kv.set(k, v); }, secret: (k) => secrets.get(k) ?? null, setSecret: (k, v) => { if (v) secrets.set(k, v); else secrets.delete(k); }, claudeReady: () => true, changed: () => {}, now: () => now, gateway: async () => { starts++; return url; } });
+    handle = (req, _b, res) => (req.url === '/v1/models' ? json(res, { data: [{ id: 'claude-opus-9', tier: 'premium', input_modalities: ['text', 'image'] }, { id: 'mimo-9-flash', tier: 'free' }, { id: 'glm-9-flash', tier: 'free', context_window: 200_000 }] }) : json(res, answer()));
+    expect(router.views().find((v) => v.id === 'deepai')).toMatchObject({ ready: false, canGetKey: true, warning: expect.stringContaining('block your account') });
+    expect(starts).toBe(0);
+    await router.connect('deepai', 'sk-mine', '');
+    expect(router.views().find((v) => v.id === 'deepai')).toMatchObject({ ready: true, model: 'glm-9-flash', models: ['glm-9-flash', 'mimo-9-flash'], sees: false, limitedUntil: null });
+    expect(JSON.stringify(seen)).not.toContain('image_url');
+    expect(router.route('deepai').env).toMatchObject({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '100000', CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '45' });
+    const send = (kind: 'claude' | 'openai', path: string, content: string) => fetch(router.relay.address(kind, 'deepai') + path, { method: 'POST', headers: { authorization: `Bearer ${router.relay.token}` }, body: JSON.stringify({ model: 'glm-9-flash', messages: [{ role: 'user', content }] }) });
+    const before = seen.length;
+    for (const [kind, path] of [['claude', '/v1/messages'], ['openai', '/chat/completions']] as const) {
+      const r = await send(kind, path, 'x'.repeat(200_000));
+      expect(r.status).toBe(400);
+      expect(await r.text()).toContain('prompt is too long');
+      expect((await send(kind, path, 'x'.repeat(100_000))).status).toBe(200);
+    }
+    expect(seen).toHaveLength(before + 2);
+    // Being busy for a moment is not a daily limit.
+    handle = (_r, _b, res) => json(res, { error: { message: 'busy' } }, 429);
+    await send('claude', '/v1/messages', 'hi');
+    expect(router.relay.limitedUntil('deepai')).toBe(now + 5 * 60_000);
   });
 
   it('reads every way of saying when to come back', () => {

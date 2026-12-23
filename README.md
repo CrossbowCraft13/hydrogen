@@ -51,6 +51,7 @@ Claude Code does the animating, and Hermes runs the channel. The AI behind each 
 | --- | --- | --- |
 | Recommended | Your Claude plan | The best videos |
 | Free | OpenRouter's free models, Google Gemini | Need a free account. Daily limit, simpler videos |
+| Free | DeepAI Gateway | Needs a free DeepAI account, made with Google or Apple. No daily limit, simpler videos. **Read the warning below** |
 | Free | Ollama, LM Studio | Run on your computer without a limit. Need a strong graphics card |
 | Your own key | Claude API, OpenAI, OpenRouter, DeepSeek, Z.ai, Kimi, Grok, Groq, Mistral, or any other address | You pay the maker for what you use |
 
@@ -58,6 +59,16 @@ Claude Code does the animating, and Hermes runs the channel. The AI behind each 
 - **Model.** Hydrogen tries the models out with one small question and picks one that can use tools and see pictures. You can pick another.
 - **Effort.** How long the AI thinks, or automatic.
 - Keys are encrypted with your Windows account. Claude Code and Hermes never get them: they talk to Hydrogen on your computer, and Hydrogen adds the key.
+
+### DeepAI Gateway
+
+[DeepAI Gateway](https://github.com/lavabyte/deepai-gateway) is a separate program by someone else. It lets other apps use the free models of DeepAI's coding app by presenting itself as that app.
+
+> **Warning.** DeepAI's terms do not allow this without its written consent. DeepAI could block your account, and this can stop working at any time. Use an account you can do without.
+
+Nothing of it is on your computer until you press **Get a key**. Then Hydrogen downloads one fixed version, checks it, starts it in the background and opens its page in your browser. Sign in there with Google or Apple, create a key on the page **API Keys**, and paste it into Hydrogen. Hydrogen starts it again whenever it is needed and ends it when you close Hydrogen. Other computers cannot reach it.
+
+The program keeps your DeepAI sign-in in `%APPDATA%\Hydrogen\deepai`, not encrypted. **Disconnect** in Settings deletes it.
 
 ## Power control
 

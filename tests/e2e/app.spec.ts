@@ -170,6 +170,19 @@ test('from first start to a channel that runs itself', async () => {
     await page.getByRole('radio', { name: 'Ollama' }).click();
     await page.getByRole('button', { name: 'Check and connect' }).click();
     await expect(page.getByRole('alert')).toContainText('Ollama is not running');
+    // The real gateway is downloaded, checked and started. Nobody can sign in to DeepAI here, so its answer to a wrong key has to do.
+    await page.getByRole('radio', { name: 'DeepAI' }).click();
+    await expect(page.getByText('It could block your account')).toBeVisible();
+    await shot('deepai');
+    expect(existsSync(join(home, 'deepai'))).toBe(false);
+    await page.getByRole('button', { name: 'Get a key' }).click();
+    await expect(page.getByRole('button', { name: 'Getting it ready' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Get a key' })).toBeVisible({ timeout: 180_000 });
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(existsSync(join(home, 'deepai', 'deepai.db'))).toBe(true);
+    await page.getByLabel('Key').fill('sk-not-a-key');
+    await page.getByRole('button', { name: 'Check and connect' }).click();
+    await expect(page.getByRole('alert')).toContainText('DeepAI Gateway did not accept this key');
     await page.getByRole('button', { name: 'Back' }).click();
     await page.getByRole('radio', { name: /Your Claude plan/ }).click();
     await next();
@@ -428,12 +441,18 @@ test('from first start to a channel that runs itself', async () => {
     await page.getByRole('radio', { name: 'Dark' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await shot('settings');
+    await page.getByLabel('Backup', { exact: true }).selectOption({ label: 'DeepAI Gateway, not connected' });
+    await expect(page.getByText('It could block your account')).toBeVisible();
+    await shot('settings-deepai');
     await page.getByLabel('Backup', { exact: true }).selectOption({ label: 'Another address, not connected' });
     await page.getByLabel('Address').fill(llm.url);
+    await page.getByLabel('Key, if it needs one').fill('abc');
     await page.getByRole('button', { name: 'Check and connect' }).click();
     await expect(page.getByLabel('Model of Another address')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByLabel('Backup', { exact: true })).toHaveValue('custom');
     await shot('settings-backup');
+    await page.getByRole('button', { name: 'Disconnect' }).click();
+    await expect(page.getByLabel('Backup', { exact: true })).toHaveValue('');
     await page.getByRole('radio', { name: 'Ocean' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-accent', 'ocean');
     await page.getByRole('radio', { name: /Floating neon/ }).click();

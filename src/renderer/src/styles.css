@@ -206,6 +206,8 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
 .select select:hover:not(:disabled) { background: color-mix(in srgb, var(--sink) 88%, var(--ink)); } .select option, .select optgroup { background: var(--raise); color: var(--ink); }
 .select svg { position: absolute; right: 9px; pointer-events: none; color: var(--ink-2); }
 .connect { display: grid; gap: 14px; width: 100%; justify-items: start; } .connect .field { width: 100%; } .rows > .connect { padding: 14px 16px 16px; margin-bottom: 10px; border-radius: 14px; background: var(--sink); animation: arrive .35s var(--ease); }
+.caution { display: flex; gap: 10px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--bad) 9%, transparent); font-size: 14px; } .caution svg { flex: none; color: var(--bad); }
+.links { display: flex; flex-wrap: wrap; gap: 4px 18px; }
 .connect-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .link.small { font-size: 14px; justify-self: start; margin-bottom: 10px; } .stack.wide { width: 100%; }
 .pairing { display: grid; gap: 12px; justify-items: start; } .pairing strong { font-size: 40px; line-height: 1; letter-spacing: .12em; font-weight: 600; font-variant-numeric: tabular-nums; user-select: text; } .pairing .hint { display: flex; align-items: center; gap: 8px; }
 
