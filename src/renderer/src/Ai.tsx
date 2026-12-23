@@ -62,7 +62,7 @@ export function AiSettings({ s, claude }: { s: Snapshot; claude: ReactNode }) {
     const p = pending?.slot === slot ? find(pending.id) : null;
     return p && <Connect p={p} onDone={() => { void h.settings({ [slot]: p.id }); setPending(null); }} />;
   };
-  const off = (p: ProviderView) => p.hasKey && <button type="button" className="link small" onClick={() => h.providerForget(p.id)}>{p.id === 'deepai' ? 'Disconnect and delete its sign-in' : 'Disconnect'}</button>;
+  const off = (p: ProviderView) => p.hasKey && <button type="button" className="link small" aria-label={p.id === 'deepai' ? undefined : `Disconnect ${p.name}`} onClick={() => h.providerForget(p.id)}>{p.id === 'deepai' ? 'Disconnect and delete its sign-in' : 'Disconnect'}</button>;
   const value = (slot: Slot, now: string) => (pending?.slot === slot ? pending.id : now);
   const main = find(set.provider)!;
   const backup = find(set.fallback);

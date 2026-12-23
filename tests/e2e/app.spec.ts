@@ -443,6 +443,7 @@ test('from first start to a channel that runs itself', async () => {
     await shot('settings');
     await page.getByLabel('Backup', { exact: true }).selectOption({ label: 'DeepAI Gateway, not connected' });
     await expect(page.getByText('It could block your account')).toBeVisible();
+    await page.getByRole('button', { name: 'Get a key' }).scrollIntoViewIfNeeded();
     await shot('settings-deepai');
     await page.getByLabel('Backup', { exact: true }).selectOption({ label: 'Another address, not connected' });
     await page.getByLabel('Address').fill(llm.url);
@@ -451,7 +452,7 @@ test('from first start to a channel that runs itself', async () => {
     await expect(page.getByLabel('Model of Another address')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByLabel('Backup', { exact: true })).toHaveValue('custom');
     await shot('settings-backup');
-    await page.getByRole('button', { name: 'Disconnect' }).click();
+    await page.getByRole('button', { name: 'Disconnect Another address' }).click();
     await expect(page.getByLabel('Backup', { exact: true })).toHaveValue('');
     await page.getByRole('radio', { name: 'Ocean' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-accent', 'ocean');
