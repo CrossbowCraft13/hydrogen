@@ -1,0 +1,79 @@
+// A stand-in for Google's sign-in, YouTube and YouTube Analytics.
+import { createServer } from 'node:http';
+
+export function startGoogle(port = 0) {
+  const s = {
+    channel: { id: 'UC1', title: 'My Channel', description: 'Old words' }, uploads: [], videos: new Map(), thumbnails: [], banners: 0, branding: null,
+    refreshes: 0, revoked: false, scopes: null, failChunks: 0, monetized: false, views: () => 1000, dropAfterLastChunk: false, quota: false, now: () => Date.now(),
+  };
+  const server = createServer(async (req, res) => {
+    const u = new URL(req.url, 'http://x');
+    const chunks = []; for await (const c of req) chunks.push(c);
+    const body = Buffer.concat(chunks);
+    const json = (o, code = 200) => { res.statusCode = code; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); };
+    const error = (code, reason, message = reason) => json({ error: { code, message, errors: [{ reason }] } }, code);
+    const p = u.pathname;
+    if (p === '/auth') { res.statusCode = 302; res.setHeader('location', `${u.searchParams.get('redirect_uri')}/?code=good&state=${u.searchParams.get('state')}`); s.scopes ??= u.searchParams.get('scope'); res.end(); return; }
+    if (p === '/token') {
+      const f = new URLSearchParams(body.toString());
+      if (s.revoked) return json({ error: 'invalid_grant' }, 400);
+      if (f.get('grant_type') === 'refresh_token') { s.refreshes++; return json({ access_token: `fresh${s.refreshes}`, expires_in: 3600 }); }
+      if (!f.get('code_verifier')) return json({ error: 'invalid_request' }, 400);
+      return json({ access_token: 'first', refresh_token: 'r1', expires_in: 3600, scope: s.scopes });
+    }
+    if (p === '/revoke') return json({});
+    if (!req.headers.authorization?.startsWith('Bearer ')) return error(401, 'authError');
+    if (p === '/api/channels' && req.method === 'PUT') { s.branding = JSON.parse(body); s.channel.description = s.branding.brandingSettings.channel.description; return json({}); }
+    if (p === '/api/channels') return json({ items: s.channel ? [{ id: s.channel.id, snippet: { title: s.channel.title, description: s.channel.description, thumbnails: {} }, statistics: { subscriberCount: '12', viewCount: '3400', videoCount: String(s.videos.size) }, brandingSettings: { channel: { title: s.channel.title, country: 'US' } } }] : [] });
+    if (p === '/upload/channelBanners/insert') { s.banners++; return json({ url: 'x' }); }
+    if (p === '/upload/videos') {
+      if (s.quota) return error(403, 'uploadLimitExceeded', 'The user has exceeded the number of videos they may upload.');
+      const id = `up${s.uploads.length + 1}`;
+      s.uploads.push({ id, meta: JSON.parse(body), size: Number(req.headers['x-upload-content-length']), got: 0, videoId: null });
+      res.setHeader('location', `http://127.0.0.1:${server.address().port}/session/${id}`); res.end(); return;
+    }
+    if (p.startsWith('/session/')) {
+      const up = s.uploads.find((x) => x.id === p.slice(9));
+      if (!up) { res.statusCode = 404; res.end(); return; }
+      const m = /bytes (\d+)-(\d+)\/(\d+)/.exec(req.headers['content-range'] ?? '');
+      if (m) {
+        if (s.failChunks > 0) { s.failChunks--; res.statusCode = 503; res.end(); return; }
+        if (Number(m[1]) !== up.got || body.length !== Number(m[2]) - Number(m[1]) + 1) return error(400, 'badRange');
+        up.got = Number(m[2]) + 1;
+        if (up.got === up.size) {
+          up.videoId = `vid${s.videos.size + 1}`;
+          s.videos.set(up.videoId, { ...up.meta, publishedAt: s.now() });
+          if (s.dropAfterLastChunk) { s.dropAfterLastChunk = false; req.socket.destroy(); return; }
+        }
+      }
+      if (up.videoId) return json({ id: up.videoId });
+      res.statusCode = 308; if (up.got) res.setHeader('range', `bytes=0-${up.got - 1}`); res.end(); return;
+    }
+    if (p === '/upload/thumbnails/set') { s.thumbnails.push(u.searchParams.get('videoId')); return json({}); }
+    if (p === '/api/videos') {
+      const items = u.searchParams.get('id').split(',').filter((id) => s.videos.has(id) || id.startsWith('trend')).map((id) => {
+        const v = s.videos.get(id);
+        const due = v?.status.publishAt && Date.parse(v.status.publishAt) <= s.now();
+        return { id, status: { privacyStatus: due ? 'public' : v?.status.privacyStatus }, statistics: { viewCount: String(v ? s.views(id) : 250000), likeCount: '40', commentCount: '5' },
+          snippet: { title: v?.snippet.title ?? `Trend ${id}`, channelTitle: 'Someone', publishedAt: '2026-12-01T00:00:00Z' }, contentDetails: { duration: 'PT8M20S' } };
+      });
+      return json({ items });
+    }
+    if (p === '/api/search') return json({ items: [{ id: { videoId: 'trend1' } }, { id: { videoId: 'trend2' } }] });
+    if (p === '/api/commentThreads') return json({ items: [{ snippet: { topLevelComment: { snippet: { textDisplay: 'The ending was too slow' } } } }] });
+    if (p === '/analytics/reports') {
+      const metrics = u.searchParams.get('metrics').split(',');
+      if (metrics.includes('estimatedRevenue') && !s.monetized) return error(403, 'forbidden');
+      const dim = u.searchParams.get('dimensions');
+      const keys = dim === 'video' ? u.searchParams.get('filters').slice(7).split(',') : dim === 'day' ? Array.from({ length: 28 }, (_, i) => new Date(Date.now() - (27 - i) * 864e5).toISOString().slice(0, 10)) : [0.01, .2, .4, .6, .8, 1];
+      const val = (m, i) => ({ views: 120 + i * 14 + (i % 5) * 22, estimatedMinutesWatched: 300 + i * 20, subscribersGained: 3 + (i % 4), subscribersLost: 1, averageViewPercentage: 47.5, averageViewDuration: 92, videoThumbnailImpressions: 9000, videoThumbnailImpressionsClickRate: 5.1, estimatedRevenue: 1.5, audienceWatchRatio: 1 - i * .12 }[m] ?? 0);
+      return json({ columnHeaders: [{ name: dim }, ...metrics.map((name) => ({ name }))], rows: keys.map((k, i) => [k, ...metrics.map((m) => val(m, i))]) });
+    }
+    return error(404, 'notFound');
+  });
+  return new Promise((r) => server.listen(port, '127.0.0.1', () => {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    r({ state: s, base, close: () => { server.close(); server.closeAllConnections(); },
+      endpoints: { auth: `${base}/auth`, token: `${base}/token`, revoke: `${base}/revoke`, api: `${base}/api`, upload: `${base}/upload`, analytics: `${base}/analytics` } });
+  }));
+}

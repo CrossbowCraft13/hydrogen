@@ -1,0 +1,233 @@
+/**
+ * The studio tools Claude works with, as an MCP server on stdio.
+ * It runs as its own process (Hydrogen's executable in Node mode) for one video at a time.
+ * Claude gets these tools instead of a shell: everything it can run is listed here.
+ */
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { killAll, run } from '../proc';
+import { withEncoder } from './hardware';
+import { checkVideo, probe, type MediaTools } from './media';
+import type { Format } from '../../shared/types';
+
+export interface Job {
+  dir: string;
+  format: Format;
+  targetSeconds: number;
+  blender: string | null;
+  filmcraft: string | null;
+  media: MediaTools;
+  /** H.264 encoders that work on this computer, best first. */
+  encoders: string[];
+  gpu: boolean;
+}
+
+type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
+type Args = Record<string, unknown>;
+interface Tool {
+  name: string;
+  description: string;
+  inputSchema: { type: 'object'; properties: Record<string, unknown>; required?: string[] };
+  run: (args: Args, progress: (text: string) => void) => Promise<Content[]>;
+}
+
+const text = (t: string): Content[] => [{ type: 'text', text: t }];
+const tail = (s: string, n = 5000) => (s.length > n ? `…${s.slice(-n)}` : s);
+
+/** Resolves a path and refuses anything outside the project folder. */
+export function inside(dir: string, p: unknown): string {
+  if (typeof p !== 'string' || !p) throw new Error('A file path is required.');
+  const full = resolve(dir, p);
+  const rel = relative(dir, full);
+  if (rel.startsWith('..') || isAbsolute(rel)) throw new Error(`${p} is outside this project folder.`);
+  return full;
+}
+
+/** ffmpeg can read and write anywhere and open network addresses, so its arguments are checked first. */
+export function checkFfmpegArgs(dir: string, args: string[]) {
+  for (const a of args) {
+    if (/^-(?:protocol_whitelist|filter_script|filter_complex_script|init_hw_device|dump_attachment|report)/.test(a)) throw new Error(`${a} is not available here.`);
+    if (/(?:^|[=:'"\s])(?:[a-z][a-z0-9+.-]*:\/\/|(?:concat|subfile|tcp|udp|http|https|ftp|data|crypto|file|async|cache|tee):)/i.test(a)) throw new Error(`Network and special addresses are not available: ${a}`);
+    if (/(?:^|[\\/=:'"])\.\.(?:[\\/]|$)/.test(a)) throw new Error(`Paths must stay inside the project folder: ${a}`);
+    if (/^(?:[a-z]:[\\/]|[\\/])/i.test(a)) inside(dir, a);
+    else if (/(?:filename|movie|amovie|fontfile|textfile|fontsdir|file)=['"]?(?:[a-z]\\*:|[\\/])/i.test(a)) throw new Error(`Use relative paths inside filters: ${a}`);
+  }
+}
+
+export function makeTools(job: Job): Tool[] {
+  const { dir, media } = job;
+  const files = () => new Map(
+    (readdirSync(dir, { recursive: true }) as string[]).flatMap((f) => {
+      const s = statSync(join(dir, f), { throwIfNoEntry: false });
+      return s?.isFile() ? [[f.replaceAll('\\', '/'), s.mtimeMs] as const] : [];
+    }),
+  );
+
+  const tools: Tool[] = [];
+
+  if (job.blender) {
+    const blender = job.blender;
+    tools.push({
+      name: 'blender',
+      description: 'Run a Python script inside Blender without a window. Paths are relative to the project folder. Waits until it finishes and returns the end of the log and the files it wrote.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          script: { type: 'string', description: 'Python file to run, such as scenes/intro.py' },
+          blend: { type: 'string', description: 'Optional .blend file to open first' },
+          args: { type: 'array', items: { type: 'string' }, description: "Extra arguments, readable in Python after '--' in sys.argv" },
+          timeout_minutes: { type: 'number', description: 'Default 60, at most 360' },
+        },
+        required: ['script'],
+      },
+      run: async (a, progress) => {
+        const script = inside(dir, a.script);
+        if (!existsSync(script)) throw new Error(`${a.script} does not exist.`);
+        const before = files();
+        let last = 0;
+        const r = await run(blender, [
+          '--background', '--factory-startup', ...(a.blend ? [inside(dir, a.blend)] : []),
+          '--python-exit-code', '1', '--python', script, '--', ...((a.args as string[] | undefined) ?? []).map(String),
+        ], {
+          cwd: dir,
+          env: { ...process.env, PYTHONPATH: dir, HYDROGEN_FORMAT: job.format, HYDROGEN_GPU: job.gpu ? '1' : '0' },
+          timeoutMs: Math.min(Number(a.timeout_minutes ?? 60), 360) * 60_000,
+          onLine: (line) => {
+            const m = /^Fra:\s*(\d+)/.exec(line) ?? /frame[ :]+(\d+)/i.exec(line);
+            if (m && Date.now() - last > 5000) { last = Date.now(); progress(`Rendering frame ${m[1]}`); }
+          },
+        });
+        const changed = [...files()].filter(([f, t]) => before.get(f) !== t).map(([f]) => f);
+        const shown = changed.length > 30 ? [...changed.slice(0, 30), `and ${changed.length - 30} more`] : changed;
+        // Per-frame lines would bury the traceback.
+        const log = (r.stdout + r.stderr).split(/\r?\n/).filter((l) => !/^(Fra:|\s*Time:|Saved:|$)/.test(l)).join('\n');
+        const head = r.timedOut ? 'Stopped: it ran out of time.' : r.code === 0 ? 'Finished.' : `Failed with exit code ${r.code}.`;
+        if (r.code !== 0) throw new Error(`${head}\n${tail(log)}`);
+        return text(`${head}\nFiles written: ${shown.join(', ') || 'none'}\n\n${tail(log, 2500)}`);
+      },
+    });
+  }
+
+  if (job.filmcraft) {
+    const filmcraft = job.filmcraft;
+    tools.push({
+      name: 'narrate',
+      description: 'Speak text to a WAV file with FilmCraft\'s narrator. Returns the length in seconds. Make one file per sentence or beat so the picture can be timed to it. "[pause 1s]" adds a pause.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          text: { type: 'string' },
+          out: { type: 'string', description: 'Where to save it, such as audio/line01.wav' },
+          voice: { type: 'string', description: 'A voice id. Leave out for the best installed voice. Keep one voice for a whole channel.' },
+          pace: { type: 'number', description: '0.5 to 2, default 1' },
+        },
+        required: ['text', 'out'],
+      },
+      run: async (a) => {
+        const out = inside(dir, a.out);
+        mkdirSync(dirname(out), { recursive: true });
+        const list = await run(filmcraft, ['exec', 'tts.voices', '--compact'], { timeoutMs: 60_000 });
+        const voices = (JSON.parse(list.stdout).voices as { id: string; installed: boolean }[]).filter((v) => v.installed).map((v) => v.id);
+        if (a.voice && !voices.includes(String(a.voice))) throw new Error(`That voice is not installed. Available: ${voices.join(', ')}`);
+        const voice = a.voice ?? voices.find((v) => v.startsWith('kokoro')) ?? voices[0];
+        const params = JSON.stringify({ text: a.text, path: out, voice, pace: a.pace ?? 1 });
+        const r = await run(filmcraft, ['exec', 'tts.preview', params, '--compact'], { timeoutMs: 10 * 60_000 });
+        if (r.code !== 0) throw new Error(tail(r.stderr || r.stdout, 1500));
+        return text(`${a.out}: ${Number(JSON.parse(r.stdout).seconds).toFixed(2)} seconds, voice ${voice}. Other voices: ${voices.filter((v) => v !== voice).join(', ')}`);
+      },
+    });
+  }
+
+  tools.push({
+    name: 'ffmpeg',
+    description: 'Run ffmpeg with a list of arguments (without the word ffmpeg). Use it to join clips, mix sound and encode. Paths are relative to the project folder. Encode video with "-c:v auto": it uses the graphics card when it can, at high quality.',
+    inputSchema: { type: 'object', properties: { args: { type: 'array', items: { type: 'string' } } }, required: ['args'] },
+    run: async (a) => {
+      const args = (a.args as unknown[]).map(String);
+      checkFfmpegArgs(dir, args);
+      let log = '';
+      for (const variant of withEncoder(args, job.encoders)) {
+        const r = await run(media.ffmpeg, ['-y', '-hide_banner', '-nostats', '-nostdin', ...variant], { cwd: dir, timeoutMs: 90 * 60_000 });
+        if (r.code === 0) return text(`Finished.\n${tail(r.stderr, 1200)}`);
+        log ||= r.stderr; // The best encoder's own message is the useful one.
+      }
+      throw new Error(`Failed.\n${tail(log, 3000)}`);
+    },
+  }, {
+    name: 'probe',
+    description: 'Length, frame size, frame rate and codecs of a media file.',
+    inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+    run: async (a) => text(JSON.stringify(await probe(media, inside(dir, a.path)))),
+  }, {
+    name: 'look',
+    description: 'See a picture, or frames of a video at given seconds. Use it often: check every scene with your own eyes before moving on.',
+    inputSchema: {
+      type: 'object',
+      properties: { path: { type: 'string' }, at: { type: 'array', items: { type: 'number' }, description: 'Seconds, up to 8. Leave out for a still picture.' } },
+      required: ['path'],
+    },
+    run: async (a) => {
+      const file = inside(dir, a.path);
+      if (!existsSync(file)) throw new Error(`${a.path} does not exist.`);
+      const times = ((a.at as number[] | undefined) ?? [0]).slice(0, 8);
+      const out: Content[] = [];
+      for (const [i, t] of times.entries()) {
+        const jpg = join(tmpdir(), `hydrogen-look-${process.pid}-${i}.jpg`);
+        const r = await run(media.ffmpeg, ['-y', '-v', 'error', ...(t > 0 ? ['-ss', String(Number(t))] : []), '-i', file, '-frames:v', '1', '-vf', "scale='min(960,iw)':-2", '-q:v', '5', jpg], { timeoutMs: 120_000 });
+        if (r.code !== 0 || !existsSync(jpg)) { out.push({ type: 'text', text: `No frame at ${t}s.` }); continue; }
+        if (times.length > 1) out.push({ type: 'text', text: `${t}s` });
+        out.push({ type: 'image', data: readFileSync(jpg).toString('base64'), mimeType: 'image/jpeg' });
+      }
+      return out;
+    },
+  }, {
+    name: 'check_final',
+    description: 'Check final.mp4 and thumbnail.png against the requirements. The work is done only when this passes.',
+    inputSchema: { type: 'object', properties: {} },
+    run: async () => {
+      const r = await checkVideo(media, dir, job);
+      return text(r.ok ? `Passed. ${r.seconds.toFixed(1)} seconds.` : `Not ready:\n- ${r.problems.join('\n- ')}`);
+    },
+  });
+  return tools;
+}
+
+export function serve(job: Job, input: NodeJS.ReadableStream, output: NodeJS.WritableStream) {
+  const tools = makeTools(job);
+  const send = (m: object) => output.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`);
+
+  const handle = async (m: { id?: number | string; method: string; params?: Record<string, any> }) => {
+    if (m.id === undefined) return;
+    switch (m.method) {
+      case 'initialize':
+        return send({ id: m.id, result: { protocolVersion: m.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'hydrogen', version: '1.0.0' } } });
+      case 'ping': return send({ id: m.id, result: {} });
+      case 'tools/list':
+        return send({ id: m.id, result: { tools: tools.map(({ run: _run, ...t }) => t) } });
+      case 'tools/call': {
+        const tool = tools.find((t) => t.name === m.params?.name);
+        if (!tool) return send({ id: m.id, error: { code: -32602, message: `Unknown tool ${m.params?.name}` } });
+        const token = m.params?._meta?.progressToken;
+        let step = 0;
+        const progress = (message: string) => { if (token !== undefined) send({ method: 'notifications/progress', params: { progressToken: token, progress: ++step, message } }); };
+        // A long render sends nothing for a while. A steady pulse keeps the client from giving up on it.
+        const pulse = setInterval(() => progress('Working'), 20_000);
+        try {
+          send({ id: m.id, result: { content: await tool.run(m.params?.arguments ?? {}, progress) } });
+        } catch (e) {
+          send({ id: m.id, result: { content: text((e as Error).message), isError: true } });
+        } finally { clearInterval(pulse); }
+        return;
+      }
+      default: return send({ id: m.id, error: { code: -32601, message: 'Not supported' } });
+    }
+  };
+
+  const lines = createInterface({ input });
+  lines.on('line', (l) => { if (l.trim()) { try { void handle(JSON.parse(l)); } catch { /* Not a message. */ } } });
+  lines.on('close', () => { killAll(); process.exit(0); });
+}
+
+if (process.env.HYDROGEN_JOB) serve(JSON.parse(readFileSync(process.env.HYDROGEN_JOB, 'utf8')), process.stdin, process.stdout);

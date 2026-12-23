@@ -1,0 +1,104 @@
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { agentEnv, run } from '../proc';
+import { classify } from './errors';
+
+/** Hermes' official plugin that answers through the user's own signed-in Claude Code. */
+export const CLAUDE_PLUGIN = 'claude-subscription-directsdk';
+const PROVIDER = 'claude-subscription-directsdk-experimental';
+
+export interface AskOptions { image?: string; signal?: AbortSignal }
+
+/**
+ * Hermes Agent with its own home folder, so its memory is about this channel only and any
+ * other Hermes on the computer is left alone.
+ */
+export class Hermes {
+  constructor(
+    private readonly bin: () => string | null,
+    readonly home: string,
+    private readonly claudeBin: () => string | null,
+    private readonly env: NodeJS.ProcessEnv = {},
+  ) { mkdirSync(home, { recursive: true }); }
+
+  private vars(): NodeJS.ProcessEnv {
+    const claude = this.claudeBin();
+    return agentEnv({
+      HERMES_HOME: this.home, HERMES_NONINTERACTIVE: '1', PYTHONUTF8: '1',
+      ...(claude ? { CLAUDE_SUBSCRIPTION_DIRECTSDK_COMMAND: claude } : {}),
+      ...this.env,
+    });
+  }
+
+  private command(): string {
+    const bin = this.bin();
+    if (!bin) throw new Error('Hermes is not installed.');
+    return bin;
+  }
+
+  /** Connects Hermes to Claude. Safe to run again. */
+  async configure() {
+    const bin = this.command();
+    const env = this.vars();
+    const list = await run(bin, ['plugins', 'list'], { env, timeoutMs: 120_000 });
+    if (!list.stdout.includes('claude-subscription')) {
+      const r = await run(bin, ['plugins', 'install', CLAUDE_PLUGIN], { env, timeoutMs: 5 * 60_000 });
+      if (r.code !== 0) throw new Error(`Hermes could not add its Claude connection: ${(r.stderr || r.stdout).trim().slice(-300)}`);
+    }
+    for (const [key, value] of [
+      ['model.provider', PROVIDER], ['model.default', 'sonnet'],
+      ['memory.memory_char_limit', '12000'], ['memory.user_char_limit', '4000'],
+    ]) {
+      const r = await run(bin, ['config', 'set', key, value], { env, timeoutMs: 60_000 });
+      if (r.code !== 0) throw new Error(`Hermes could not be configured (${key}).`);
+    }
+  }
+
+  /**
+   * Hermes reads SOUL.md at the start of every session. The channel brief goes here,
+   * so it can never fall out of memory.
+   */
+  writeSoul(text: string) { writeFileSync(join(this.home, 'SOUL.md'), text); }
+
+  async ask<T>(prompt: string, schema: z.ZodType<T>, o: AskOptions = {}): Promise<T> {
+    const shape = JSON.stringify(z.toJSONSchema(schema, { target: 'draft-7' }));
+    let request = `${prompt}\n\nReply with one JSON object that matches this schema, and nothing else:\n${shape}`;
+    for (let attempt = 0; ; attempt++) {
+      const answer = await this.chat(request, o);
+      try { return schema.parse(extractJson(answer)); } catch (e) {
+        if (attempt >= 1) throw new Error('Hermes answered in a form Hydrogen could not read.');
+        const why = e instanceof z.ZodError ? z.prettifyError(e) : (e as Error).message;
+        request = `${prompt}\n\nYour last reply could not be used:\n${why}\n\nReply again with only the JSON object, matching this schema:\n${shape}`;
+      }
+    }
+  }
+
+  private async chat(prompt: string, o: AskOptions): Promise<string> {
+    const file = join(this.home, `query-${process.pid}-${Date.now()}.txt`);
+    writeFileSync(file, prompt);
+    try {
+      const r = await run(this.command(), [
+        'chat', '--query-file', file, '--format', 'stream-json', '--source', 'tool',
+        // Memory and skills only. Viewer comments pass through here, so Hermes gets no shell, files or web.
+        '--toolsets', 'memory,skills', '--max-turns', '16',
+        ...(o.image ? ['--image', o.image] : []),
+      ], { env: this.vars(), cwd: this.home, timeoutMs: 20 * 60_000, signal: o.signal });
+      const events = r.stdout.split(/\r?\n/).flatMap((l) => { try { return l.startsWith('{') ? [JSON.parse(l)] : []; } catch { return []; } });
+      const result = events.findLast((e) => e.type === 'result');
+      const text = String(result?.result ?? result?.text ?? '');
+      if (r.code !== 0 || !result || result.is_error || result.failed) {
+        throw classify(String(result?.error ?? '') || text || r.stderr || r.stdout.slice(-600), Date.now());
+      }
+      return text;
+    } finally { rmSync(file, { force: true }); }
+  }
+}
+
+/** Finds the JSON object in a reply, with or without a code fence or words around it. */
+export function extractJson(text: string): unknown {
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end < start) throw new Error('There was no JSON object in the reply.');
+  return JSON.parse(text.slice(start, end + 1));
+}

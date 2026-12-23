@@ -1,0 +1,69 @@
+{
+  "name": "hydrogen",
+  "productName": "Hydrogen",
+  "version": "1.0.0",
+  "description": "A YouTube channel that runs itself.",
+  "author": "CrossbowCraft13",
+  "private": true,
+  "main": "dist/main/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.mjs && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "start": "npm run build && electron .",
+    "ffmpeg": "node scripts/fetch-ffmpeg.mjs",
+    "exe": "npm run build && npm run ffmpeg && electron-builder --win --x64 --publish never"
+  },
+  "build": {
+    "appId": "com.crossbowcraft13.hydrogen",
+    "productName": "Hydrogen",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources",
+        "to": "app-resources"
+      },
+      {
+        "from": "vendor/ffmpeg",
+        "to": "ffmpeg"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Hydrogen-Setup-${version}.exe",
+      "deleteAppDataOnUninstall": false
+    }
+  },
+  "devDependencies": {
+    "@fontsource-variable/instrument-sans": "^5.3.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
+  }
+}

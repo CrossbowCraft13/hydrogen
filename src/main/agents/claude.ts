@@ -1,0 +1,155 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { agentEnv, killTree, run, start } from '../proc';
+import type { Job } from '../studio/mcp';
+import { classify } from './errors';
+
+export interface ClaudeAccount { signedIn: boolean; email: string | null; plan: string | null }
+
+/** A craft app Claude can drive: its command-line tool speaks MCP. */
+export interface CraftServer { id: string; command: string; args: string[] }
+
+export interface ProduceOptions {
+  job: Job;
+  prompt: string;
+  model: string;
+  sessionId: string | null;
+  craft: CraftServer[];
+  signal: AbortSignal;
+  onSession: (id: string) => void;
+  onActivity: (text: string) => void;
+}
+
+const LONG = String(6 * 3_600_000);
+
+export class Claude {
+  constructor(
+    private readonly bin: () => string | null,
+    /** How to start the studio tools: Hydrogen's own executable running as Node. */
+    private readonly studio: { command: string; args: string[]; env: Record<string, string> },
+    private readonly env: NodeJS.ProcessEnv = {},
+  ) {}
+
+  private command(): string {
+    const bin = this.bin();
+    if (!bin) throw new Error('Claude Code is not installed.');
+    return bin;
+  }
+
+  async account(): Promise<ClaudeAccount> {
+    const none = { signedIn: false, email: null, plan: null };
+    if (!this.bin()) return none;
+    try {
+      const r = await run(this.command(), ['auth', 'status'], { env: agentEnv(this.env), timeoutMs: 30_000 });
+      const s = JSON.parse(r.stdout);
+      return { signedIn: Boolean(s.loggedIn), email: s.email ?? null, plan: s.subscriptionType ?? null };
+    } catch { return none; }
+  }
+
+  /**
+   * Runs Claude Code's own sign-in, which opens the browser. Hydrogen never sees the password or token.
+   * If the browser shows a code instead of returning by itself, pass it to `submitCode`.
+   */
+  signIn(onUrl: (url: string) => void) {
+    const child = start(this.command(), ['auth', 'login'], { env: agentEnv(this.env) });
+    let log = '';
+    let sent = false;
+    const read = (chunk: string) => {
+      log = (log + chunk).slice(-20_000);
+      const url = /https:\/\/\S+/.exec(log.replace(/\u001b\[[0-9;?]*[a-zA-Z]/g, ''))?.[0];
+      if (url && !sent && /\s/.test(log.slice(log.indexOf(url) + url.length))) { sent = true; onUrl(url); }
+    };
+    child.stdout.setEncoding('utf8').on('data', read);
+    child.stderr.setEncoding('utf8').on('data', read);
+    const timer = setTimeout(() => killTree(child), 10 * 60_000);
+    const done = new Promise<void>((resolve, reject) => {
+      child.on('error', reject);
+      child.on('close', (code) => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error('The sign-in was not finished.')); });
+    });
+    return {
+      done,
+      submitCode: (code: string) => { child.stdin.write(`${code.trim()}\n`); },
+      cancel: () => killTree(child),
+    };
+  }
+
+  /** One question, one structured answer, no tools. */
+  async ask<T>(prompt: string, schema: z.ZodType<T>, model: string, signal?: AbortSignal): Promise<T> {
+    const r = await run(this.command(), [
+      '-p', '--output-format', 'json', '--model', model, '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence',
+      '--json-schema', JSON.stringify(z.toJSONSchema(schema, { target: 'draft-7' })),
+    ], { env: agentEnv(this.env), input: prompt, timeoutMs: 10 * 60_000, signal });
+    let out: { is_error?: boolean; result?: string; structured_output?: unknown };
+    try { out = JSON.parse(r.stdout); } catch { throw classify(r.stderr || r.stdout || 'Claude did not answer.', Date.now()); }
+    if (out.is_error) throw classify(String(out.result ?? ''), Date.now());
+    return schema.parse(out.structured_output);
+  }
+
+  /** Lets Claude make a video on its own, start to finish. Resumes the same session when there is one. */
+  async produce(o: ProduceOptions): Promise<void> {
+    const { dir } = o.job;
+    const internal = join(dir, '.hydrogen');
+    mkdirSync(internal, { recursive: true });
+    const jobFile = join(internal, 'job.json');
+    writeFileSync(jobFile, JSON.stringify(o.job));
+    const mcp = join(internal, 'mcp.json');
+    writeFileSync(mcp, JSON.stringify({
+      mcpServers: {
+        hydrogen: { command: this.studio.command, args: this.studio.args, env: { ...this.studio.env, HYDROGEN_JOB: jobFile } },
+        ...Object.fromEntries(o.craft.map((c) => [c.id, { command: c.command, args: c.args }])),
+      },
+    }));
+
+    const args = [
+      '-p', '--output-format', 'stream-json', '--verbose', '--model', o.model,
+      '--tools', 'Read,Write,Edit,Glob,Grep',
+      // No shell. Anything that is not listed is refused without asking.
+      '--permission-mode', 'dontAsk',
+      '--allowedTools', ['Read(./**)', 'Edit(./**)', 'Glob', 'Grep', 'mcp__hydrogen', ...o.craft.map((c) => `mcp__${c.id}`)].join(','),
+      '--mcp-config', mcp, '--strict-mcp-config', '--setting-sources', '',
+      ...(o.sessionId ? ['--resume', o.sessionId] : []),
+    ];
+
+    let result: { is_error?: boolean; result?: string } | null = null;
+    let resetsAt: number | undefined;
+    let session = o.sessionId;
+    const r = await run(this.command(), args, {
+      cwd: dir,
+      env: agentEnv({ MCP_TOOL_TIMEOUT: LONG, MCP_TIMEOUT: '60000', ...this.env }),
+      input: o.prompt,
+      timeoutMs: 10 * 3_600_000,
+      signal: o.signal,
+      onLine: (line, stream) => {
+        if (stream !== 'out' || !line.startsWith('{')) return;
+        let e: any;
+        try { e = JSON.parse(line); } catch { return; }
+        if (e.session_id && e.session_id !== session) { session = e.session_id; o.onSession(e.session_id); }
+        if (e.type === 'result') result = e;
+        if (e.type === 'rate_limit_event' && e.rate_limit_info?.status === 'rejected') resetsAt = Number(e.rate_limit_info.resetsAt) * 1000 || undefined;
+        if (e.type === 'assistant' && !e.parent_tool_use_id) {
+          for (const c of e.message?.content ?? []) if (c.type === 'tool_use') { const t = describeTool(c.name, c.input ?? {}); if (t) o.onActivity(t); }
+        }
+      },
+    });
+    const final = result as { is_error?: boolean; result?: string } | null;
+    if (!final) throw classify(r.stderr || (r.timedOut ? 'Claude ran out of time.' : r.stdout.slice(-600)), Date.now(), resetsAt);
+    if (final.is_error) throw classify(String(final.result ?? ''), Date.now(), resetsAt);
+  }
+}
+
+/** A tool call in plain words, for the activity list. */
+export function describeTool(name: string, input: Record<string, any>): string | null {
+  const file = String(input.file_path ?? input.path ?? input.script ?? input.out ?? '').split(/[\\/]/).pop();
+  switch (name) {
+    case 'Write': return `Writing ${file}`;
+    case 'Edit': return `Changing ${file}`;
+    case 'mcp__hydrogen__blender': return `Running ${file} in Blender`;
+    case 'mcp__hydrogen__narrate': return 'Recording narration';
+    case 'mcp__hydrogen__ffmpeg': return 'Editing picture and sound';
+    case 'mcp__hydrogen__look': return `Looking at ${file}`;
+    case 'mcp__hydrogen__check_final': return 'Checking the finished video';
+  }
+  const craft = /^mcp__(\w+?)craft__/.exec(name);
+  return craft ? `Working in ${craft[1][0].toUpperCase()}${craft[1].slice(1)}Craft` : null;
+}

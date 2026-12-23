@@ -1,0 +1,130 @@
+[
+  {
+    "id": "filmcraft",
+    "name": "FilmCraft",
+    "install": true,
+    "version": "0.21.1",
+    "url": "https://github.com/storytold/filmcraft/releases/download/v0.21.1/filmcraft-0.21.1-windows-x64-portable.zip",
+    "bytes": 122961678,
+    "sha256": "f30e9b77f48a443ad7a226b2a61e7eae12cb72a7cfa242213a768f46f6a14890",
+    "args": [
+      "mcp"
+    ]
+  },
+  {
+    "id": "effectcraft",
+    "name": "EffectCraft",
+    "install": true,
+    "version": "0.26.0",
+    "url": "https://github.com/storytold/effectcraft/releases/download/v0.26.0/effectcraft-0.26.0-windows-x64-portable.zip",
+    "bytes": 105762067,
+    "sha256": "f644a1b66f91051e338f01370fb05932f6115dbfefb197f82d8fa6afa5bea20d",
+    "args": [
+      "mcp",
+      "--automation-read-root",
+      "{dir}",
+      "--automation-write-root",
+      "{dir}"
+    ]
+  },
+  {
+    "id": "anicraft",
+    "name": "AniCraft",
+    "install": true,
+    "version": "0.3.0",
+    "url": "https://github.com/storytold/anicraft/releases/download/v0.3.0/anicraft-0.3.0-windows-x64-portable.zip",
+    "bytes": 35927992,
+    "sha256": "0517bb09cd3ba8a053b7f8d44d3c34b5cda834f27501fcb8279b1ae2b6828514",
+    "args": [
+      "mcp",
+      "--automation-read-root",
+      "{dir}",
+      "--automation-write-root",
+      "{dir}"
+    ]
+  },
+  {
+    "id": "soundcraft",
+    "name": "SoundCraft",
+    "install": true,
+    "version": "0.21.0",
+    "url": "https://github.com/storytold/soundcraft/releases/download/v0.21.0/soundcraft-0.21.0-windows-x64-portable.zip",
+    "bytes": 27507634,
+    "sha256": "52d35b6977e48404110b3a70f5b817191543d51906da609e12940d0abd89ae90",
+    "args": [
+      "mcp",
+      "--automation-read-root",
+      "{dir}",
+      "--automation-write-root",
+      "{dir}"
+    ]
+  },
+  {
+    "id": "photocraft",
+    "name": "PhotoCraft",
+    "install": true,
+    "version": "0.24.6",
+    "url": "https://github.com/storytold/photocraft/releases/download/v0.24.6/photocraft-0.24.6-windows-x64-portable.zip",
+    "bytes": 216408913,
+    "sha256": "1ea07afe59fc0e750f3d6bc529fce1834fe36f7985e214e160e84cbe6300b5eb",
+    "args": [
+      "mcp",
+      "--headless",
+      "--automation-read-root",
+      "{dir}",
+      "--automation-write-root",
+      "{dir}"
+    ]
+  },
+  {
+    "id": "vectorcraft",
+    "name": "VectorCraft",
+    "install": false,
+    "version": "0.26.0",
+    "url": "https://github.com/storytold/vectorcraft/releases/download/v0.26.0/vectorcraft-0.26.0-windows-x64-portable.zip",
+    "bytes": 292261378,
+    "sha256": "ec1311ff6348cc181fab9789f03f8b9efcce1495ff723554d8baf63d7285d764",
+    "args": [
+      "mcp",
+      "--headless",
+      "--automation-read-root",
+      "{dir}",
+      "--automation-write-root",
+      "{dir}"
+    ]
+  },
+  {
+    "id": "materialcraft",
+    "name": "MaterialCraft",
+    "install": false,
+    "version": "0.5.0",
+    "url": "https://github.com/storytold/materialcraft/releases/download/v0.5.0/materialcraft-0.5.0-windows-x64-portable.zip",
+    "bytes": 89748471,
+    "sha256": "57731c74da871ee9909d0fb6f05f9333884ce11ef4c42d69cf750d0f4439f167",
+    "args": [
+      "mcp",
+      "--headless",
+      "--read-root",
+      "{dir}",
+      "--write-root",
+      "{dir}"
+    ]
+  },
+  {
+    "id": "texturecraft",
+    "name": "TextureCraft",
+    "install": false,
+    "version": "0.7.3",
+    "url": "https://github.com/storytold/texturecraft/releases/download/v0.7.3/texturecraft-0.7.3-windows-x64-portable.zip",
+    "bytes": 73726110,
+    "sha256": "20ed7848d24b342f05bd3491c4ac5593b244a21ff7b2f798f4934a68528d02cd",
+    "args": [
+      "mcp",
+      "--headless",
+      "--automation-read-root",
+      "{dir}",
+      "--automation-write-root",
+      "{dir}"
+    ]
+  }
+]

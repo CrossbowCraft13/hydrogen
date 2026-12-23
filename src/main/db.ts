@@ -1,0 +1,142 @@
+import { DatabaseSync } from 'node:sqlite';
+import type {
+  Activity, ChannelDay, Lesson, Metrics, Notice, NoticeAction, Settings, Strategy, Video, VideoStatus,
+} from '../shared/types';
+import { DEFAULT_SETTINGS } from '../shared/types';
+
+const SCHEMA = `
+PRAGMA journal_mode = WAL;
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS videos (id TEXT PRIMARY KEY, status TEXT NOT NULL, created_at INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS videos_status ON videos(status);
+CREATE TABLE IF NOT EXISTS metrics (video_id TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (video_id, at));
+CREATE TABLE IF NOT EXISTS days (date TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS lessons (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, text TEXT NOT NULL, evidence TEXT NOT NULL, video_id TEXT, active INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS notices (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, action TEXT, read INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, video_id TEXT, actor TEXT NOT NULL, text TEXT NOT NULL);
+`;
+
+export class Db {
+  private readonly db: DatabaseSync;
+
+  constructor(file: string, private readonly now: () => number = Date.now) {
+    this.db = new DatabaseSync(file);
+    this.db.exec(SCHEMA);
+  }
+
+  close() { this.db.close(); }
+
+  get<T>(key: string): T | null {
+    const row = this.db.prepare('SELECT value FROM kv WHERE key = ?').get(key) as { value: string } | undefined;
+    return row ? (JSON.parse(row.value) as T) : null;
+  }
+
+  set(key: string, value: unknown) {
+    this.db.prepare('INSERT INTO kv VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
+  }
+
+  settings(): Settings { return { ...DEFAULT_SETTINGS, ...(this.get<Partial<Settings>>('settings') ?? {}) }; }
+
+  updateSettings(patch: Partial<Settings>): Settings {
+    const next = { ...this.settings(), ...patch };
+    this.set('settings', next);
+    return next;
+  }
+
+  strategy(): Strategy | null { return this.get<Strategy>('strategy'); }
+
+  // Videos
+
+  saveVideo(v: Video) {
+    v.updatedAt = this.now();
+    this.db.prepare(
+      'INSERT INTO videos VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET status = excluded.status, data = excluded.data',
+    ).run(v.id, v.status, v.createdAt, JSON.stringify(v));
+  }
+
+  video(id: string): Video | null {
+    const row = this.db.prepare('SELECT data FROM videos WHERE id = ?').get(id) as { data: string } | undefined;
+    return row ? JSON.parse(row.data) : null;
+  }
+
+  videos(...statuses: VideoStatus[]): Video[] {
+    const where = statuses.length ? `WHERE status IN (${statuses.map(() => '?').join(',')})` : '';
+    const rows = this.db.prepare(`SELECT data FROM videos ${where} ORDER BY created_at, rowid`).all(...statuses) as { data: string }[];
+    return rows.map((r) => JSON.parse(r.data));
+  }
+
+  // Performance data
+
+  addMetrics(videoId: string, m: Metrics) {
+    this.db.prepare('INSERT OR REPLACE INTO metrics VALUES (?, ?, ?)').run(videoId, this.now(), JSON.stringify(m));
+  }
+
+  latestMetrics(videoId: string): Metrics | null {
+    const row = this.db.prepare('SELECT data FROM metrics WHERE video_id = ? ORDER BY at DESC LIMIT 1').get(videoId) as { data: string } | undefined;
+    return row ? JSON.parse(row.data) : null;
+  }
+
+  metricsHistory(videoId: string): { at: number; data: Metrics }[] {
+    const rows = this.db.prepare('SELECT at, data FROM metrics WHERE video_id = ? ORDER BY at').all(videoId) as { at: number; data: string }[];
+    return rows.map((r) => ({ at: r.at, data: JSON.parse(r.data) }));
+  }
+
+  saveDays(days: ChannelDay[]) {
+    const stmt = this.db.prepare('INSERT OR REPLACE INTO days VALUES (?, ?)');
+    for (const d of days) stmt.run(d.date, JSON.stringify(d));
+  }
+
+  days(limit = 90): ChannelDay[] {
+    const rows = this.db.prepare('SELECT data FROM days ORDER BY date DESC LIMIT ?').all(limit) as { data: string }[];
+    return rows.map((r) => JSON.parse(r.data)).reverse();
+  }
+
+  // Lessons
+
+  addLesson(text: string, evidence: string, videoId: string | null) {
+    this.db.prepare('INSERT INTO lessons (at, text, evidence, video_id) VALUES (?, ?, ?, ?)').run(this.now(), text, evidence, videoId);
+  }
+
+  retireLessons(ids: number[]) {
+    const stmt = this.db.prepare('UPDATE lessons SET active = 0 WHERE id = ?');
+    for (const id of ids) stmt.run(id);
+  }
+
+  lessons(limit = 40): Lesson[] {
+    const rows = this.db.prepare('SELECT * FROM lessons WHERE active = 1 ORDER BY at DESC, id DESC LIMIT ?').all(limit) as Record<string, unknown>[];
+    return rows.map((r) => ({ id: Number(r.id), at: Number(r.at), text: String(r.text), evidence: String(r.evidence), videoId: r.video_id as string | null }));
+  }
+
+  // Notices and activity
+
+  addNotice(kind: Notice['kind'], title: string, body: string, action: NoticeAction | null = null): Notice {
+    const at = this.now();
+    const { lastInsertRowid } = this.db.prepare('INSERT INTO notices (at, kind, title, body, action) VALUES (?, ?, ?, ?, ?)')
+      .run(at, kind, title, body, action ? JSON.stringify(action) : null);
+    return { id: Number(lastInsertRowid), at, kind, title, body, action, read: false };
+  }
+
+  notices(limit = 50): Notice[] {
+    const rows = this.db.prepare('SELECT * FROM notices ORDER BY id DESC LIMIT ?').all(limit) as Record<string, unknown>[];
+    return rows.map((r) => ({
+      id: Number(r.id), at: Number(r.at), kind: r.kind as Notice['kind'], title: String(r.title), body: String(r.body),
+      action: r.action ? JSON.parse(String(r.action)) : null, read: Boolean(r.read),
+    }));
+  }
+
+  markNoticesRead(ids?: number[]) {
+    if (!ids) { this.db.exec('UPDATE notices SET read = 1'); return; }
+    const stmt = this.db.prepare('UPDATE notices SET read = 1 WHERE id = ?');
+    for (const id of ids) stmt.run(id);
+  }
+
+  addActivity(actor: Activity['actor'], text: string, videoId: string | null = null) {
+    this.db.prepare('INSERT INTO activity (at, video_id, actor, text) VALUES (?, ?, ?, ?)').run(this.now(), videoId, actor, text);
+    this.db.exec('DELETE FROM activity WHERE id <= (SELECT MAX(id) FROM activity) - 2000');
+  }
+
+  activity(limit = 40): Activity[] {
+    const rows = this.db.prepare('SELECT * FROM activity ORDER BY id DESC LIMIT ?').all(limit) as Record<string, unknown>[];
+    return rows.map((r) => ({ id: Number(r.id), at: Number(r.at), videoId: r.video_id as string | null, actor: r.actor as Activity['actor'], text: String(r.text) }));
+  }
+}
