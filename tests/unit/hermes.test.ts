@@ -1,8 +1,9 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Hermes } from '../../src/main/agents/hermes';
+import { agentEnv } from '../../src/main/proc';
 
 /** A stand-in for the hermes command whose first starts in a new folder can fail, as they do on a bad connection. */
 function broken(times: number) {
@@ -30,5 +31,16 @@ describe.skipIf(process.platform === 'win32')('getting Hermes ready', () => {
     const h = broken(5);
     await expect(h.hermes.configure(false)).rejects.toThrow('Hermes could not get ready: hermes: dependency sync failed: no connection');
     expect(h.calls()).toEqual(['plugins list', 'plugins list']);
+  });
+});
+
+describe('the surroundings of the agents', () => {
+  it('leaves out other keys and what npm adds', () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'other');
+    vi.stubEnv('npm_config_user_agent', 'npm/11.0.0');
+    vi.stubEnv('KEPT', 'yes');
+    expect(agentEnv({ MORE: '1' })).toMatchObject({ KEPT: 'yes', MORE: '1' });
+    expect(Object.keys(agentEnv()).filter((k) => /^(npm_|anthropic_)/i.test(k))).toEqual([]);
+    vi.unstubAllEnvs();
   });
 });
