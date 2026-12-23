@@ -9,7 +9,7 @@ export function startTelegram(port = 0) {
   let next = 1;
   const s = createServer(async (req, res) => {
     const parts = [];
-    for await (const c of req) parts.push(c);
+    try { for await (const c of req) parts.push(c); } catch { return; } // The caller left, for example at the end of a test.
     const b = Buffer.concat(parts).toString('latin1');
     const method = req.url.split('?')[0].split('/').pop();
     let p = {}; try { p = JSON.parse(b); } catch { p = Object.fromEntries(new URLSearchParams(b)); }
