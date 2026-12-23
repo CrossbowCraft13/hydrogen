@@ -5,6 +5,8 @@ export function startGoogle(port = 0) {
   const s = {
     channel: { id: 'UC1', title: 'My Channel', description: 'Old words' }, uploads: [], videos: new Map(), thumbnails: [], banners: 0, branding: null,
     refreshes: 0, revoked: false, scopes: null, failChunks: 0, monetized: false, views: () => 1000, dropAfterLastChunk: false, quota: false, now: () => Date.now(),
+    /** With `multi`, each sign-in stays with the channel that was chosen for it. */
+    multi: false, signedIn: new Map(), others: [], revokes: 0,
   };
   const server = createServer(async (req, res) => {
     const u = new URL(req.url, 'http://x');
@@ -17,14 +19,21 @@ export function startGoogle(port = 0) {
     if (p === '/token') {
       const f = new URLSearchParams(body.toString());
       if (s.revoked) return json({ error: 'invalid_grant' }, 400);
-      if (f.get('grant_type') === 'refresh_token') { s.refreshes++; return json({ access_token: `fresh${s.refreshes}`, expires_in: 3600 }); }
+      if (f.get('grant_type') === 'refresh_token') { s.refreshes++; if (s.multi) s.signedIn.set(`fresh${s.refreshes}`, s.signedIn.get(f.get('refresh_token'))); return json({ access_token: `fresh${s.refreshes}`, expires_in: 3600 }); }
       if (!f.get('code_verifier')) return json({ error: 'invalid_request' }, 400);
+      if (s.multi) {
+        const n = s.signedIn.size;
+        s.signedIn.set(`access${n}`, s.channel); s.signedIn.set(`refresh${n}`, s.channel);
+        return json({ access_token: `access${n}`, refresh_token: `refresh${n}`, expires_in: 3600, scope: s.scopes });
+      }
       return json({ access_token: 'first', refresh_token: 'r1', expires_in: 3600, scope: s.scopes });
     }
+    if (p === '/revoke') s.revokes++;
     if (p === '/revoke') return json({});
     if (!req.headers.authorization?.startsWith('Bearer ')) return error(401, 'authError');
     if (p === '/api/channels' && req.method === 'PUT') { s.branding = JSON.parse(body); s.channel.description = s.branding.brandingSettings.channel.description; return json({}); }
-    if (p === '/api/channels') return json({ items: s.channel ? [{ id: s.channel.id, snippet: { title: s.channel.title, description: s.channel.description, thumbnails: {} }, statistics: { subscriberCount: '12', viewCount: '3400', videoCount: String(s.videos.size) }, brandingSettings: { channel: { title: s.channel.title, country: 'US' } } }] : [] });
+    const mine = s.signedIn.get(req.headers.authorization.slice(7)) ?? s.channel;
+    if (p === '/api/channels') return json({ items: mine ? [{ id: mine.id, contentDetails: { relatedPlaylists: { uploads: `UU${mine.id}` } }, snippet: { title: mine.title, description: mine.description, thumbnails: {} }, statistics: { subscriberCount: '12', viewCount: '3400', videoCount: String(s.videos.size) }, brandingSettings: { channel: { title: mine.title, country: 'US' } } }] : [] });
     if (p === '/upload/channelBanners/insert') { s.banners++; return json({ url: 'x' }); }
     if (p === '/upload/videos') {
       if (s.quota) return error(403, 'uploadLimitExceeded', 'The user has exceeded the number of videos they may upload.');
@@ -50,8 +59,15 @@ export function startGoogle(port = 0) {
       res.statusCode = 308; if (up.got) res.setHeader('range', `bytes=0-${up.got - 1}`); res.end(); return;
     }
     if (p === '/upload/thumbnails/set') { s.thumbnails.push(u.searchParams.get('videoId')); return json({}); }
+    if (p === '/api/playlistItems') {
+      const all = [...s.videos.keys(), ...s.others.map((o) => o.id)];
+      const from = Number(u.searchParams.get('pageToken') ?? 0), max = Number(u.searchParams.get('maxResults'));
+      return json({ items: all.slice(from, from + max).map((videoId) => ({ contentDetails: { videoId } })), ...(from + max < all.length ? { nextPageToken: String(from + max) } : {}) });
+    }
     if (p === '/api/videos') {
-      const items = u.searchParams.get('id').split(',').filter((id) => s.videos.has(id) || id.startsWith('trend')).map((id) => {
+      const items = u.searchParams.get('id').split(',').filter((id) => s.videos.has(id) || s.others.some((o) => o.id === id) || id.startsWith('trend')).map((id) => {
+        const other = s.others.find((o) => o.id === id);
+        if (other) return { id, status: { privacyStatus: other.privacy ?? 'public' }, statistics: { viewCount: String(other.views), likeCount: '10', commentCount: '2' }, snippet: { title: other.title, publishedAt: new Date(other.at).toISOString(), thumbnails: { high: { url: 'https://i.ytimg.com/x.jpg' } } }, contentDetails: { duration: other.duration ?? 'PT4M' } };
         const v = s.videos.get(id);
         const due = v?.status.publishAt && Date.parse(v.status.publishAt) <= s.now();
         return { id, status: { privacyStatus: due ? 'public' : v?.status.privacyStatus }, statistics: { viewCount: String(v ? s.views(id) : 250000), likeCount: '40', commentCount: '5' },

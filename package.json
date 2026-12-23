@@ -1,7 +1,7 @@
 {
   "name": "hydrogen",
   "productName": "Hydrogen",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A YouTube channel that runs itself.",
   "author": "CrossbowCraft13",
   "private": true,
@@ -40,6 +40,11 @@
         "to": "ffmpeg"
       }
     ],
+    "publish": {
+      "provider": "github",
+      "owner": "CrossbowCraft13",
+      "repo": "hydrogen"
+    },
     "win": {
       "target": [
         "nsis"
@@ -62,6 +67,7 @@
     "@vitejs/plugin-react": "^6.4.0",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
+    "electron-updater": "^6.8.11",
     "esbuild": "^0.28.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

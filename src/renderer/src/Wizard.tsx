@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Snapshot } from '../../shared/types';
 import { h, useAction } from './bridge';
+import { ChannelTabs } from './Channels';
 import { ConnectYouTube, GoogleKey } from './GoogleKey';
-import { ACCENTS, LANGUAGES, THEMES } from './options';
+import { ACCENTS, GRADIENTS, LANGUAGES, THEMES } from './options';
 import { fit, fromSvg, readFile } from './pictures';
 import { Rhythm } from './Rhythm';
 import { Button, Choices, Icon, Mark, Problem, Row, Switch } from './ui';
@@ -10,20 +11,26 @@ import { Button, Choices, Icon, Mark, Problem, Row, Switch } from './ui';
 interface StepProps { s: Snapshot; next: () => void }
 
 export function Wizard({ s }: { s: Snapshot }) {
-  const at = Math.min(s.settings.wizardStep, STEPS.length - 1);
+  const steps = s.extraChannel ? EXTRA_STEPS : STEPS;
+  const [leaving, setLeaving] = useState(false);
+  const at = Math.min(s.settings.wizardStep, steps.length - 1);
   const go = (n: number) => void h.settings({ wizardStep: n });
-  const Step = STEPS[at];
+  const Step = steps[at];
   const heading = useRef<HTMLDivElement>(null);
   useEffect(() => { heading.current?.focus(); }, [at]);
   return (
+    <>
+    {s.channels.length > 1 && <header className="top"><Mark size={26} /><ChannelTabs channels={s.channels} at={s.channelId} />
+      <Button kind="quiet" busy={leaving} onClick={() => { setLeaving(true); void h.channelRemove(s.channelId); }}>Cancel this channel</Button></header>}
     <main className="wizard">
       <div className="wizard-top">
         {at > 0 ? <button type="button" className="icon-button" aria-label="Back" onClick={() => go(at - 1)}><Icon name="back" /></button> : <span />}
-        <div className="progress" role="progressbar" aria-label="Setup" aria-valuemin={1} aria-valuemax={STEPS.length} aria-valuenow={at + 1}><i style={{ transform: `scaleX(${(at + 1) / STEPS.length})` }} /></div>
+        <div className="progress" role="progressbar" aria-label="Setup" aria-valuemin={1} aria-valuemax={steps.length} aria-valuenow={at + 1}><i style={{ transform: `scaleX(${(at + 1) / steps.length})` }} /></div>
         <span />
       </div>
       <div className="step" key={at} ref={heading} tabIndex={-1}><Step s={s} next={() => go(at + 1)} /></div>
     </main>
+    </>
   );
 }
 
@@ -35,7 +42,7 @@ function Look({ s, next }: StepProps) {
   return (
     <Frame title="Pick your color" action={<Button kind="main" onClick={next}>Continue</Button>}>
       <div className="swatches" role="radiogroup" aria-label="Color">
-        {ACCENTS.map((a) => <button key={a.value} type="button" role="radio" aria-checked={s.settings.accent === a.value} aria-label={a.label} data-accent={a.value} onClick={() => h.settings({ accent: a.value })}><i /></button>)}
+        {[...ACCENTS, ...GRADIENTS].map((a) => <button key={a.value} type="button" role="radio" aria-checked={s.settings.accent === a.value} aria-label={a.label} data-accent={a.value} onClick={() => h.settings({ accent: a.value })}><i /></button>)}
       </div>
       <Choices label="Appearance" value={s.settings.theme} options={THEMES} onChange={(theme) => h.settings({ theme })} />
     </Frame>
@@ -208,3 +215,5 @@ function Ready({ s }: StepProps) {
 }
 
 const STEPS = [Look, ClaudeStep, Language, ModeStep, YouTubeStep, Identity, About, RhythmStep, Ready];
+/** A further channel only needs what belongs to the channel. */
+const EXTRA_STEPS = [YouTubeStep, Identity, About, RhythmStep, ModeStep, Ready];

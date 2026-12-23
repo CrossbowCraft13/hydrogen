@@ -2,6 +2,7 @@ name: Windows
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,21 +27,37 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: installer
-          path: release/Hydrogen-Setup-*.exe
+          # Installed copies need latest.yml and the blockmap to update themselves.
+          path: |
+            release/Hydrogen-Setup-*.exe
+            release/Hydrogen-Setup-*.exe.blockmap
+            release/latest.yml
+          if-no-files-found: error
+      - name: Build a newer version for the update test
+        run: npx electron-builder --win --x64 --publish never -c.extraMetadata.version=99.0.0 -c.directories.output=release-next
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - name: Install the real programs with the app's own installers
         id: programs
-        run: npx vitest run --config vitest.windows.mts
+        run: npx vitest run --config vitest.windows.mts install
       - name: Unit and integration tests
         run: npx vitest run
-      - name: Install Hydrogen
+      - name: Install Hydrogen over the first release
         if: ${{ !cancelled() && steps.programs.outcome == 'success' }}
         shell: pwsh
         run: |
+          $exe = "$env:LOCALAPPDATA\Programs\Hydrogen\Hydrogen.exe"
+          $first = "$env:RUNNER_TEMP\Hydrogen-Setup-1.0.0.exe"
+          Invoke-WebRequest https://github.com/CrossbowCraft13/hydrogen/releases/download/v1.0.0/Hydrogen-Setup-1.0.0.exe -OutFile $first
+          Start-Process $first -ArgumentList '/S' -Wait
+          if (!(Get-Item $exe).VersionInfo.ProductVersion.StartsWith('1.0.0')) { throw 'The first release was not installed.' }
+          Get-Process Hydrogen -ErrorAction SilentlyContinue | Stop-Process -Force
           $setup = Get-ChildItem release/Hydrogen-Setup-*.exe
           Get-FileHash $setup | Format-List
           Start-Process $setup -ArgumentList '/S' -Wait
-          $exe = "$env:LOCALAPPDATA\Programs\Hydrogen\Hydrogen.exe"
           if (!(Test-Path $exe)) { Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Depth 1; throw 'Hydrogen was not installed.' }
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          if (!(Get-Item $exe).VersionInfo.ProductVersion.StartsWith($version)) { throw 'The new version did not replace the first release.' }
           Get-Process Hydrogen -ErrorAction SilentlyContinue | Stop-Process -Force
           "HYDROGEN_EXE=$exe" >> $env:GITHUB_ENV
       - name: Full run through the installed app
@@ -48,6 +65,11 @@ jobs:
         run: npx playwright test
         env:
           HYDROGEN_SHOTS: shots
+      - name: The installed app updates itself
+        if: ${{ !cancelled() && steps.programs.outcome == 'success' }}
+        run: npx vitest run --config vitest.windows.mts update
+        env:
+          HYDROGEN_NEXT: release-next
       - name: Uninstall
         shell: pwsh
         run: |

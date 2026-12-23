@@ -105,7 +105,7 @@ const lessonList = (l: Lesson[]) => l.length ? l.map((x) => `- (${x.id}) ${x.tex
 const trendList = (t: TrendItem[]) => t.length ? t.map((x) => `- ${x.views} views, ${x.seconds}s, ${x.publishedAt}: "${x.title}"`).join('\n') : 'Not available.';
 
 export interface PlanInput {
-  settings: Settings; strategy: Strategy | null; videos: (Video & { metrics: Metrics | null })[]; lessons: Lesson[]; trends: TrendItem[]; now: number; rejected: string[];
+  settings: Settings; strategy: Strategy | null; videos: (Video & { metrics: Metrics | null })[]; lessons: Lesson[]; trends: TrendItem[]; now: number; rejected: string[]; nudges: string[];
 }
 
 export function planPrompt(i: PlanInput): string {
@@ -115,7 +115,11 @@ export function planPrompt(i: PlanInput): string {
 ${rhythm(i.settings)}
 ${i.strategy ? `Your current strategy: ${i.strategy.focus} Mix: ${i.strategy.formatMix}` : 'You have no strategy yet. This is one of the first videos, so pick an idea with a broad, clear appeal.'}
 
-# This channel so far
+${i.nudges.length ? `# The owner's nudges
+The owner sent these ideas for the next videos. Let them steer this one clearly, in your own way. They outrank your strategy and the trends, but not the rules in your instructions. If one describes a lasting preference, save it to your memory.
+${i.nudges.map((n) => `- ${n}`).join('\n')}
+
+` : ''}# This channel so far
 ${history(i.videos, i.now)}
 
 # Lessons

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { killAll, run } from '../proc';
+import { FrameCounter, Notes } from './notes';
 import { withEncoder } from './hardware';
 import { checkVideo, probe, type MediaTools } from './media';
 import type { Format } from '../../shared/types';
@@ -64,8 +65,10 @@ export const blenderArgs = (dir: string, script: string, blend?: string) => [
 
 export function makeTools(job: Job): Tool[] {
   const { dir, media } = job;
+  const notes = new Notes(dir);
   const files = () => new Map(
     (readdirSync(dir, { recursive: true }) as string[]).flatMap((f) => {
+      if (f.startsWith('.hydrogen')) return [];
       const s = statSync(join(dir, f), { throwIfNoEntry: false });
       return s?.isFile() ? [[f.replaceAll('\\', '/'), s.mtimeMs] as const] : [];
     }),
@@ -93,6 +96,7 @@ export function makeTools(job: Job): Tool[] {
         if (!existsSync(script)) throw new Error(`${a.script} does not exist.`);
         const before = files();
         let last = 0;
+        const frames = new FrameCounter(notes, String(a.script));
         const r = await run(blender, [
           ...blenderArgs(dir, script, a.blend ? inside(dir, a.blend) : undefined), '--', ...((a.args as string[] | undefined) ?? []).map(String),
         ], {
@@ -100,10 +104,12 @@ export function makeTools(job: Job): Tool[] {
           env: { ...process.env, HYDROGEN_FORMAT: job.format, HYDROGEN_GPU: job.gpu ? '1' : '0' },
           timeoutMs: Math.min(Number(a.timeout_minutes ?? 60), 360) * 60_000,
           onLine: (line) => {
+            frames.read(line);
             const m = /^Fra:\s*(\d+)/.exec(line) ?? /frame[ :]+(\d+)/i.exec(line);
             if (m && Date.now() - last > 5000) { last = Date.now(); progress(`Rendering frame ${m[1]}`); }
           },
         });
+        frames.end();
         const changed = [...files()].filter(([f, t]) => before.get(f) !== t).map(([f]) => f);
         const shown = changed.length > 30 ? [...changed.slice(0, 30), `and ${changed.length - 30} more`] : changed;
         // Per-frame lines would bury the traceback.
@@ -154,7 +160,7 @@ export function makeTools(job: Job): Tool[] {
       checkFfmpegArgs(dir, args);
       let log = '';
       for (const variant of withEncoder(args, job.encoders)) {
-        const r = await run(media.ffmpeg, ['-y', '-hide_banner', '-nostats', '-nostdin', ...variant], { cwd: dir, timeoutMs: 90 * 60_000 });
+        const r = await run(media.ffmpeg, ['-y', '-hide_banner', '-nostats', '-nostdin', '-progress', 'pipe:1', ...variant], { cwd: dir, timeoutMs: 90 * 60_000, onLine: (line) => notes.encoding(args.at(-1) ?? '', line) });
         if (r.code === 0) return text(`Finished.\n${tail(r.stderr, 1200)}`);
         log ||= r.stderr; // The best encoder's own message is the useful one.
       }

@@ -1,6 +1,7 @@
 import '@fontsource-variable/instrument-sans';
 import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Backdrop } from './Backdrop';
 import { useSnapshot } from './bridge';
 import { Dashboard } from './Dashboard';
 import { Splash } from './Splash';
@@ -24,8 +25,10 @@ function App() {
   }, [accent, theme]);
   return (
     <>
+      <svg className="defs" aria-hidden="true"><linearGradient id="grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" className="grad-a" /><stop offset="1" className="grad-b" /></linearGradient></svg>
+      {s && !splash && <Backdrop kind={s.settings.background} />}
       <div className="titlebar" />
-      {splash || !s ? <Splash onDone={done} /> : <div className="page">{s.settings.onboarded ? <Dashboard s={s} /> : <Wizard s={s} />}</div>}
+      {splash || !s ? <Splash onDone={done} /> : <div className="page">{s.settings.onboarded ? <Dashboard s={s} /> : <Wizard key={s.channelId} s={s} />}</div>}
     </>
   );
 }
