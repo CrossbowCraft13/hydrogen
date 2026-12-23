@@ -8,7 +8,7 @@ import { classify } from './errors';
 export const CLAUDE_PLUGIN = 'claude-subscription-directsdk';
 const PROVIDER = 'claude-subscription-directsdk-experimental';
 
-export interface AskOptions { image?: string; signal?: AbortSignal }
+export interface AskOptions { signal?: AbortSignal }
 
 /**
  * Hermes Agent with its own home folder, so its memory is about this channel only and any
@@ -82,7 +82,6 @@ export class Hermes {
         'chat', '--query-file', file, '--format', 'stream-json', '--source', 'tool',
         // Memory and skills only. Viewer comments pass through here, so Hermes gets no shell, files or web.
         '--toolsets', 'memory,skills', '--max-turns', '16',
-        ...(o.image ? ['--image', o.image] : []),
       ], { env: this.vars(), cwd: this.home, timeoutMs: 20 * 60_000, signal: o.signal });
       const events = r.stdout.split(/\r?\n/).flatMap((l) => { try { return l.startsWith('{') ? [JSON.parse(l)] : []; } catch { return []; } });
       const result = events.findLast((e) => e.type === 'result');

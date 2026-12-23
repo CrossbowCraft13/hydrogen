@@ -29,7 +29,11 @@
     "extraResources": [
       {
         "from": "resources",
-        "to": "app-resources"
+        "to": "app-resources",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/**"
+        ]
       },
       {
         "from": "vendor/ffmpeg",

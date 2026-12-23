@@ -133,7 +133,9 @@ ${i.rejected.length ? `\n# Too close to something already made, so pick somethin
 Claude can animate anything in Blender and 2D motion graphics, with narration, original music and sound effects. Claude has no live footage, no photos and no human actors.`;
 }
 
-export function detailsPrompt(v: Video, lessons: Lesson[], s: Settings, notes: string): string {
+export const LOOK = `This picture shows 12 frames of one animated video, from start to end, left to right, top to bottom. Describe what a viewer sees. For each frame give one or two plain sentences: subject, setting, camera distance, light and color, and any text, copied exactly. Then list every visible flaw, such as unreadable or cut-off text, objects that float or pass through each other, empty or flat areas, noise, harsh or missing light, and frames that look alike. Be exact and do not flatter. Do not guess the purpose and do not give advice.`;
+
+export function detailsPrompt(v: Video, lessons: Lesson[], s: Settings, notes: string, frames: string): string {
   return `The video is finished. Write what goes on YouTube.
 
 # The brief
@@ -146,6 +148,9 @@ ${v.brief.beats.map((b) => `- ${b}`).join('\n')}
 # Claude's notes on what was made
 ${notes || 'None.'}
 
+# What 12 frames from start to end show
+${frames}
+
 # Lessons
 ${lessonList(lessons)}
 
@@ -154,18 +159,20 @@ ${lessonList(lessons)}
 - tags: 5 to 15.
 - categoryId: 1 film and animation, 2 autos, 10 music, 15 pets, 17 sports, 19 travel, 20 gaming, 22 people, 23 comedy, 24 entertainment, 25 news, 26 how-to, 27 education, 28 science and technology.
 - realisticSyntheticContent: true only if a viewer could mistake something in it for a real person, place or event. Clearly animated content is false. YouTube requires an honest answer.
-The attached picture shows frames from start to end.
 Language: ${s.language === 'en-GB' ? 'British' : 'American'} English.`;
 }
 
-export function critiquePrompt(v: Video): string {
+export function critiquePrompt(v: Video, frames: string): string {
   return `"${v.details?.title ?? v.title}" is published. It cannot be changed any more. Judge Claude's animation so that the next video is better.
 
-The attached picture shows 12 frames from start to end, left to right, top to bottom.
-Asked for: ${v.brief.style}
+# What 12 frames from start to end show, described by someone who did not make it
+${frames}
+
+# What was asked for
+Style: ${v.brief.style}
 Beats: ${v.brief.beats.join(' / ')}
 
-Look at composition, lighting, colour, readability of text, variety between shots, and whether the frames tell the story. Give at most 6 improvements. Each must be specific enough to act on ("light the subject from the side and darken the background", not "better lighting") and useful for other videos too. Save the most important one to your memory.`;
+Judge composition, lighting, colour, readability of text, variety between shots, and whether the frames tell the story. Give at most 6 improvements. Each must be specific enough to act on ("light the subject from the side and darken the background", not "better lighting") and useful for other videos too. Save the most important one to your memory.`;
 }
 
 export interface ReviewInput {

@@ -1,0 +1,63 @@
+import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
+
+/** One proton, one electron. While something is being made, the electron moves. */
+export function Mark({ size = 28, moving = false }: { size?: number; moving?: boolean }) {
+  return (
+    <svg className={`mark ${moving ? 'moving' : ''}`} width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
+      <circle className="nucleus" cx="50" cy="50" r="15" />
+      <circle className="orbit" cx="50" cy="50" r="38" pathLength="100" />
+      <g className="electron"><circle cx="50" cy="12" r="7.5" /></g>
+    </svg>
+  );
+}
+
+export function Button({ kind = 'plain', busy, children, ...p }: { kind?: 'main' | 'plain' | 'quiet' | 'danger'; busy?: boolean } & ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" {...p} className={`button ${kind} ${p.className ?? ''}`} disabled={p.disabled || busy} aria-busy={busy || undefined}>{busy && <span className="spinner" aria-hidden="true" />}{children}</button>;
+}
+
+export function Choices<T extends string | number | null>({ label, value, options, onChange }: {
+  label: string; value: T; options: { value: T; label: string; note?: string }[]; onChange: (v: T) => void;
+}) {
+  const big = options.some((o) => o.note);
+  return (
+    <div className={big ? 'choices big' : 'choices'} role="radiogroup" aria-label={label}>
+      {options.map((o) => (
+        <button key={String(o.value)} type="button" role="radio" aria-checked={o.value === value} onClick={() => onChange(o.value)}>
+          <span className="choice-name">{o.label}</span>{o.note && <span className="choice-note">{o.note}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Row({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
+  return <div className="row"><div><div className="row-title">{title}</div>{note && <div className="row-note">{note}</div>}</div><div className="row-control">{children}</div></div>;
+}
+
+export function Switch({ label, on, onChange }: { label: string; on: boolean; onChange: (v: boolean) => void }) {
+  return <button type="button" role="switch" className="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}><i /></button>;
+}
+
+export function Problem({ text }: { text: string }) { return text ? <p className="problem" role="alert">{text}</p> : null; }
+
+/** A panel over the page. Escape and a click outside close it. */
+export function Sheet({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { ref.current?.showModal(); }, []);
+  return (
+    <dialog ref={ref} className={`sheet ${wide ? 'wide' : ''}`} aria-label={title} onClose={onClose} onMouseDown={(e) => { if (e.target === ref.current) ref.current?.close(); }}>
+      <div className="sheet-body">
+        <header><h2>{title}</h2><button type="button" className="icon-button" aria-label="Close" onClick={() => ref.current?.close()}><Icon name="close" /></button></header>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
+const PATHS = {
+  close: 'M6 6l12 12M18 6L6 18', bell: 'M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16zM10 20.5h4', gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 4.5v5M8 14.5v5',
+  play: 'M8 5.5v13l10.5-6.5L8 5.5z', pause: 'M8.5 6v12M15.5 6v12', check: 'M5 12.5l4.5 4.5L19 7.5', back: 'M14.5 6l-6 6 6 6', refresh: 'M19 12a7 7 0 1 1-2-4.9M19 4v4h-4',
+};
+export function Icon({ name }: { name: keyof typeof PATHS }) {
+  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[name]} /></svg>;
+}

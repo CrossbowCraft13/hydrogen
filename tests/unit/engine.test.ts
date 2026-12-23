@@ -52,12 +52,13 @@ function deps(): EngineDeps {
         prompts.hermes.push(prompt);
         if (hermesFails) throw hermesFails;
         if (prompt.startsWith('Decide')) return schema.parse({ title: ideas.shift(), format: 'video', hook: 'A light blinks on', premise: `A story of ${ideas.length} ${Math.random().toString(36)} ${'x'.repeat(12)}`, beats: ['a', 'b'], style: 'dark and glowing', targetSeconds: 50, whyItShouldWork: 'curiosity' });
-        if (prompt.startsWith('The video is finished')) { expect(existsSync(o.image)).toBe(true); return schema.parse({ title: `${/Working title: (.*)/.exec(prompt)![1]}!`, description: 'All about it.', tags: ['sea'], categoryId: '27', realisticSyntheticContent: false }); }
+        if (prompt.startsWith('The video is finished')) { expect(prompt).toContain('A squid in the dark.'); return schema.parse({ title: `${/Working title: (.*)/.exec(prompt)![1]}!`, description: 'All about it.', tags: ['sea'], categoryId: '27', realisticSyntheticContent: false }); }
         if (prompt.startsWith('Study')) return schema.parse({ lessons: [{ text: `Lesson ${prompts.hermes.length}`, evidence: 'one video' }], retireLessonIds: [], strategy: { postsPerWeek: 7, bestHour: 18, focus: 'Sea', formatMix: 'videos' }, tellTheOwner: tellOwner });
         return schema.parse({ score: 6, strengths: ['colour'], improvements: ['Light the subject from the side'] });
       },
     },
     claude: {
+      look: async (image: string) => { expect(existsSync(image)).toBe(true); return 'A squid in the dark.'; },
       produce: async (o) => { prompts.claude.push(o.prompt); if (!o.sessionId) o.onSession(`s${prompts.claude.length}`); makes(prompts.claude.length, o.job.dir); },
     },
   };
@@ -252,7 +253,7 @@ describe('when things go wrong', () => {
   it('stops at once when paused and continues later', async () => {
     const d = deps();
     let release = () => {};
-    d.claude = { produce: (o) => new Promise((_, no) => { o.onSession('s1'); o.signal.addEventListener('abort', () => no(new Error('Stopped'))); release = () => {}; }) };
+    d.claude = { ...d.claude, produce: (o) => new Promise((_, no) => { o.onSession('s1'); o.signal.addEventListener('abort', () => no(new Error('Stopped'))); release = () => {}; }) };
     db.updateSettings({ onboarded: true, about: 'x' });
     engine = new Engine(d);
     const p = engine.kick();

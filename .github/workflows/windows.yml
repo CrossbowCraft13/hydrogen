@@ -1,0 +1,61 @@
+name: Windows
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run exe
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: release/Hydrogen-Setup-*.exe
+      - name: Install the real programs with the app's own installers
+        run: npx vitest run --config vitest.windows.mts
+      - name: Unit and integration tests
+        run: npx vitest run
+      - name: Install Hydrogen
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem release/Hydrogen-Setup-*.exe
+          Get-FileHash $setup | Format-List
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\Hydrogen\Hydrogen.exe"
+          if (!(Test-Path $exe)) { Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Depth 1; throw 'Hydrogen was not installed.' }
+          Get-Process Hydrogen -ErrorAction SilentlyContinue | Stop-Process -Force
+          "HYDROGEN_EXE=$exe" >> $env:GITHUB_ENV
+      - name: Full run through the installed app
+        run: npx playwright test
+        env:
+          HYDROGEN_SHOTS: shots
+      - name: Uninstall
+        shell: pwsh
+        run: |
+          Start-Process "$env:LOCALAPPDATA\Programs\Hydrogen\Uninstall Hydrogen.exe" -ArgumentList '/S' -Wait
+          Start-Sleep 15
+          if (Test-Path $env:HYDROGEN_EXE) { throw 'The uninstaller left the app behind.' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: |
+            shots
+            test-results
+          if-no-files-found: ignore

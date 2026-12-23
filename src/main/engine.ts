@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import type { Brief, Details, EngineStatus, Metrics, Mode, Settings, Strategy, Video } from '../shared/types';
 import type { Claude, CraftServer } from './agents/claude';
@@ -15,7 +15,7 @@ export interface Studio { blender: string | null; filmcraft: string | null; medi
 export interface EngineDeps {
   db: Db;
   hermes: Pick<Hermes, 'ask' | 'writeSoul'>;
-  claude: Pick<Claude, 'produce'>;
+  claude: Pick<Claude, 'produce' | 'look'>;
   youtube: Pick<YouTube, 'upload' | 'setThumbnail' | 'videoState' | 'videoMetrics' | 'channelDays' | 'retention' | 'comments' | 'niche'>;
   studio: () => Promise<Studio>;
   /** Why work cannot start yet, or null when everything is connected. */
@@ -284,10 +284,10 @@ export class Engine {
     const { db } = this.d;
     const s = db.settings();
     this.set('describing', 'Hermes is writing the title and description');
-    const sheet = await this.sheet(v);
+    const frames = await this.frames(v);
     const notesFile = join(v.dir, 'notes.md');
     const notes = existsSync(notesFile) ? readFileSync(notesFile, 'utf8').slice(0, 4000) : '';
-    v.details = await this.d.hermes.ask(P.detailsPrompt(v, db.lessons(), s, notes), P.DetailsSchema, { image: sheet, signal: this.abort?.signal });
+    v.details = await this.d.hermes.ask(P.detailsPrompt(v, db.lessons(), s, notes, frames), P.DetailsSchema, { signal: this.abort?.signal });
     v.title = v.details.title;
     db.addActivity('hermes', `Titled it "${v.title}"`, v.id);
     // The mode is read again: the owner may have switched while this was running.
@@ -296,12 +296,20 @@ export class Engine {
     db.addNotice('action', 'A video is ready for you', `"${v.title}" is finished. Watch it and approve it to publish.`, { type: 'review', label: 'Review', videoId: v.id });
   }
 
-  private async sheet(v: Video): Promise<string> {
+  /**
+   * What the finished video looks like, in words. Hermes cannot be given pictures from a program,
+   * so a separate Claude that had no part in the work describes the frames, and Hermes judges.
+   */
+  private async frames(v: Video): Promise<string> {
     const { media } = await this.d.studio();
     const out = join(v.dir, 'sheet.jpg');
     const file = join(v.dir, 'final.mp4');
-    if (!existsSync(out) || statSync(out).mtimeMs < statSync(file).mtimeMs) await contactSheet(media, file, out, v.brief.targetSeconds);
-    return out;
+    const words = join(v.dir, 'frames.md');
+    if (existsSync(words) && statSync(words).mtimeMs >= statSync(file).mtimeMs) return readFileSync(words, 'utf8');
+    await contactSheet(media, file, out, v.brief.targetSeconds);
+    const text = (await this.d.claude.look(out, P.LOOK, 'sonnet', this.abort?.signal)).slice(0, 8000);
+    writeFileSync(words, text);
+    return text;
   }
 
   /** The next free posting time, or null for right away. */
@@ -397,7 +405,7 @@ export class Engine {
     if (!v) return false;
     this.set('learning', 'Hermes is reviewing the animation');
     try {
-      v.critique = await this.d.hermes.ask(P.critiquePrompt(v), P.CritiqueSchema, { image: await this.sheet(v), signal: this.abort?.signal });
+      v.critique = await this.d.hermes.ask(P.critiquePrompt(v, await this.frames(v)), P.CritiqueSchema, { signal: this.abort?.signal });
     } catch (e) {
       if (!this.abort?.signal.aborted && !(e instanceof LimitError)) db.set(`critique:${v.id}`, (db.get<number>(`critique:${v.id}`) ?? 0) + 1);
       throw e;
@@ -468,7 +476,7 @@ export class Engine {
   /** Clips and frames take many gigabytes. Keep the result and the scripts. */
   private tidy(v: Video) {
     if (!v.dir.startsWith(this.d.videosDir) || !existsSync(v.dir)) return;
-    const keep = new Set(['final.mp4', 'thumbnail.png', 'sheet.jpg', 'notes.md']);
+    const keep = new Set(['final.mp4', 'thumbnail.png', 'sheet.jpg', 'frames.md', 'notes.md']);
     const walk = (dir: string, top: boolean) => {
       for (const e of readdirSync(dir, { withFileTypes: true })) {
         const p = join(dir, e.name);

@@ -6,3 +6,4 @@ test-results
 playwright-report
 google-client.json
 *.log
+__pycache__

@@ -154,7 +154,7 @@ export interface EngineStatus {
 export interface Snapshot {
   settings: Settings;
   engine: EngineStatus;
-  claude: { installed: boolean; signedIn: boolean; email: string | null; plan: string | null };
+  claude: { installed: boolean; signedIn: boolean; email: string | null; plan: string | null; signInUrl: string | null };
   hermes: { installed: boolean };
   youtube: { hasClient: boolean; connected: boolean; channel: Channel | null; needsReconnect: boolean };
   tools: ToolStatus[];

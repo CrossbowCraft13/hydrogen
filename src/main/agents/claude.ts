@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { agentEnv, killTree, run, start } from '../proc';
@@ -84,6 +84,22 @@ export class Claude {
     try { out = JSON.parse(r.stdout); } catch { throw classify(r.stderr || r.stdout || 'Claude did not answer.', Date.now()); }
     if (out.is_error) throw classify(String(out.result ?? ''), Date.now());
     return schema.parse(out.structured_output);
+  }
+
+  /** Describes a picture. This Claude has no tools and knows nothing about how the picture was made. */
+  async look(image: string, question: string, model: string, signal?: AbortSignal): Promise<string> {
+    const message = { type: 'user', message: { role: 'user', content: [
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: readFileSync(image).toString('base64') } },
+      { type: 'text', text: question },
+    ] } };
+    const r = await run(this.command(), [
+      '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--model', model,
+      '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence',
+    ], { env: agentEnv(this.env), input: `${JSON.stringify(message)}\n`, timeoutMs: 10 * 60_000, signal });
+    const events = r.stdout.split(/\r?\n/).flatMap((l) => { try { return [JSON.parse(l) as { type?: string; is_error?: boolean; result?: string }]; } catch { return []; } });
+    const out = events.findLast((e) => e.type === 'result');
+    if (!out || out.is_error || !out.result) throw classify(String(out?.result ?? '') || r.stderr || 'Claude did not answer.', Date.now());
+    return out.result;
   }
 
   /** Lets Claude make a video on its own, start to finish. Resumes the same session when there is one. */
