@@ -16,17 +16,20 @@ On the last step Hydrogen downloads Blender, FilmCraft, EffectCraft, AniCraft, S
 | Step | Who | What happens |
 | --- | --- | --- |
 | Plan | Hermes | Picks the next idea from the channel's results, its lessons, your nudges and what works in the niche |
-| Prepare | Claude | One Claude writes the script, records the narration, fixes the look and splits the video into scenes |
-| Animate | Claudes | Up to six at once, each on its own scene and in its own folder |
-| Edit | Claude | The first one joins the scenes, mixes the sound and makes the thumbnail |
+| Hand out | Claude, the supervisor | Writes the script and the look, and gives every specialist one job |
+| Make | Claudes, the specialists | All at the same time: a voice, model builders, an animator for each scene, a sound designer, a thumbnail artist |
+| Direct | The supervisor | Looks at each scene as it comes in, and sends it back once if it is not good enough, while the others go on |
+| Edit | The supervisor | Joins the scenes with the finished sound |
 | Check | Hydrogen | Refuses a video that is black, frozen, silent, damaged or the wrong size or length |
-| Revise | Claude | Once. It sees its video described by someone who did not make it, and improves the weakest parts |
+| Revise | Claude | Once. It sees its video described by someone who did not make it, and improves the weakest parts. Changed scenes go back to their animators, all at once |
 | Inspect | Hermes | Once. It can send the video back for one fix |
 | Describe | Hermes | Title, description, tags |
 | Approve | You | Only in manual mode, in the window or from your phone |
 | Publish | Hydrogen | Uploads, and schedules at the best time |
 | Rate | Hermes | Tells Claude what it did well and what not, after publishing, and again when YouTube has numbers |
 | Learn | Hermes | Studies the numbers after 2 days, 1 week and 4 weeks |
+
+**The team.** The specialists report to the supervisor, and the supervisor answers to Hermes. A piece starts as soon as what it needs is there: scenes wait for the models they show, and the mix waits for the voice. Each specialist can only write in its own folder. When one fails, the supervisor gives the job to someone new with better instructions, or does it itself. Hydrogen decides how many work at once from the computer's processor and memory, or you choose in Settings, up to 8. That is more than can render at once, because specialists mostly think and write. Whole scenes take turns to render, and small test pictures never wait. With 1, or with an AI on your own computer, a single Claude makes everything.
 
 **Honest ratings.** Hermes has to name the fact behind every remark: something a frame shows, something Hydrogen measured, or a number from YouTube. Hydrogen throws away any remark without one.
 
@@ -36,7 +39,7 @@ Hydrogen keeps working from the tray when the window is closed.
 
 ## The window
 
-- **Simple and Advanced.** Simple shows the current video, the last 28 days and your videos. Advanced adds a live web of every program Hydrogen talks to, a log of each call, the computer's load, and what Hermes has learned.
+- **Simple and Advanced.** Simple shows the current video, the last 28 days and your videos. Advanced adds a live web of every program Hydrogen talks to, everyone on the team and what they are doing, a log of each call, the computer's load, and what Hermes has learned.
 - **Steps.** From Idea to Upload, each with its percent, and the time left beside the total. Rendered frames and uploaded bytes are counted. What cannot be counted is judged from the work so far and marked as estimated. The time gets better with every video.
 - **Channels.** The + beside the channel's name adds another one. Each has its own videos, Hermes memory and settings, and they work at the same time. A removed channel keeps its files, and comes back when it is connected again.
 - **Nudge.** An idea or a style for the next video, the next 3, 10 or 25, or all of them. Name a channel, such as @somechannel, and Hydrogen looks at its newest preview pictures so that Hermes can follow its look and format. It never takes over characters, footage or titles. The video being made now does not change.
@@ -45,7 +48,7 @@ Hydrogen keeps working from the tray when the window is closed.
 
 ## Which AI
 
-Claude Code does the animating, and Hermes runs the channel. The AI behind each of them is your choice, in the setup and in Settings.
+Claude Code makes the videos, and Hermes runs the channel. The AI behind each of them is your choice, in the setup and in Settings.
 
 | | What | Good to know |
 | --- | --- | --- |

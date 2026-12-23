@@ -21,8 +21,10 @@ export interface EngineDeps {
   claude: Pick<Claude, 'produce' | 'look'>;
   router: Pick<Router, 'pick' | 'limited' | 'nextFree' | 'explain'>;
   kept: Pick<KeptLibrary, 'list' | 'give' | 'take' | 'used'>;
-  /** How many Claudes may share a video. */
+  /** How many specialists may work on a video at the same time. */
   team: (via: Route) => number;
+  /** How many scenes this computer can render at the same time. */
+  renders: number;
   cores: number;
   youtube: Pick<YouTube, 'upload' | 'setThumbnail' | 'videoState' | 'videoMetrics' | 'channelDays' | 'retention' | 'comments' | 'niche' | 'study'>;
   studio: () => Promise<Studio>;
@@ -57,7 +59,7 @@ export class Engine {
   constructor(private readonly d: EngineDeps) {
     this.now = d.now ?? Date.now;
     this.maker = new Maker({
-      db: d.db, claude: d.claude, router: d.router, studio: d.studio, team: d.team, cores: d.cores, changed: d.changed,
+      db: d.db, claude: d.claude, router: d.router, studio: d.studio, team: d.team, renders: d.renders, cores: d.cores, changed: d.changed,
       ask: (prompt, schema) => this.ask(prompt, schema), frames: (v) => this.frames(v), say: (t) => this.set('producing', t),
       background: (v) => ({ ...this.remarks(), look: d.db.get<string>('look'), kept: d.kept.list().filter((k) => v.kept?.includes(k.id)) }),
     });
@@ -134,7 +136,7 @@ export class Engine {
     v.uploadUrl = null;
     v.attempts = 0;
     // Only the change is made. The revision and the inspection are over.
-    v.making = { ...(v.making ?? { scenes: [], inspection: null }), step: 'assemble', begun: false };
+    v.making = { ...(v.making ?? { pieces: [], inspection: null }), step: 'assemble', begun: false };
     this.d.db.set('approvals', 0);
     this.move(v, 'producing');
     void this.kick();
@@ -258,7 +260,7 @@ export class Engine {
       const v: Video = {
         id, status: 'planned', format: brief.format, title: brief.title, brief, details: null, critique: null, dir: join(this.d.videosDir, id),
         sessionId: null, feedback: null, youtubeId: null, uploadUrl: null, publishAt: null, publishedAt: null, reviewed: [], attempts: 0, error: null,
-        createdAt: this.now(), updatedAt: this.now(), making: { step: 'plan', scenes: [], inspection: null },
+        createdAt: this.now(), updatedAt: this.now(), making: { step: 'plan', pieces: [], inspection: null },
       };
       db.saveVideo(v);
       db.useNudges(nudges.map((n) => n.id), id);

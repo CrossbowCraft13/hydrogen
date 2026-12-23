@@ -74,6 +74,8 @@ export class Messenger {
   private bot: string | null = null;
   private timer: NodeJS.Timeout | null = null;
   private restarts = 0;
+  /** New starts because Hermes had to download its part first. */
+  private fresh = 0;
   private posting = false;
   private sending: Promise<unknown> = Promise.resolve();
 
@@ -142,12 +144,18 @@ export class Messenger {
       if (this.child !== child || this.state.phase !== 'starting') return;
       if (new RegExp(`${s.platform} connected`, 'i').test(log)) {
         this.restarts = 0;
+        this.fresh = 0;
         this.wrong = 0;
         if (s.owner) { this.set({ phase: 'on' }); void this.post(); } else this.ask();
       } else if (/unauthorized|invalid token|InvalidToken|improper token|invalid_auth|token.{0,80} was rejected/i.test(log)) {
         this.stop();
         this.set({ platform: s.platform, phase: 'error', message: `${CHAT_NAMES[s.platform]} did not accept the token.` });
         if (!s.owner) this.d.save(null);
+      } else if (this.fresh < 3 && /not installed\. Run: pip install/i.test(log)) {
+        // Hermes 1.1 downloads its part for the service, but only finds it after a new start.
+        this.fresh++;
+        this.stop();
+        child.once('close', () => { if (!this.child) this.listen(); });
       }
     };
     child.stdout!.setEncoding('utf8').on('data', look);

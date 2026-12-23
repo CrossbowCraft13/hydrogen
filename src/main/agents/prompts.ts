@@ -1,7 +1,8 @@
 import { z } from 'zod';
-import type { Brief, ChannelDay, Format, Kept, Lesson, Metrics, Nudge, Point, Scene, Settings, Strategy, Video } from '../../shared/types';
+import type { Brief, ChannelDay, Format, Kept, Lesson, Line, Metrics, Nudge, Piece, Point, Role, Settings, Strategy, Video } from '../../shared/types';
 import { nudgeLength } from '../../shared/types';
 import type { TrendItem } from '../youtube';
+import { fileOf, folderOf, spoken, timeline } from '../studio/pieces';
 import { factList, type Fact } from './evidence';
 
 // What the agents must return. Limits here are kept loose; YouTube's own are applied before upload.
@@ -48,12 +49,18 @@ export const InspectionSchema = z.object({
   problems: z.array(z.string()).max(4),
 });
 
-/** How the lead splits a video between the animators. */
-export const ScenePlanSchema = z.object({
-  scenes: z.array(z.object({
-    id: z.string().regex(/^[a-z0-9-]{1,24}$/), name: z.string().min(1).max(60), seconds: z.number().positive().max(600), task: z.string().min(20),
-  })).min(1).max(12),
+const Id = z.string().regex(/^[a-z0-9-]{1,24}$/);
+/** How the supervisor shares a video out between the specialists. */
+export const TeamPlanSchema = z.object({
+  scenes: z.array(z.object({ id: Id, name: z.string().min(1).max(60), seconds: z.number().positive().max(600), task: z.string().min(20), uses: z.array(z.string()).default([]) })).min(1).max(16),
+  lines: z.array(z.object({ scene: z.string(), at: z.number().min(0), text: z.string().min(1) })).max(200).default([]),
+  models: z.array(z.object({ id: Id, name: z.string().min(1).max(60), task: z.string().min(20) })).max(8).default([]),
+  sound: z.string().min(10),
+  thumbnail: z.object({ task: z.string().min(10), uses: z.array(z.string()).default([]) }).nullable().default(null),
 });
+
+/** What the supervisor sends back to the specialists. */
+export const SentBackSchema = z.object({ back: z.array(z.object({ id: z.string(), why: z.string().min(5) })).max(20) });
 
 export const StrategySchema = z.object({
   postsPerWeek: z.number().int().min(1).max(14),
@@ -320,19 +327,24 @@ ${kept.map((k) => `- kept/${k.id}: ${(k.about || k.name).replace(/\.$/, '')}. Fi
 hk.use('name', at=...) in hydrogen_kit.py brings a model into your scene.
 ` : '');
 
-function toolList({ video: v, craft, sees }: ProduceInput): string {
+function toolList({ video: v, craft, sees }: ProduceInput, role?: Role): string {
+  const last = [!role && 'check_final is the final test.', role && 'probe tells you the length and size of a file.'].filter(Boolean).join(' ');
   return `# Your tools
-- blender runs a Python script in Blender. hydrogen_kit.py in this folder has helpers for setup, motion, text, cameras, light, music and sound effects. Read it first. It is a starting point: write your own bpy for anything special.
-- narrate records speech. ffmpeg joins, mixes and encodes ("-c:v auto" picks the fastest good encoder). look ${sees ? 'shows you frames' : 'describes frames in numbers, because you cannot see pictures. Place things by calculation, keep compositions simple, and check colors and detail with it'}. check_final is the final test.
-${craft.length ? `- The ArtCraft apps are connected: ${craft.join(', ')}. Use them where they suit the job: EffectCraft for motion graphics and compositing, AniCraft for 2D animation, FilmCraft for editing, SoundCraft for sound, PhotoCraft for the thumbnail. Give them full paths inside this folder: ${v.dir}\n` : ''}`;
+- blender runs a Python script in Blender. hydrogen_kit.py in this folder has helpers for setup, motion, text, cameras, light, music and sound effects. Read it first. It is a starting point: write your own bpy for anything special.${role === 'sound' ? '' : ' Render whole scenes with hk.render: it waits for its turn when the computer is busy. Stills never wait.'}
+- ${role ? '' : 'narrate records speech. '}ffmpeg joins, mixes and encodes ("-c:v auto" picks the fastest good encoder). ${role === 'sound' ? '' : `look ${sees ? 'shows you frames' : 'describes frames in numbers, because you cannot see pictures. Place things by calculation, keep compositions simple, and check colors and detail with it'}. `}${last}
+${craft.length ? `- The ArtCraft apps are connected: ${craft.join(', ')}. Use them where they suit the job: ${USES.filter(([n]) => craft.includes(n)).map(([n, use]) => `${n} for ${use}`).join(', ')}. Give them full paths inside this folder: ${v.dir}\n` : ''}`;
 }
+const USES: [string, string][] = [
+  ['EffectCraft', 'motion graphics and compositing'], ['AniCraft', '2D animation'], ['FilmCraft', 'editing'], ['SoundCraft', 'sound'], ['PhotoCraft', 'the thumbnail'],
+  ['VectorCraft', 'shapes and lettering'], ['MaterialCraft', 'materials'], ['TextureCraft', 'textures'],
+];
 
 function delivery({ video: v }: ProduceInput): string {
   const short = v.format === 'short';
   return `# What to deliver, in this folder
 - final.mp4: ${short ? '1080x1920' : '1920x1080'}, 30 fps, H.264 with AAC sound.
 ${short ? '' : '- thumbnail.png: 1280x720. One clear subject, strong contrast, at most 4 words, readable when tiny. It must show something that is really in the video.\n'}- notes.md: a few lines for whoever writes the description: what is shown, the facts stated, and chapter times if it is over 3 minutes.
-- keep/<name>/: things you made that this channel could use again, such as a character, a set, a prop or a theme tune. hk.keep('name', objects, 'what it is') saves a model. For anything else put the files there with an about.txt of one line. Offer only what turned out well, at most 6. Hermes decides what stays.`;
+- keep/<name>/: things you made that this channel could use again, such as a character, a set, a prop or a theme tune. hk.keep('name', objects, 'what it is') saves a model. For anything else put the files there with an about.txt of one line. Offer only what turned out well, at most 6.${v.making?.pieces.some((p) => p.role === 'model') ? ' What the model builders made is offered already.' : ''} Hermes decides what stays.`;
 }
 
 const rules = 'Use only things you make yourself here. No other people\'s characters, logos, music or footage. State only facts you are sure of.';
@@ -364,66 +376,195 @@ function feedbackList({ well, badly, lessons }: ProduceInput): string {
 ${well.length ? `Hermes on what you did well. Do it again:\n${points(well)}\n` : ''}${badly.length ? `Hermes on what you did not do well. Do it differently now:\n${points(badly)}\n` : ''}${lessons.length ? `What the channel has learned:\n${lessons.slice(0, 12).map((l) => `- ${l.text}`).join('\n')}` : ''}`;
 }
 
-/** The lead's first job: everything the others need so that their scenes fit together. */
-export function leadPrompt(i: ProduceInput, team: number): string {
+/** The supervisor's first job: decide everything, and hand it out. The others wait for it, so it builds as little as possible. */
+export function teamPrompt(i: ProduceInput, team: number): string {
   const short = i.video.format === 'short';
-  return `You lead a team that makes this ${short ? 'Short' : 'video'} for a YouTube channel. Up to ${team} animators, each a Claude like you, make the scenes at the same time. They cannot talk to each other or to you. They only see the brief and what you leave in this folder. Nobody will answer questions, so make every decision yourself.
+  return `You are the supervisor of a team that makes this ${short ? 'Short' : 'video'} for a YouTube channel. Your team are specialists, each a Claude like you with one job: a voice, model builders, one animator for each scene, a sound designer${short ? '' : ' and a thumbnail artist'}. Up to ${team} work at the same time. They cannot talk to each other. They see the brief, their own task and what is in this folder, and they report to you. You answer to Hermes, who runs the channel. Nobody will answer questions, so make every decision yourself.
 
 ${assignment(i)}
 ${feedbackList(i)}
 ${keptList(i.kept)}
 ${toolList(i)}
-# Your job now is only the preparation
-1. Write the script and record the narration line by line into audio/. The lengths decide the timing.
-2. Write style.py: a Python module next to hydrogen_kit.py that every scene imports. It holds the palette, materials, light, camera habits and text style as functions, and builds every character, prop or set that appears in more than one scene, so they look the same everywhere. Test it in Blender with a small still and look at it.
-3. Split the video into scenes that can be made without waiting for each other, about equally much work each. ${short ? '2 to 4' : '3 to 8'} is usual. Fewer when the video is short or everything happens in one place.
-4. Write plan.json in exactly this form:
-{"scenes": [{"id": "lower-case-name", "name": "A few words", "seconds": 7.5, "task": "Everything the animator needs: what happens second by second, which narration lines play and when, camera, composition, mood, how it starts and ends so that it joins the next scene, and what to take from style.py."}]}
+# Your job now is only the plan
+Everyone waits until you are done, so decide quickly and leave the making to them. Do not record, model, animate or render anything, except the one test of style.py.
+1. Write the script and decide the timing of every scene and every line.
+2. Write style.py: a short Python module next to hydrogen_kit.py that every specialist imports. It holds the palette, materials, light, world, camera habits and text style as functions, so that everything looks as if one person made it. No characters or sets in it. Test it once in Blender with a small still.
+3. Write plan.json in exactly this form:
+{"scenes": [{"id": "lower-case-name", "name": "A few words", "seconds": 7.5, "uses": ["ids of the models it shows"], "task": "What happens second by second, camera, composition, mood, how it starts and ends so that it joins the next scene, and what to take from style.py."}],
+ "lines": [{"scene": "scene id", "at": 0.4, "text": "One spoken sentence. at is in seconds from the start of its scene."}],
+ "models": [{"id": "lower-case-name", "name": "A few words", "task": "What it looks like from every side, its size in meters, which way it faces, which parts have to move and what they are called."}],
+ "sound": "The music: mood, tempo, instruments, where it changes. Which moments need an accent.",
+ "thumbnail": ${short ? 'null' : '{"task": "One clear subject, strong contrast, at most 4 words. Something that is really in the video.", "uses": ["ids of the models it shows"]}'}}
+
+What makes the team fast:
+- Scenes run at the same time. ${short ? '2 to 5' : '4 to 10'} scenes of about equal work are usual. Split a long one.
+- "models" are only for characters, props and sets that more than one piece shows. A scene waits for the models it uses, so name only those. An animator builds everything else. Nothing that is in the folder kept needs a model.
+- Lines are spoken at about 2.3 words a second. Leave room between them: a line has to end before the next one starts.
 The seconds of all scenes together are the length of the video, about ${i.video.brief.targetSeconds}.
-Do not animate or render the scenes yourself. You put everything together, with sound, once the scenes are there.
 ${rules}
-Finish when plan.json, style.py and the narration are ready.`;
+Finish when plan.json and style.py are ready.`;
 }
 
 export function planProblem(why: string): string { return `plan.json cannot be used yet: ${why}\nCorrect it and finish.`; }
 
-export function scenePrompt(i: ProduceInput, scene: Scene, all: Scene[]): string {
-  const n = all.findIndex((s) => s.id === scene.id);
-  const near = (s: Scene | undefined, word: string) => (s ? `The scene ${word}, by someone else: ${s.name}. ${s.task.slice(0, 300)}\n` : '');
-  return `You are one of several animators who make a video for a YouTube channel at the same time. You make one scene of it. Nobody will answer questions, so decide everything about your scene yourself.
+const size = (f: Format) => (f === 'short' ? '1080x1920' : '1920x1080');
+const stamp = (seconds: number) => `${seconds.toFixed(1)}s`;
 
-${assignment(i)}
-# Your scene: ${n + 1} of ${all.length}, ${scene.name}
-${scene.task}
-Length: ${scene.seconds} seconds
-${near(all[n - 1], 'before yours')}${near(all[n + 1], 'after yours')}
-${keptList(i.kept)}
-${toolList(i)}
-# What to deliver
-scenes/${scene.id}/scene.mp4: ${i.video.format === 'short' ? '1080x1920' : '1920x1080'}, 30 fps, exactly ${scene.seconds} seconds, without narration or music. Sound effects are welcome in its sound track.
+const JOB: Record<Role, { who: string; craft: string[] }> = {
+  voice: { who: 'the voice', craft: [] },
+  model: { who: 'a model builder', craft: ['MaterialCraft', 'TextureCraft', 'VectorCraft'] },
+  scene: { who: 'an animator', craft: ['EffectCraft', 'AniCraft', 'VectorCraft'] },
+  sound: { who: 'the sound designer', craft: ['SoundCraft'] },
+  thumbnail: { who: 'the thumbnail artist', craft: ['PhotoCraft', 'VectorCraft'] },
+};
+/** Only the apps that a specialist needs. Every other one would cost time to start and to read about. */
+export const craftFor = <T extends { id: string }>(role: Role, craft: T[]) => craft.filter((c) => JOB[role].craft.some((n) => n.toLowerCase() === c.id));
+
+/** What one specialist gets to do. */
+export function piecePrompt(i: ProduceInput, p: Piece, pieces: Piece[], lines: Line[]): string {
+  const { starts, total } = timeline(pieces);
+  const all = spoken({ pieces, lines });
+  const scenes = pieces.filter((x) => x.role === 'scene');
+  const voiced = pieces.some((x) => x.role === 'voice' && x.state === 'done');
+  const mine = { ...i, craft: i.craft.filter((c) => JOB[p.role].craft.includes(c)) };
+  const said = (list: typeof all, from = 0) => list.map((l) => `- ${stamp(l.start - from)}: "${l.text}"`).join('\n');
+  const models = p.needs.flatMap((id) => pieces.find((x) => x.id === id && x.role === 'model') ?? []);
+  const used = models.length ? `\nReady for you, by the model builders:\n${models.map((m) => (m.state === 'missing' ? `- ${m.name} is missing. Build a simple one yourself: ${m.task}` : `- models/${m.id}: ${m.name}. ${m.report?.slice(0, 400) ?? m.task.slice(0, 200)}`)).join('\n')}\nhk.use('name', at=...) brings one into your scene.\n` : '';
+  const intro = `You are ${JOB[p.role].who} in a team that makes a video for a YouTube channel. The others work at the same time, each on their own piece. You do only yours. Nobody will answer questions, so decide everything about it yourself.`;
+  const look = 'Read style.py and hydrogen_kit.py. Everything has to look as if one person made the whole video, so take colors, materials, light and text style from style.py and do not invent your own.';
+  const end = `Write only inside ${folderOf(p)}. Everything else belongs to the others.
+${rules}
+Your last message is your report to the supervisor: at most 5 plain sentences on what you made, how to use it, and anything that is not as planned.`;
+
+  if (p.role === 'voice') return `${intro}
+
+# The channel
+${i.settings.about}
+Mood of the video: ${i.video.brief.style}
+
+# Your job: record these lines
+${all.map((l, n) => `- ${l.file}, starts at ${stamp(l.start)}, at most ${((all[n + 1]?.start ?? total) - l.start).toFixed(1)} seconds long: "${l.text}"`).join('\n')}
 
 # How to work
-1. Read style.py and hydrogen_kit.py. Everything has to look as if one person made the whole video, so take colors, materials, characters and text style from style.py and do not invent your own.
-2. Write only inside scenes/${scene.id}. Everything else belongs to the others.
-3. Render a still at low scale, look at it, fix it, then render the scene. Check framing, readable text, nothing cut off, nothing floating or intersecting. Keep something moving at all times.
-4. Look at the result at several times and fix what is weak.
-${rules}
+Record every line with narrate, in one voice, straight into its file. narrate tells you the length. If a line is too long, raise the pace up to 1.15, then shorten the words without changing what is said. Keep the pace even from line to line. Say numbers and names the way a person would.
+${end}`;
+
+  if (p.role === 'sound') return `${intro}
+
+${assignment(i)}
+# Your job: the complete sound of the video, ${total.toFixed(1)} seconds
+${p.task}
+
+The scenes:
+${scenes.map((s) => `- ${stamp(starts.get(s.id)!)} to ${stamp(starts.get(s.id)! + s.seconds)}: ${s.name}. ${s.task.slice(0, 220)}`).join('\n')}
+${voiced ? `\nThe narration is recorded. voice/lines.json has the file, start and length of every line:\n${said(all)}\n` : `\n${all.length ? 'The narration could not be recorded and comes later. Leave room for it: quiet music.' : 'There is no narration, so the music carries the video.'}\n`}
+${toolList(mine, p.role)}
+# What to deliver
+sound/mix.wav: exactly ${total.toFixed(1)} seconds, 48 kHz stereo, about -16 LUFS. ${voiced ? 'Narration at its times, always clear, over quieter music that gives way under the voice.' : 'Music.'} Add effects for the big moments and the changes of scene. The animators add small effects of their own.
+Also save sound/music.wav, the music alone.
+
+# How to work
+hydrogen_kit.py makes music, notes and effects in Python, run through the blender tool. hk.music is only a simple bed: compose something that follows the scenes. Mix with ffmpeg, and measure the result with its loudnorm or volumedetect.
+${end}`;
+
+  if (p.role === 'model') return `${intro}
+
+${assignment(i)}
+# Your job: ${p.name}
+${p.task}
+${keptList(i.kept)}
+${toolList(mine, p.role)}
+# What to deliver
+models/${p.id}/${p.id}.blend, made with hk.share('${p.id}', objects, 'what it is, its size, which way it faces, and the names of the parts that move'). Several animators bring it into their scenes at the same time and wait for it, so work fast: one good model, no variations. It stands on the ground at the origin and faces the camera at -Y. Parts that move are separate objects with clear names, parented to one root. For a flat look, a PNG with transparency in the same folder is just as good.
+
+# How to work
+1. ${look}
+2. Build it, render small stills from the front and the side, look at them and fix what is wrong. Nothing may float, intersect or miss its material.
+${end}`;
+
+  if (p.role === 'thumbnail') return `${intro}
+
+${assignment(i)}
+# Your job: the picture people click on
+${p.task}
+${used}${keptList(i.kept)}
+${toolList(mine, p.role)}
+# What to deliver
+thumbnail/thumbnail.png: 1280x720. One clear subject, strong contrast, at most 4 words, readable when tiny. It must show something that is really in the video.
+
+# How to work
+1. ${look} A thumbnail may be brighter and bolder than the video.
+2. Render the subject large, add the words, and look at it scaled down to 160 pixels wide. If it is not clear at once, make it simpler.
+${end}`;
+
+  const n = scenes.findIndex((s) => s.id === p.id);
+  const near = (s: Piece | undefined, word: string) => (s ? `The scene ${word}, by someone else: ${s.name}. ${s.task.slice(0, 300)}\n` : '');
+  const heard = all.filter((l) => l.scene === p.id);
+  return `${intro}
+
+${assignment(i)}
+# Your scene: ${n + 1} of ${scenes.length}, ${p.name}
+${p.task}
+Length: ${p.seconds} seconds
+${heard.length ? `Heard during your scene, in seconds from its start. Time the picture to it:\n${said(heard, starts.get(p.id))}\n` : ''}${near(scenes[n - 1], 'before yours')}${near(scenes[n + 1], 'after yours')}${used}${keptList(i.kept)}
+${toolList(mine, p.role)}
+# What to deliver
+scenes/${p.id}/scene.mp4: ${size(i.video.format)}, 30 fps, exactly ${p.seconds} seconds, without narration or music. Small sound effects are welcome in its sound track.
+
+# How to work
+1. ${look}
+2. Render a still at low scale, look at it, fix it, then render the scene. Check framing, readable text, nothing cut off, nothing floating or intersecting. Keep something moving at all times.
+3. Look at the result at several times and fix what is weak.
 The computer is shared, so choose settings that finish: a few seconds a frame at most, and test one frame's time before starting hundreds.
-If you make something in your scene that the channel could use again, save it with hk.keep and mention it in the last message.
-Finish when scene.mp4 is right.`;
+If you make something that the channel could use again, save it with hk.keep.
+${end}`;
 }
 
-export function sceneFixPrompt(scene: Scene, problems: string[]): string { return `scenes/${scene.id}/scene.mp4 is not right yet:\n${problems.map((p) => `- ${p}`).join('\n')}\nFix it, look at the result, and finish.`; }
+export function pieceFixPrompt(p: Piece, problems: string[]): string { return `${fileOf(p)} is not right yet:\n${problems.map((x) => `- ${x}`).join('\n')}\nFix it, look at the result, and finish.`; }
+export function pieceChangePrompt(p: Piece): string { return `The supervisor looked at ${fileOf(p)} and wants this changed:\n${p.note}\nChange only that, in ${folderOf(p)}, look at the result, and finish. This is the last round.`; }
 
-export function assemblePrompt(i: ProduceInput, scenes: Scene[], fresh: boolean): string {
-  return `${fresh ? `You lead a team that makes a video for a YouTube channel. The preparation and the scenes are done. Read plan.json and style.py to see what was planned.\n\n${assignment(i)}\n${toolList(i)}\n` : 'The scenes are done.\n\n'}# Put the video together
-In order:
-${scenes.map((s) => s.state === 'missing' ? `- ${s.name}, ${s.seconds} seconds: MISSING. Nobody managed to make it. Make it yourself, in scenes/${s.id}, or tell that part another way: ${s.task}` : `- scenes/${s.id}/scene.mp4 (${s.name}, ${s.seconds} seconds)`).join('\n')}
+const report = (p: Piece) => `- ${p.id} (${p.role === 'scene' ? `scene "${p.name}"` : p.name}): ${p.problem ? `DID NOT WORK OUT. ${p.problem.slice(0, 500)}` : `${fileOf(p)}. ${p.report?.slice(0, 700) ?? ''}`}`;
 
+/** The supervisor looks at what came in while the others go on. */
+export function reportsPrompt(i: ProduceInput, look: Piece[], also: Piece[], fresh: boolean): string {
+  return `${fresh ? `You are the supervisor of a team of specialists that makes a video for a YouTube channel. Read plan.json and style.py to see what you planned.\n\n${assignment(i)}\n${toolList(i)}\n` : ''}# Reports from your team
+Finished, and waiting for you to look at:
+${look.map(report).join('\n')}
+${also.length ? `\nAlso ready:\n${also.map(report).join('\n')}\n` : ''}
+The others are still working. Look at every scene and picture above at several times. Does it do what the plan says, does it look like the other pieces, and is anything broken?
+Then write review.json: {"back": [{"id": "the-id", "why": "Exactly what to change, and how."}]}
+- Send back what viewers would notice: a different look from the others, unreadable text, something that floats or cuts through something else, a dull or empty picture, a wrong story. Each piece can go back once. If nothing is wrong, write {"back": []}.
+- A piece that did not work out can be tried once more by someone new. Give them a simpler way to do it. If you leave it out, you make it yourself at the end.
+Do not repair or build anything yourself now, and be quick. Finish when review.json is written.`;
+}
+
+/** Added to a change of the finished video, so that scenes are changed side by side by those who made them. */
+export function handOutPrompt(pieces: Piece[]): string {
+  return `# Who does it
+You are the supervisor. Changes to the edit, such as cuts, order, text on top and volume, you make yourself in final.mp4. Changes inside a piece go back to the specialist who made it, and they all work at the same time. Write them into review.json: {"back": [{"id": "the-id", "why": "Exactly what to change, and how."}]}
+Pieces: ${pieces.map((p) => `${p.id} (${p.name})`).join(', ')}
+If you send something back, leave final.mp4 as it is and finish. You get the new pieces and put the video together again afterwards. If the words of the narration change, record them yourself in voice/ first, update voice/lines.json, and send "sound" back.
+If nothing has to go back, write {"back": []}, make your changes, and run check_final until it passes.`;
+}
+
+export function rejoinPrompt(names: string[]): string {
+  return `These pieces came back changed: ${names.join(', ')}. Look at them, put final.mp4 together again with everything else as it was, and make the changes to the edit that you had in mind. If the thumbnail changed, it is already in its place. Watch the changed parts with look, and run check_final until it passes. Update notes.md if the content changed.`;
+}
+
+export function assemblePrompt(i: ProduceInput, pieces: Piece[], fresh: boolean): string {
+  const { starts, total } = timeline(pieces);
+  const scenes = pieces.filter((p) => p.role === 'scene');
+  const one = (role: Role) => pieces.find((p) => p.role === role && p.state !== 'missing');
+  const lost = pieces.filter((p) => p.state === 'missing' && p.role === 'voice');
+  return `${fresh ? `You are the supervisor of a team that makes a video for a YouTube channel. The specialists are done. Read plan.json and style.py to see what was planned.\n\n${assignment(i)}\n${toolList(i)}\n` : 'All pieces are in.\n\n'}# Put the video together
+The scenes in order:
+${scenes.map((s) => `- ${stamp(starts.get(s.id)!)}: ${s.state === 'missing' ? `${s.name}, ${s.seconds} seconds: MISSING. Nobody managed to make it. Make it yourself, in scenes/${s.id}, or tell that part another way: ${s.task}` : `scenes/${s.id}/scene.mp4 (${s.name}, ${s.seconds} seconds)${s.returned ? ', changed after you sent it back' : ''}`}`).join('\n')}
+The sound: ${one('sound') ? `sound/mix.wav is complete, with ${one('voice') ? 'narration and music' : 'music'} at the right times for ${total.toFixed(1)} seconds.${lost.length ? ' The narration is missing: record the lines in plan.json with narrate, and mix them clearly over it.' : ''}` : `not made yet. ${lost.length ? 'The narration is missing too: record the lines in plan.json with narrate. ' : ''}Mix the narration${one('voice') ? ' (voice/lines.json has the times)' : ''} clearly over quiet music, about -16 LUFS overall.`}
+${i.video.format === 'short' ? '' : `The thumbnail: ${one('thumbnail') ? 'thumbnail.png is ready.' : 'not made yet. Make it.'}\n`}
 ${delivery(i)}
 
-1. Look at every scene at several times. If one does not fit the others or has a fault, correct it yourself: its script is next to it.
-2. Join them with clean cuts or short transitions. Mix the narration clearly over quiet music (about -16 LUFS overall) and keep the scenes' own sound effects.
+1. Look at the pieces you have not seen yet. If one does not fit or has a fault, correct it yourself: its script is next to it.
+2. Join the scenes with clean cuts, or transitions that do not change the times, because the sound is made for them. Lay the scenes' own sound effects quietly under the mix. One run of ffmpeg can do all of it.
 3. Watch the whole result with look, then run check_final until it passes.
 ${rules}
 Finish only when check_final passes.`;

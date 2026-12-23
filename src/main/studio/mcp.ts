@@ -11,7 +11,8 @@ import { killAll, run } from '../proc';
 import { FrameCounter, Notes } from './notes';
 import { withEncoder } from './hardware';
 import { checkVideo, probe, type MediaTools } from './media';
-import type { Format } from '../../shared/types';
+import { folderOf } from './pieces';
+import type { Format, Role } from '../../shared/types';
 
 export interface Job {
   dir: string;
@@ -23,8 +24,11 @@ export interface Job {
   /** H.264 encoders that work on this computer, best first. */
   encoders: string[];
   gpu: boolean;
-  /** For one Claude of a team: the id of its scene. */
+  /** For a specialist: the id of its piece, and what it does. */
   part?: string;
+  role?: Role;
+  /** How many whole scenes may render at the same time on this computer. hydrogen_kit.py waits for its turn. */
+  renders?: number;
   /** Processor threads for each render, when several Claudes render at the same time. */
   threads?: number;
   /** False for a model that cannot see. It gets measurements instead of pictures. */
@@ -39,6 +43,13 @@ interface Tool {
   inputSchema: { type: 'object'; properties: Record<string, unknown>; required?: string[] };
   run: (args: Args, progress: (text: string) => void) => Promise<Content[]>;
 }
+
+/** The longest a render waits for its turn. After that it starts anyway, so nothing can block for good. */
+const TURN_MINUTES = 45;
+/** Tools a specialist does not need. Fewer of them make it quicker and cheaper. */
+const WITHOUT: Record<Role, string[]> = {
+  voice: ['blender', 'look', 'check_final'], sound: ['narrate', 'look', 'check_final'], model: ['narrate', 'check_final'], scene: ['narrate', 'check_final'], thumbnail: ['narrate', 'check_final'],
+};
 
 const text = (t: string): Content[] => [{ type: 'text', text: t }];
 const tail = (s: string, n = 5000) => (s.length > n ? `…${s.slice(-n)}` : s);
@@ -102,6 +113,9 @@ export function makeTools(job: Job): Tool[] {
     }),
   );
 
+  /** Others write files at the same time. A specialist only hears about its own. */
+  const mine = (f: string) => !job.part || !job.role || f.startsWith(`${folderOf({ id: job.part, role: job.role })}/`) || f.startsWith('keep/');
+
   const tools: Tool[] = [];
 
   if (job.blender) {
@@ -129,16 +143,17 @@ export function makeTools(job: Job): Tool[] {
           ...(job.threads ? ['--threads', String(job.threads)] : []), ...blenderArgs(dir, script, a.blend ? inside(dir, a.blend) : undefined), '--', ...((a.args as string[] | undefined) ?? []).map(String),
         ], {
           cwd: dir,
-          env: { ...process.env, HYDROGEN_FORMAT: job.format, HYDROGEN_GPU: job.gpu ? '1' : '0' },
-          timeoutMs: Math.min(Number(a.timeout_minutes ?? 60), 360) * 60_000,
+          env: { ...process.env, HYDROGEN_FORMAT: job.format, HYDROGEN_GPU: job.gpu ? '1' : '0', HYDROGEN_RENDERS: String(job.renders ?? 0), HYDROGEN_TURN_MINUTES: String(TURN_MINUTES) },
+          timeoutMs: (Math.min(Number(a.timeout_minutes ?? 60), 360) + (job.renders ? TURN_MINUTES : 0)) * 60_000,
           onLine: (line) => {
             frames.read(line);
+            if (line.startsWith('hydrogen_kit: waiting')) progress('Waiting for its turn to render');
             const m = /^Fra:\s*(\d+)/.exec(line) ?? /frame[ :]+(\d+)/i.exec(line);
             if (m && Date.now() - last > 5000) { last = Date.now(); progress(`Rendering frame ${m[1]}`); }
           },
         });
         frames.end();
-        const changed = [...files()].filter(([f, t]) => before.get(f) !== t).map(([f]) => f);
+        const changed = [...files()].filter(([f, t]) => before.get(f) !== t && mine(f)).map(([f]) => f);
         const shown = changed.length > 30 ? [...changed.slice(0, 30), `and ${changed.length - 30} more`] : changed;
         // Per-frame lines would bury the traceback.
         const log = (r.stdout + r.stderr).split(/\r?\n/).filter((l) => !/^(Fra:|\s*Time:|Saved:|$)/.test(l)).join('\n');
@@ -231,7 +246,7 @@ export function makeTools(job: Job): Tool[] {
       return text(r.ok ? `Passed. ${r.seconds.toFixed(1)} seconds.` : `Not ready:\n- ${r.problems.join('\n- ')}`);
     },
   });
-  return tools;
+  return job.role ? tools.filter((t) => !WITHOUT[job.role!].includes(t.name)) : tools;
 }
 
 export function serve(job: Job, input: NodeJS.ReadableStream, output: NodeJS.WritableStream) {

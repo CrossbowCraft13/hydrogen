@@ -111,8 +111,8 @@ export class Claude {
     return out.result;
   }
 
-  /** Lets Claude make a video on its own, start to finish. Resumes the same session when there is one. */
-  async produce(o: ProduceOptions): Promise<void> {
+  /** Lets Claude work on a video on its own. Resumes the same session when there is one. Returns what it said at the end. */
+  async produce(o: ProduceOptions): Promise<string> {
     const { dir } = o.job;
     // Claudes that work side by side each have their own settings and progress.
     const internal = join(dir, '.hydrogen', ...(o.job.part ? [o.job.part] : []));
@@ -161,6 +161,7 @@ export class Claude {
     const final = result as { is_error?: boolean; result?: string } | null;
     if (!final) throw classify(r.stderr || (r.timedOut ? 'Claude ran out of time.' : r.stdout.slice(-600)), Date.now(), resetsAt);
     if (final.is_error) throw classify(String(final.result ?? ''), Date.now(), resetsAt);
+    return String(final.result ?? '');
   }
 }
 

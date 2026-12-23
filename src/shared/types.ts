@@ -42,7 +42,7 @@ export interface Settings {
   /** The owner's pick per provider. Missing means Hydrogen chooses. */
   models: Record<string, string>;
   effort: Effort;
-  /** How many Claudes share one video. null means Hydrogen decides from the computer. */
+  /** How many specialists work on one video at the same time. null means Hydrogen decides from the computer. */
   agents: number | null;
   /** Put the computer to sleep when there is nothing to do, and wake it when there is. */
   powerControl: boolean;
@@ -133,23 +133,44 @@ export interface Critique {
 }
 export const pointText = (p: string | Point) => (typeof p === 'string' ? p : p.text);
 
-/** One piece of a video that one Claude makes on its own. */
-export interface Scene {
-  id: string; name: string; task: string; seconds: number;
-  state: 'waiting' | 'working' | 'done' | 'missing';
+/** What a specialist does. Each Claude of the team has one of these and does nothing else. */
+export type Role = 'voice' | 'model' | 'scene' | 'sound' | 'thumbnail';
+/** One piece of a video, made by one specialist. */
+export interface Piece {
+  id: string; role: Role; name: string; task: string;
+  /** Length of a scene. 0 for everything else. */
+  seconds: number;
+  /** Pieces that have to be there before this one can start. */
+  needs: string[];
+  /** `ready` is finished or failed, and waits for the supervisor to look at it. */
+  state: 'waiting' | 'working' | 'ready' | 'done' | 'missing';
   sessionId: string | null; via: ProviderId | null;
+  /** What the specialist told the supervisor at the end. */
+  report?: string;
+  /** Why it did not work out. */
+  problem?: string;
+  /** What the supervisor wants changed. */
+  note?: string;
+  /** Sent back once. It does not happen twice. */
+  returned?: boolean;
 }
+/** A sentence of the narration, and when it starts within its scene. */
+export interface Line { scene: string; at: number; text: string }
 /** How far the making of a video is. Saved after every step, so a restart picks up here. */
 export interface Making {
+  /** `scenes` is the time when the specialists work. */
   step: 'plan' | 'scenes' | 'assemble' | 'revise' | 'inspect' | 'done';
-  scenes: Scene[];
+  pieces: Piece[];
+  lines?: Line[];
+  /** From before 1.3, when there were only scenes. */
+  scenes?: Pick<Piece, 'id' | 'name' | 'task' | 'seconds' | 'state' | 'sessionId' | 'via'>[];
   /** What Hermes said at the inspection, once it happened. */
   inspection: { verdict: 'publish' | 'fix'; note: string; problems: string[] } | null;
   /** The current step was already started once. */
   begun?: boolean;
   /** Made with the revision and the inspection. Missing for videos begun before 1.2. */
   team?: boolean;
-  /** The lead has prepared the video. */
+  /** The supervisor has prepared the video. */
   led?: boolean;
 }
 
@@ -259,8 +280,10 @@ export interface VideoStep {
   detail: string;
   log: { at: number; text: string }[];
 }
+/** Someone on the team, as the window shows them. The supervisor has no role of its own. */
+export interface CrewMember { id: string; role: Role | 'supervisor'; name: string; state: Piece['state']; text: string }
 /** How far the video in progress is. */
-export interface VideoProgress { videoId: string | null; title: string; percent: number; estimate: boolean; steps: VideoStep[]; /** Milliseconds of work left, once there is something to base it on. */ left: number | null }
+export interface VideoProgress { /** Who is on it, the supervisor first. Empty when one Claude makes it alone. */ crew: CrewMember[]; videoId: string | null; title: string; percent: number; estimate: boolean; steps: VideoStep[]; /** Milliseconds of work left, once there is something to base it on. */ left: number | null }
 
 export interface ChannelTab { id: string; title: string; avatar: string; onboarded: boolean; phase: EngineStatus['phase']; attention: boolean; percent: number | null }
 

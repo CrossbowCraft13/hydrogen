@@ -10,7 +10,7 @@ import { Messenger, parseCommand, type Inbound, type News, type Saved } from '..
 import { Power, type Abilities, type PowerSystem } from '../../src/main/power';
 import { ProgressMeter } from '../../src/main/progress';
 import { channelIn, YouTube, type Tokens } from '../../src/main/youtube';
-import type { EngineStatus, Video } from '../../src/shared/types';
+import type { EngineStatus, Video, Piece, Role } from '../../src/shared/types';
 import { startGoogle } from '../mocks/google.mjs';
 
 const MIN = 60_000;
@@ -82,7 +82,7 @@ describe('nudges', () => {
 describe('time left', () => {
   const video = (o: Partial<Video> = {}): Video => ({
     id: 'v1', status: 'producing', format: 'video', title: 'T', dir: fresh(), sessionId: null, feedback: null, youtubeId: null, uploadUrl: null, publishAt: null, publishedAt: null, details: null, critique: null,
-    brief: { title: 'T', format: 'video', hook: 'hhhhh', premise: 'pppppppppp', beats: ['a', 'b', 'c', 'd'], style: 'sssss', targetSeconds: 60, whyItShouldWork: '' }, reviewed: [], attempts: 0, error: null, createdAt: 1, updatedAt: 1, making: { step: 'scenes', team: true, scenes: [], inspection: null }, ...o,
+    brief: { title: 'T', format: 'video', hook: 'hhhhh', premise: 'pppppppppp', beats: ['a', 'b', 'c', 'd'], style: 'sssss', targetSeconds: 60, whyItShouldWork: '' }, reviewed: [], attempts: 0, error: null, createdAt: 1, updatedAt: 1, making: { step: 'scenes', team: true, pieces: [], inspection: null }, ...o,
   });
   const status = (phase: EngineStatus['phase'], text = ''): EngineStatus => ({ phase, text, until: null });
 
@@ -90,11 +90,11 @@ describe('time left', () => {
     let t = 1_000_000;
     const db = new Db(join(fresh(), 'a.db'), () => t);
     const m = new ProgressMeter(db, () => t);
-    const v = video({ making: { step: 'scenes', team: true, inspection: null, scenes: ['a', 'b', 'c', 'd'].map((id) => ({ id, name: id, seconds: 15, task: '', state: 'waiting' as const, sessionId: null, via: null })) } });
+    const v = video({ making: { step: 'scenes', team: true, inspection: null, pieces: ['a', 'b', 'c', 'd'].map((id) => ({ id, role: 'scene' as const, needs: [], name: id, seconds: 15, task: '', state: 'waiting' as const, sessionId: null, via: null })) } });
     db.saveVideo(v);
     expect(m.read(status('producing'), 'auto')!.left).toBeNull();
     const seen: number[] = [];
-    for (const s of v.making!.scenes) {
+    for (const s of v.making!.pieces) {
       for (let i = 0; i < 20; i++) { t += MIN; m.read(status('producing'), 'auto'); }
       s.state = 'done';
       db.saveVideo(v);
@@ -117,10 +117,33 @@ describe('time left', () => {
     expect(next).toBeLessThan(3 * HOUR);
   });
 
+  it('shows who is on the team and what each of them does', () => {
+    const db = new Db(join(fresh(), 'a.db'));
+    const piece = (id: string, role: Role, state: Piece['state'], more: Partial<Piece> = {}): Piece => ({ id, role, state, name: id, seconds: 15, task: '', needs: [], sessionId: null, via: null, ...more });
+    const v = video({ making: { step: 'scenes', team: true, inspection: null, pieces: [
+      piece('Voice', 'voice', 'done'), piece('Squid', 'model', 'working'), piece('Dark', 'scene', 'waiting', { needs: ['Squid'] }), piece('Light', 'scene', 'ready'), piece('End', 'scene', 'ready', { problem: 'Broken' }), piece('Sound', 'sound', 'working'),
+    ] } });
+    db.saveVideo(v);
+    db.addActivity('claude', 'Supervisor: Looking at scene.mp4', 'v1');
+    db.addActivity('claude', 'Squid: Writing squid.py', 'v1');
+    db.addActivity('claude', 'Squid: Running squid.py in Blender', 'v1');
+    const m = new ProgressMeter(db);
+    const p = m.read(status('producing', 'Claude is directing 2 specialists'), 'auto')!;
+    expect(p.crew.map((c) => c.text)).toEqual(['Looking at scene.mp4', 'Finished', 'Running squid.py in Blender', 'Waits for Squid', 'With the supervisor', 'Needs help', 'Reading the task']);
+    expect(p.steps.filter((s) => s.state === 'active').map((s) => s.id)).toEqual(['animation', 'sound']);
+    expect(p.steps.find((s) => s.id === 'scenes')).toMatchObject({ name: 'Plan', percent: 100, detail: '6 pieces' });
+    expect(p.steps.find((s) => s.id === 'sound')!.percent).toBeGreaterThan(40);
+    v.status = 'describing'; db.saveVideo(v);
+    expect(m.read(status('describing'), 'auto')!.crew).toEqual([]);
+    // A video that 1.2 was in the middle of.
+    db.saveVideo(video({ making: { step: 'scenes', team: true, inspection: null, scenes: [] } as unknown as Video['making'] }));
+    expect(m.read(status('producing'), 'auto')!.crew).toEqual([]);
+  });
+
   it('shows the revision and the inspection as steps', () => {
     const db = new Db(join(fresh(), 'a.db'));
     const m = new ProgressMeter(db);
-    const v = video({ making: { step: 'inspect', team: true, scenes: [], inspection: null } });
+    const v = video({ making: { step: 'inspect', team: true, pieces: [], inspection: null } });
     db.saveVideo(v);
     const p = m.read(status('producing', 'Hermes is inspecting the video'), 'auto')!;
     expect(p.steps.map((s) => s.id)).toEqual(['idea', 'scenes', 'animation', 'sound', 'edit', 'revision', 'inspection', 'title', 'upload']);

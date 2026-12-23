@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { KeyError, LimitError, SignedOutError } from '../../src/main/agents/errors';
-import { teamSize } from '../../src/main/maker';
+import { renderRoom, teamSize } from '../../src/main/maker';
 import { PRESETS, preset, rank } from '../../src/main/providers/presets';
 import { resetOf } from '../../src/main/providers/relay';
 import { CLAUDE_ROUTE, Router } from '../../src/main/providers/router';
@@ -81,13 +81,14 @@ describe('choosing a model', () => {
 
 describe('the size of the team', () => {
   it('fits the computer and the AI', () => {
-    expect(teamSize(null, CLAUDE_ROUTE, null, 16, 32)).toBe(4);
-    expect(teamSize(null, CLAUDE_ROUTE, null, 8, 16)).toBe(3);
-    expect(teamSize(null, CLAUDE_ROUTE, null, 4, 8)).toBe(2);
+    expect(teamSize(null, CLAUDE_ROUTE, null, 16, 32)).toBe(6);
+    expect(teamSize(null, CLAUDE_ROUTE, null, 8, 16)).toBe(5);
+    expect(teamSize(null, CLAUDE_ROUTE, null, 4, 8)).toBe(3);
     expect(teamSize(null, CLAUDE_ROUTE, null, 2, 8)).toBe(1);
     expect(teamSize(null, { id: 'ollama' }, 'local', 32, 64)).toBe(1);
     expect(teamSize(null, { id: 'openrouter-free' }, 'free', 32, 64)).toBe(2);
-    expect(teamSize(50, CLAUDE_ROUTE, null, 2, 4)).toBe(6);
+    expect(teamSize(50, CLAUDE_ROUTE, null, 2, 4)).toBe(8);
+    expect([[16, 32], [8, 16], [4, 8], [2, 8]].map(([c, m]) => renderRoom(c, m))).toEqual([4, 3, 2, 1]);
   });
 });
 

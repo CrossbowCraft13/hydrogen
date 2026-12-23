@@ -26,38 +26,56 @@ let phone: Awaited<ReturnType<typeof startTelegram>>;
 
 const HALF = SECONDS / 2;
 const SCENES = [['the-dark', 'The dark'], ['the-reveal', 'The reveal']] as const;
-const scene = (id: string) => `import hydrogen_kit as hk
-hk.setup(seconds=2, scale=1, samples=2, engine='cycles', fps=12)
+const begin = (seconds: number) => `import hydrogen_kit as hk
+hk.setup(seconds=${seconds}, scale=1, samples=2, engine='cycles', fps=12)
 hk.world('#04121f', '#0b3a52')
-squid = hk.add('sphere', at=(0, 0, 1), color='#7fe3ff', size=1.1, mat=hk.material('#7fe3ff', glow=1.5))
+`;
+const model3d = `${begin(1)}squid = hk.add('sphere', at=(0, 0, 1), color='#7fe3ff', size=1.1, mat=hk.material('#7fe3ff', glow=1.5))
+hk.share('glass-squid', [squid], 'A glowing glass squid, 2 m wide, seen from the front.')
+`;
+const scene = (id: string) => `${begin(2)}hk.use('glass-squid')
 hk.title('${id === 'the-dark' ? 'Glass squid' : 'Hidden'}', at=(0, 0, 3))
 hk.camera(at=(0, -9, 2.4), look=(0, 0, 1.8))
 hk.lights()
-hk.still('scenes/${id}/still.png', 1)
-hk.keep('glass-squid', [squid], 'A glowing glass squid, 2 m wide, seen from the front.')
+hk.still('${id === 'thumbnail' ? id : `scenes/${id}`}/still.png', 1)
 `;
 type Call = { name: string; input: (dir: string) => unknown };
 const write = (file: string, content: string): Call => ({ name: 'Write', input: (dir) => ({ file_path: join(dir, ...file.split('/')), content }) });
 const ffmpeg = (...args: string[]): Call => ({ name: 'mcp__hydrogen__ffmpeg', input: () => ({ args }) });
+const blender = (script: string): Call => ({ name: 'mcp__hydrogen__blender', input: () => ({ script }) });
 const check: Call = { name: 'mcp__hydrogen__check_final', input: () => ({}) };
+const back = (list: { id: string; why: string }[] = []) => write('review.json', JSON.stringify({ back: list }));
+let sentBack = 0;
 /** What each Claude does, by the beginning of its instructions. The last match in a conversation counts. */
 const JOBS: [RegExp, (text: string) => Call[]][] = [
-  [/^You lead a team that makes this/, () => [
-    { name: 'mcp__hydrogen__narrate', input: () => ({ text: 'Far below the light, a squid made of glass is hiding in plain sight.', out: 'audio/line.wav' }) },
+  [/^You are the supervisor of a team that makes this/, () => [
     write('style.py', 'BLUE = "#7fe3ff"\n'),
-    write('plan.json', JSON.stringify({ scenes: SCENES.map(([id, name]) => ({ id, name, seconds: HALF, task: 'The squid glows in the dark and the camera glides past it.' })) })),
+    write('plan.json', JSON.stringify({
+      scenes: SCENES.map(([id, name]) => ({ id, name, seconds: HALF, uses: ['glass-squid'], task: 'The squid glows in the dark and the camera glides past it.' })),
+      lines: [{ scene: 'the-dark', at: .5, text: 'Far below the light, a squid made of glass is hiding in plain sight.' }],
+      models: [{ id: 'glass-squid', name: 'Glass squid', task: 'A round squid made of glowing glass, two meters wide.' }],
+      sound: 'Slow and deep, with a swell at the reveal.', thumbnail: { task: 'The squid, large, in front of black water.', uses: ['glass-squid'] },
+    })),
   ]],
-  [/^You are one of several animators/, (text) => {
+  [/^You are the voice in a team/, () => [{ name: 'mcp__hydrogen__narrate', input: () => ({ text: 'Far below the light, a squid made of glass is hiding in plain sight.', out: 'voice/01.wav' }) }]],
+  [/^You are a model builder/, () => [write('models/glass-squid/model.py', model3d), blender('models/glass-squid/model.py')]],
+  [/^You are the sound designer/, () => [
+    write('sound/mix.py', `import hydrogen_kit as hk\nhk.music('sound/music.wav', ${SECONDS}, bpm=80)\n`), blender('sound/mix.py'),
+    ffmpeg('-i', 'sound/music.wav', '-i', 'voice/01.wav', '-filter_complex', '[1]adelay=500:all=1,apad[n];[0][n]amix=inputs=2:duration=first[a]', '-map', '[a]', 'sound/mix.wav'),
+  ]],
+  [/^You are the thumbnail artist/, () => [write('thumbnail/thumb.py', scene('thumbnail')), blender('thumbnail/thumb.py'), ffmpeg('-i', 'thumbnail/still.png', '-vf', 'scale=1280:720', 'thumbnail/thumbnail.png')]],
+  [/^You are an animator/, (text) => {
     const id = /^scenes\/([\w-]+)\/scene\.mp4:/m.exec(text)![1];
-    return [write(`scenes/${id}/scene.py`, scene(id)), { name: 'mcp__hydrogen__blender', input: () => ({ script: `scenes/${id}/scene.py` }) },
+    return [write(`scenes/${id}/scene.py`, scene(id)), blender(`scenes/${id}/scene.py`),
       ffmpeg('-loop', '1', '-framerate', '24', '-i', `scenes/${id}/still.png`, '-vf', "scale=2200:-2,crop=1920:1080:x='(iw-ow)/2+60*sin(t/2)':y='(ih-oh)/2+30*cos(t/3)'", '-t', String(HALF), '-c:v', 'auto', `scenes/${id}/scene.mp4`)];
   }],
+  // The first scene that comes in goes back once.
+  [/^# Reports from your team/m, (text) => { const id = /^- ([\w-]+) \(scene/m.exec(text)?.[1]; return [back(id && !sentBack++ ? [{ id, why: 'Let the squid start a little higher.' }] : [])]; }],
+  [/^The supervisor looked at/, (text) => { const id = /scenes\/([\w-]+)\//.exec(text)![1]; return [write(`scenes/${id}/scene.py`, scene(id)), { name: 'mcp__hydrogen__look', input: () => ({ path: `scenes/${id}/scene.mp4`, at: [1] }) }]; }],
   [/# Put the video together/, () => [
-    write('mix.py', `import hydrogen_kit as hk\nhk.music('audio/bed.wav', ${SECONDS}, bpm=80)\n`), { name: 'mcp__hydrogen__blender', input: () => ({ script: 'mix.py' }) },
-    ffmpeg(...SCENES.flatMap(([id]) => ['-i', `scenes/${id}/scene.mp4`]), '-i', 'audio/bed.wav', '-i', 'audio/line.wav', '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v];[3]adelay=500:all=1,apad[n];[2][n]amix=inputs=2:duration=first[a]', '-map', '[v]', '-map', '[a]', '-t', String(SECONDS), '-c:v', 'auto', '-c:a', 'aac', 'final.mp4'),
-    ffmpeg('-i', 'scenes/the-dark/still.png', '-vf', 'scale=1280:720', 'thumbnail.png'), check,
+    ffmpeg(...SCENES.flatMap(([id]) => ['-i', `scenes/${id}/scene.mp4`]), '-i', 'sound/mix.wav', '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v]', '-map', '[v]', '-map', '2:a', '-t', String(SECONDS), '-c:v', 'auto', '-c:a', 'aac', 'final.mp4'), check,
   ]],
-  [/Now revise it once/, () => [check]], [/asks for this change/, () => [check]],
+  [/Now revise it once/, () => [back(), check]], [/asks for this change/, () => [back(), check]],
 ];
 const ideas = ['Glass squid hiding in plain sight', 'Volcano plumbing explained with marbles', 'Desert ants navigating polarised skies', 'Suspension bridges humming secret songs'];
 let planned = 0;
@@ -254,16 +272,30 @@ test('from first start to a channel that runs itself', async () => {
   });
 
   await test.step('the first video is made and waits', async () => {
-    await expect(page.getByRole('heading', { name: /Hermes is choosing|Claude is preparing/ })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole('heading', { name: /Hermes is choosing|Claude is planning/ })).toBeVisible({ timeout: 60_000 });
     await expect(page.getByRole('heading', { name: /Claude/ })).toBeVisible({ timeout: 90_000 });
     await expect(page.getByRole('group', { name: /^Idea, Hermes, 100%/ })).toBeVisible();
-    await expect(page.getByRole('heading', { name: '2 Claudes are animating' })).toBeVisible({ timeout: 120_000 });
+    await expect(page.getByRole('heading', { name: /^Claude is directing \d specialists/ })).toBeVisible({ timeout: 120_000 });
+    await page.getByRole('radio', { name: 'Advanced' }).click();
+    const team = page.getByRole('region', { name: 'Team' });
+    await expect(team.getByText('Reports to Hermes')).toBeVisible();
+    await expect(team.getByRole('listitem')).toHaveCount(6);
+    await expect(team.getByRole('listitem', { name: 'Glass squid, finished' })).toBeVisible({ timeout: 120_000 });
+    await expect(team.getByRole('listitem', { name: /^The (dark|reveal), working/ }).first()).toBeVisible({ timeout: 60_000 });
+    await shot('team');
+    await page.getByRole('radio', { name: 'Simple' }).click();
+    await expect(team).toBeHidden();
     await expect(page.getByRole('group', { name: /^Animation, Claude, .*\d+%/ })).toBeVisible();
     await expect(page.getByRole('progressbar', { name: 'Whole video' })).toBeVisible();
     await shot('making');
     await expect(page.getByText('Finished and waiting for you.')).toBeVisible({ timeout: 300_000 });
     expect(checks.at(-1)).toContain('Passed');
     expect(looked).toBe(1);
+    // Everyone had their own job, and the supervisor sent one scene back.
+    const starts = new Set(llm.seen.filter((r: any) => r.api === 'anthropic').flatMap((r: any) => /You are (the voice|a model builder|the sound designer|the thumbnail artist|an animator|the supervisor)/.exec(textOf(r))?.[1] ?? []));
+    expect([...starts].sort()).toEqual(['a model builder', 'an animator', 'the sound designer', 'the supervisor', 'the thumbnail artist', 'the voice']);
+    expect(sentBack).toBeGreaterThan(0);
+    expect(llm.seen.some((r: any) => textOf(r).includes('Let the squid start a little higher.\nChange only that'))).toBe(true);
     await expect.poll(() => phone.files.length + phone.sent.filter((x: any) => /is ready/.test(x.text)).length, { timeout: 60_000 }).toBeGreaterThan(0);
     expect(google.state.uploads).toHaveLength(0);
     await shot('waiting');
@@ -311,7 +343,7 @@ test('from first start to a channel that runs itself', async () => {
 
   await test.step('automatic mode keeps going after a restart', async () => {
     await page.getByRole('radio', { name: 'Automatic' }).first().click();
-    await expect(page.getByRole('heading', { name: /Claudes? (is|are) / })).toBeVisible({ timeout: 120_000 });
+    await expect(page.getByRole('heading', { name: /Claude is / })).toBeVisible({ timeout: 120_000 });
     await app.close();
     await launch();
     await expect(page.getByRole('heading', { name: 'Pick your color' })).toBeHidden();
@@ -403,7 +435,7 @@ test('from first start to a channel that runs itself', async () => {
     const rest = page.getByRole('button', { name: 'Start without the rest' });
     await expect(rest.or(page.getByRole('button', { name: 'Settings' }))).toBeVisible({ timeout: 120_000 });
     if (await rest.isVisible()) await rest.click();
-    await expect(page.getByRole('heading', { name: /Claudes? (is|are) / })).toBeVisible({ timeout: 120_000 });
+    await expect(page.getByRole('heading', { name: /Claude is / })).toBeVisible({ timeout: 120_000 });
     await shot('second-channel');
     await main().click();
     await expect(page.getByRole('heading', { name: /The next video is ready/ })).toBeVisible();

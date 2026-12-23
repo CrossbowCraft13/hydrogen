@@ -87,8 +87,8 @@ export function AiSettings({ s, claude }: { s: Snapshot; claude: ReactNode }) {
       </Row>
       {waiting('fallback')}
       {backup && backup.id !== 'claude' && backup.id !== set.provider && backup.ready && <><Model s={s} p={backup} /><div className="links">{off(backup)}</div></>}
-      <Row title="Claudes for each video" note="They animate different scenes at the same time. More is faster, but uses your limit sooner and needs a strong computer.">
-        <Choices label="Claudes for each video" value={set.agents} options={[{ value: null, label: 'Automatic' }, ...[1, 2, 3, 4].map((n) => ({ value: n as number | null, label: String(n) }))]} onChange={(agents) => h.settings({ agents })} />
+      <Row title="Specialists at once" note="One Claude leads, the others each make one part of the video. More is faster, but reaches your limit sooner. With 1, a single Claude makes everything.">
+        <Select label="Specialists at once" value={String(set.agents ?? '')} options={[{ value: '', label: 'Automatic' }, ...[1, 2, 3, 4, 5, 6, 8].map((n) => ({ value: String(n), label: String(n) }))]} onChange={(n) => h.settings({ agents: n ? Number(n) : null })} />
       </Row>
     </div>
   );
