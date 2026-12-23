@@ -123,26 +123,28 @@ export class Tools {
 
   // Installing
 
-  private async powershell(script: string, what: string) {
+  private async powershell(script: string, what: string, installed: () => string | null) {
     if (!WIN) throw new Error(`${what} is not installed.`);
+    // A module path inherited from PowerShell 7 hides built-in commands from Windows PowerShell.
+    const env = agentEnv();
+    for (const k of Object.keys(env)) if (k.toLowerCase() === 'psmodulepath') delete env[k];
     const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
       `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol='Tls12'; ${script}`],
-    { timeoutMs: 40 * 60_000, env: agentEnv() });
-    if (r.code !== 0) throw new Error(`${what} could not be installed: ${(r.stderr || r.stdout).trim().split(/\r?\n/).slice(-4).join(' ').slice(-400)}`);
+    { timeoutMs: 40 * 60_000, env });
+    // An installer can report success after giving up, so the program itself has the last word.
+    if (r.code !== 0 || !installed()) throw new Error(`${what} could not be installed: ${`${r.stdout}\n${r.stderr}`.trim().split(/\r?\n/).slice(-8).join(' ').slice(-700)}`);
   }
 
   /** Anthropic's own installer. */
   async installClaude() {
     if (this.claude()) return;
-    await this.powershell('irm https://claude.ai/install.ps1 | iex', 'Claude Code');
-    if (!this.claude()) throw new Error('Claude Code was installed but could not be found.');
+    await this.powershell('irm https://claude.ai/install.ps1 | iex', 'Claude Code', this.claude);
   }
 
   /** Nous Research's own installer. */
   async installHermes() {
     if (this.hermes()) return;
-    await this.powershell('& ([scriptblock]::Create((irm https://hermesagent.com/install.ps1))) -NonInteractive -NoGatewayService -SkipBrowser -SkipComputerUse', 'Hermes');
-    if (!this.hermes()) throw new Error('Hermes was installed but could not be found.');
+    await this.powershell('& ([scriptblock]::Create((irm https://hermesagent.com/install.ps1))) -NonInteractive -NoGatewayService -SkipBrowser -SkipComputerUse', 'Hermes', this.hermes);
   }
 
   /** Installs Blender and the craft apps that are missing. Downloads run side by side. */

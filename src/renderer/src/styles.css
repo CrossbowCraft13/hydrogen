@@ -194,7 +194,7 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
 .sheet::backdrop { background: rgb(10 12 15 / .45); }
 .sheet-body { padding: 20px 28px 28px; }
 .sheet header { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 14px; } .sheet header h2 { font-size: 20px; }
-.review { display: grid; grid-template-columns: 1.35fr 1fr; gap: 26px; align-items: start; } .review.short { grid-template-columns: minmax(200px, 290px) 1fr; }
+.review { display: grid; grid-template-columns: 1.12fr 1fr; gap: 24px; align-items: start; } .review.short { grid-template-columns: minmax(200px, 290px) 1fr; }
 .review video { width: 100%; border-radius: 12px; background: #000; aspect-ratio: 16/9; } .review.short video { aspect-ratio: 9/16; max-height: 66vh; }
 .review-side { display: grid; gap: 14px; } .review-side h3 { margin: 6px 0 0; } .review-side .lessons { margin-top: 0; }
 .review-actions { display: flex; flex-wrap: wrap; gap: 6px; } .review-actions .button { padding-inline: 13px; }
