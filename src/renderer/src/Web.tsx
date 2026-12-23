@@ -26,7 +26,7 @@ const LOOK: Record<string, { color: string; icon: string }> = {
 const look = (id: string) => LOOK[id] ?? { color: '#8494a7', icon: 'M12 5v14M5 12h14' };
 
 /** Where things hang, from -1 to 1 in both directions. Claude's own tools fan out around Claude. */
-const FIXED: Record<string, [number, number]> = { hydrogen: [-.2, 0], hermes: [-.34, -.74], claude: [.34, 0], youtube: [-.84, -.3], analytics: [-.8, .5], github: [-.32, .82] };
+const FIXED: Record<string, [number, number]> = { hydrogen: [-.2, 0], hermes: [-.34, -.74], claude: [.34, 0], youtube: [-.84, -.3], analytics: [-.8, .5], github: [-.1, .86] };
 function place(ids: string[]): Record<string, [number, number]> {
   const tools = ids.filter((id) => !FIXED[id]);
   return { ...FIXED, ...Object.fromEntries(tools.map((id, i) => {
