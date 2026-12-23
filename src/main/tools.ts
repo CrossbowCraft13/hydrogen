@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
@@ -132,7 +132,8 @@ export class Tools {
       `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol='Tls12'; ${script}`],
     { timeoutMs: 40 * 60_000, env });
     // An installer can report success after giving up, so the program itself has the last word.
-    if (r.code !== 0 || !installed()) throw new Error(`${what} could not be installed: ${`${r.stdout}\n${r.stderr}`.trim().split(/\r?\n/).slice(-8).join(' ').slice(-700)}`);
+    const said = `${r.stdout}\n${r.stderr}`.trim();
+    if (r.code !== 0 || !installed()) throw new Error(`${what} could not be installed: ${said.split(/\r?\n/).slice(-8).join(' ').slice(-700)}`, { cause: said.slice(-12_000) });
   }
 
   /** Anthropic's own installer. */
@@ -143,8 +144,16 @@ export class Tools {
 
   /** Nous Research's own installer. */
   async installHermes() {
-    if (this.hermes()) return;
-    await this.powershell('& ([scriptblock]::Create((irm https://hermesagent.com/install.ps1))) -NonInteractive -NoGatewayService -SkipBrowser -SkipComputerUse', 'Hermes', this.hermes);
+    // Its command appears before its parts are complete, so the command alone does not mean that it works.
+    const unfinished = join(this.dir, 'hermes-unfinished');
+    if (this.hermes() && !existsSync(unfinished)) return;
+    if (WIN) writeFileSync(unfinished, '');
+    // Only as a file does the installer end with an error when it fails. It is made to be run again.
+    const file = join(this.dir, 'install-hermes.ps1').replace(/'/g, "''");
+    const install = () => this.powershell(`irm https://hermesagent.com/install.ps1 -OutFile '${file}'; & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '${file}' -NonInteractive -NoGatewayService -SkipBrowser -SkipComputerUse; exit $LASTEXITCODE`, 'Hermes', this.hermes);
+    await install().catch(install);
+    rmSync(unfinished, { force: true });
+    rmSync(join(this.dir, 'install-hermes.ps1'), { force: true });
   }
 
   /** Installs Blender and the craft apps that are missing. Downloads run side by side. */
