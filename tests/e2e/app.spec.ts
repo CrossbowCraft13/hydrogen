@@ -473,6 +473,14 @@ test('from first start to a channel that runs itself', async () => {
     await page.getByRole('radio', { name: 'Dark' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await shot('settings');
+    const team = page.getByRole('switch', { name: 'Claude team' });
+    await expect(team).toBeChecked();
+    await team.click();
+    await expect(team).not.toBeChecked();
+    await expect(page.getByLabel('Specialists at once')).toHaveCount(0);
+    await shot('settings-team-off');
+    await team.click();
+    await expect(page.getByLabel('Specialists at once')).toHaveValue('');
     await page.getByLabel('Backup', { exact: true }).selectOption({ label: 'DeepAI Gateway, not connected' });
     await expect(page.getByText('It could block your account')).toBeVisible();
     await page.getByRole('button', { name: 'Get a key' }).scrollIntoViewIfNeeded();

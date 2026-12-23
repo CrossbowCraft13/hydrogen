@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import type { Effort, ProviderId, ProviderView, Snapshot } from '../../shared/types';
 import { h, useAction } from './bridge';
 import { when } from './format';
-import { Button, Choices, Icon, Problem, Row, Select } from './ui';
+import { Button, Choices, Icon, Problem, Row, Select, Switch } from './ui';
 
 const GROUPS: [ProviderView['kind'][], string][] = [[['subscription'], 'Recommended'], [['free', 'local'], 'Free'], [['key', 'custom'], 'With your own key']];
 export const groupsOf = (list: ProviderView[]) => GROUPS.map(([kinds, label]) => ({ label, options: list.filter((p) => kinds.includes(p.kind)).map((p) => ({ value: p.id as string, label: p.ready ? p.name : `${p.name}, not connected` })) })).filter((g) => g.options.length);
@@ -87,9 +87,12 @@ export function AiSettings({ s, claude }: { s: Snapshot; claude: ReactNode }) {
       </Row>
       {waiting('fallback')}
       {backup && backup.id !== 'claude' && backup.id !== set.provider && backup.ready && <><Model s={s} p={backup} /><div className="links">{off(backup)}</div></>}
-      <Row title="Specialists at once" note="One Claude leads, the others each make one part of the video. More is faster, but reaches your limit sooner. With 1, a single Claude makes everything.">
-        <Select label="Specialists at once" value={String(set.agents ?? '')} options={[{ value: '', label: 'Automatic' }, ...[1, 2, 3, 4, 5, 6, 8].map((n) => ({ value: String(n), label: String(n) }))]} onChange={(n) => h.settings({ agents: n ? Number(n) : null })} />
+      <Row title="Claude team" note="One Claude leads, and specialists each make one part of the video at the same time. Faster, but reaches your limit sooner. When off, a single Claude makes everything.">
+        <Switch label="Claude team" on={set.agents !== 1} onChange={(on) => h.settings({ agents: on ? null : 1 })} />
       </Row>
+      {set.agents !== 1 && <Row title="Specialists at once" note="Automatic picks what suits this computer and your AI. For a small computer or an AI on it, that is a single one.">
+        <Select label="Specialists at once" value={String(set.agents ?? '')} options={[{ value: '', label: 'Automatic' }, ...[2, 3, 4, 5, 6, 8].map((n) => ({ value: String(n), label: String(n) }))]} onChange={(n) => h.settings({ agents: n ? Number(n) : null })} />
+      </Row>}
     </div>
   );
 }

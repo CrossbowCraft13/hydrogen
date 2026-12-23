@@ -88,6 +88,7 @@ describe('the size of the team', () => {
     expect(teamSize(null, { id: 'ollama' }, 'local', 32, 64)).toBe(1);
     expect(teamSize(null, { id: 'openrouter-free' }, 'free', 32, 64)).toBe(2);
     expect(teamSize(50, CLAUDE_ROUTE, null, 2, 4)).toBe(8);
+    expect(teamSize(1, CLAUDE_ROUTE, null, 32, 64)).toBe(1); // The team is turned off.
     expect([[16, 32], [8, 16], [4, 8], [2, 8]].map(([c, m]) => renderRoom(c, m))).toEqual([4, 3, 2, 1]);
   });
 });
