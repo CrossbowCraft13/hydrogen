@@ -34,7 +34,7 @@ jobs:
             release/latest.yml
           if-no-files-found: error
       - name: Build a newer version for the update test
-        run: npx electron-builder --win --x64 --publish never -c.extraMetadata.version=99.0.0 -c.directories.output=release-next
+        run: npx electron-builder --win --x64 --publish never '-c.extraMetadata.version=99.0.0' '-c.directories.output=release-next'
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - name: Install the real programs with the app's own installers
