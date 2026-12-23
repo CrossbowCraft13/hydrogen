@@ -4,7 +4,7 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: write # for the draft release
+  contents: read
 concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: true
@@ -54,18 +54,6 @@ jobs:
           Start-Process "$env:LOCALAPPDATA\Programs\Hydrogen\Uninstall Hydrogen.exe" -ArgumentList '/S' -Wait
           Start-Sleep 15
           if (Test-Path $env:HYDROGEN_EXE) { throw 'The uninstaller left the app behind.' }
-      - name: Keep the tested installer in a draft release
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $version = (Get-Content package.json | ConvertFrom-Json).version
-          $setup = Get-ChildItem release/Hydrogen-Setup-*.exe
-          $draft = gh release view "v$version" --json isDraft --jq .isDraft 2>$null
-          if ($draft -eq 'false') { Write-Host "v$version is already published, so its installer stays as it is."; exit 0 }
-          if (!$draft) { gh release create "v$version" --draft --target $env:GITHUB_SHA --title "Hydrogen $version" --notes "Built from $env:GITHUB_SHA and tested on Windows." }
-          gh release upload "v$version" $setup.FullName --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'The installer was not uploaded.' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
