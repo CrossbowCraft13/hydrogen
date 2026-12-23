@@ -419,7 +419,7 @@ test('from first start to a channel that runs itself', async () => {
     const before = google.state.uploads.length;
     phone.say('approve');
     await expect.poll(() => google.state.uploads.length, { timeout: 120_000 }).toBe(before + 1);
-    await expect.poll(() => phone.sent.some((x: any) => /^Approved\. /.test(x.text)), { timeout: 60_000 }).toBe(true);
+    await expect.poll(() => phone.sent.some((x: any) => /^Approved\\?\. /.test(x.text)), { timeout: 60_000 }).toBe(true);
   });
 
   await test.step('settings, dark mode and hardware acceleration', async () => {
