@@ -349,6 +349,59 @@ def render(path):
     bpy.ops.render.render(animation=True)
 
 
+# Things to use again ---------------------------------------------------------
+
+def keep(name, objects, about):
+    """Saves objects, with their materials, animation and pictures, to keep/<name>/ for the channel's next videos.
+
+    objects: a list of objects, or a collection. Children come along.
+    about:   one sentence that says what it is, its size, and which way it faces.
+    """
+    root = objects.name if hasattr(objects, 'all_objects') else None
+    wanted = list(objects.all_objects) if root else list(objects)
+    for o in list(wanted):
+        wanted += [c for c in o.children_recursive if c not in wanted]
+    path = os.path.join('keep', name, name + '.blend')
+    _folder(path)
+    box = bpy.data.collections.new(name)
+    for o in wanted:
+        box.objects.link(o)
+    for image in bpy.data.images:
+        if image.source == 'FILE' and not image.packed_file and image.has_data:
+            try:
+                image.pack()
+            except RuntimeError:
+                pass
+    bpy.data.libraries.write(os.path.abspath(path), {box}, fake_user=True, compress=True)
+    bpy.data.collections.remove(box)
+    with open(os.path.join('keep', name, 'about.txt'), 'w', encoding='utf-8') as f:
+        f.write(about)
+    print('hydrogen_kit: kept', name)
+
+
+def use(name, at=(0, 0, 0), size=1.0, rot=(0, 0, 0)):
+    """Brings something from kept/<name>/ into the scene. Returns an empty that moves the whole thing; its parts are its children."""
+    folder = os.path.join('kept', name)
+    files = sorted(f for f in os.listdir(folder) if f.endswith('.blend'))
+    if not files:
+        raise FileNotFoundError(folder + ' has no .blend file. Look inside for scripts or sounds.')
+    with bpy.data.libraries.load(os.path.abspath(os.path.join(folder, files[0])), link=False) as (src, dst):
+        dst.collections = list(src.collections)
+        if not src.collections:
+            dst.objects = list(src.objects)
+    objects = [o for c in dst.collections for o in c.all_objects] or [o for o in dst.objects if o]
+    handle = bpy.data.objects.new(name, None)
+    bpy.context.scene.collection.objects.link(handle)
+    for o in dict.fromkeys(objects):
+        if o.name not in bpy.context.scene.collection.all_objects:
+            bpy.context.scene.collection.objects.link(o)
+        if o.parent is None:
+            o.parent = handle
+    handle.location, handle.scale = at, (size, size, size)
+    handle.rotation_euler = rot
+    return handle
+
+
 def _format(scene, kind):
     im = scene.render.image_settings
     if hasattr(im, 'media_type'):  # Blender 5 splits pictures and video.

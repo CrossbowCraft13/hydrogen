@@ -4,7 +4,7 @@ import { h, useAction } from './bridge';
 import { TrendChart } from './chart';
 import { clock, count, money, size, took, when } from './format';
 import { MEASURES } from './measures';
-import { Icon, Problem } from './ui';
+import { Button, Icon, Problem } from './ui';
 import { NodeDot, sentence } from './Web';
 
 export function CallLog({ s }: { s: Snapshot }) {
@@ -134,7 +134,7 @@ export function VideoTable({ s, onOpen }: { s: Snapshot; onOpen: (id: string) =>
     <section className="panel deep">
       <h2>Every number</h2>
       <div className="scroller"><table className="videos">
-        <thead><tr>{['Title', 'Views', 'Likes', 'Comments', 'Watched', 'Watch time', 'Shown', 'Click rate', 'Subscribers', 'Revenue', 'Animation'].map((x) => <th key={x} scope="col">{x}</th>)}</tr></thead>
+        <thead><tr>{['Title', 'Views', 'Likes', 'Comments', 'Watched', 'Watch time', 'Shown', 'Click rate', 'Subscribers', 'Revenue', 'Rating'].map((x) => <th key={x} scope="col">{x}</th>)}</tr></thead>
         <tbody>{list.map((v) => { const m = v.metrics; return (
           <tr key={v.id} onClick={() => onOpen(v.id)}>
             <td><button type="button" onClick={(e) => { e.stopPropagation(); onOpen(v.id); }}>{v.title}</button></td>
@@ -143,6 +143,24 @@ export function VideoTable({ s, onOpen }: { s: Snapshot; onOpen: (id: string) =>
             <td>{m?.subscribersGained !== undefined ? count(m.subscribersGained) : ''}</td><td>{m?.revenue !== undefined ? money(m.revenue) : ''}</td><td>{v.critique ? `${v.critique.score}/10` : ''}</td>
           </tr>); })}</tbody>
       </table></div>
+    </section>
+  );
+}
+
+/** What Hermes decided to use again: the look, and the things that turned out well. */
+export function KeptThings({ s }: { s: Snapshot }) {
+  const a = useAction();
+  const [text, setText] = useState<string | null>(null);
+  if (!s.kept.length && !s.style) return null;
+  return (
+    <section className="panel kept">
+      <div className="section-head"><h2>Kept for every video</h2>{text === null && <Button kind="quiet" onClick={() => setText(s.style ?? '')}>Change the look</Button>}</div>
+      {text === null ? <p className="strategy-focus">{s.style}</p> : <form onSubmit={(e) => { e.preventDefault(); void a.run(() => h.styleSet(text)).then((ok) => { if (ok) setText(null); }); }}>
+        <label className="field"><span>The channel's look</span><textarea rows={5} maxLength={1500} value={text} onChange={(e) => setText(e.target.value)} /></label>
+        <div className="connect-actions"><Button type="submit" kind="main" busy={a.busy}>Save</Button><Button kind="quiet" onClick={() => setText(null)}>Cancel</Button><span className="hint">Leave it empty and Hermes decides again.</span></div>
+      </form>}
+      {s.kept.length > 0 && <ul>{s.kept.map((k) => <li key={k.id}><div><b>{k.name}</b><p>{k.about}</p><span>{k.uses ? `Used in ${k.uses} more ${k.uses === 1 ? 'video' : 'videos'}` : 'Not used again yet'}</span></div><button type="button" className="icon-button" aria-label={`Stop keeping ${k.name}`} onClick={() => a.run(() => h.keptRemove(k.id))}><Icon name="close" /></button></li>)}</ul>}
+      <Problem text={a.error} />
     </section>
   );
 }

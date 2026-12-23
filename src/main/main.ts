@@ -5,16 +5,23 @@ import { cpus, freemem, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { Api, Link } from '../shared/api';
-import { APP_SETTINGS, DEFAULT_SETTINGS, type Channel, type Hardware, type NodeId, type Settings, type Snapshot, type Video, type VideoWithMetrics } from '../shared/types';
+import { APP_SETTINGS, DEFAULT_SETTINGS, NUDGE_LENGTHS, type Channel, type Hardware, type NodeId, type NoticeAction, type Settings, type Snapshot, type Video, type VideoWithMetrics } from '../shared/types';
 import { Claude, type ClaudeAccount } from './agents/claude';
 import { Hermes } from './agents/hermes';
 import { identityPrompt, IdentitySchema } from './agents/prompts';
 import { Db } from './db';
 import { Engine } from './engine';
-import { readLibrary, refreshLibrary } from './library';
+import { KeptLibrary } from './keep';
+import { forgetPost, readLibrary, refreshLibrary } from './library';
 import { LiveLog, watchClaude, watchHermes, watchYouTube } from './live';
+import { teamSize } from './maker';
+import { CHAT_HELP, CHAT_NAMES, Messenger, parseCommand, type News, type Saved as SavedChat } from './messenger';
+import { Power, windowsPower } from './power';
 import { killAll, running } from './proc';
 import { ProgressMeter } from './progress';
+import { preset } from './providers/presets';
+import { Gateway } from './providers/gateway';
+import { Router } from './providers/router';
 import { FIRST, Registry } from './registry';
 import { findHardware } from './studio/hardware';
 import { Tools } from './tools';
@@ -24,6 +31,8 @@ import { GOOGLE, parseClient, ReconnectError, YouTube, type GoogleClient, type T
 // Automated tests point the app at stand-in services. Nothing here is read in normal use.
 const test = process.env.HYDROGEN_TEST ? JSON.parse(process.env.HYDROGEN_TEST) as {
   home: string; google?: typeof GOOGLE; claudeEnv?: Record<string, string>; hermesEnv?: Record<string, string>; hermesReady?: boolean; browser?: boolean; updates?: string;
+  /** Stand-in for a messaging service, and a wish to see what power control would do. */
+  chat?: Record<string, unknown>; power?: boolean;
 } : null;
 if (test) app.setPath('userData', test.home);
 
@@ -66,6 +75,13 @@ const bundledClient = (): GoogleClient | null => {
 const tools = new Tools(join(root, 'programs'), JSON.parse(readFileSync(join(res, 'craft.json'), 'utf8')), () => changed());
 const claude = new Claude(tools.claude, { command: process.execPath, args: [join(__dirname, 'studio-mcp.cjs')], env: { ELECTRON_RUN_AS_NODE: '1' } }, test?.claudeEnv);
 const live = new LiveLog(() => changed());
+/** Which AI does the work. The Claude plan is Claude Code's own; keys for the others are encrypted like every other sign-in. */
+const gateway = new Gateway(join(root, 'programs'), join(root, 'deepai'));
+const router = new Router({
+  settings: () => appDb.settings(), get: (k) => appDb.get(k), set: (k, v) => appDb.set(k, v), secret: (k) => unseal<string>(appDb, k), setSecret: (k, v) => seal(appDb, k, v),
+  claudeReady: () => account.signedIn, changed: () => changed(), gateway: () => gateway.start(),
+});
+const memoryGb = totalmem() / 1024 ** 3;
 const googleClient = () => unseal<GoogleClient>(appDb, 'googleClient') ?? bundledClient();
 let account: ClaudeAccount = { signedIn: false, email: null, plan: null };
 let hardware: (Hardware & { encoders: string[] }) | null = null;
@@ -96,7 +112,7 @@ async function studio() {
 
 // Channels. Each one has its own database, Hermes memory, YouTube sign-in and engine, and they all run at once.
 
-interface Slot { id: string; dir: string; db: Db; hermes: Hermes; youtube: YouTube; engine: Engine; meter: ProgressMeter; connecting: AbortController | null; hermesSetup: Promise<void> | null; lastNotice: number }
+interface Slot { id: string; dir: string; db: Db; hermes: Hermes; kept: KeptLibrary; youtube: YouTube; engine: Engine; meter: ProgressMeter; connecting: AbortController | null; hermesSetup: Promise<void> | null; lastNotice: number }
 
 function openSlot(id: string): Slot {
   const dir = registry.dir(id);
@@ -105,11 +121,12 @@ function openSlot(id: string): Slot {
   const hermes = new Hermes(tools.hermes, join(dir, 'hermes'), tools.claude, test?.hermesEnv);
   const youtube = watchYouTube(new YouTube({ client: googleClient, tokens: () => unseal<Tokens>(db, 'googleTokens'), save: (t) => seal(db, 'googleTokens', t) }, test?.google), live, id);
   const alreadyAsked = (type: string) => db.notices(10).some((n) => !n.read && n.action?.type === type);
+  const kept = new KeptLibrary(join(dir, 'kept'), db);
   const engine = new Engine({
-    db, hermes: watchHermes(hermes, live, id), claude: watchClaude(claude, live, id), youtube, studio, videosDir: join(dir, 'videos'), kit: join(res, 'hydrogen_kit.py'),
+    db, router, kept, cores: cpus().length, team: (via) => teamSize(appDb.settings().agents, via, preset(via.id)?.kind ?? null, cpus().length, memoryGb), hermes: watchHermes(hermes, live, id), claude: watchClaude(claude, live, id), youtube, studio, videosDir: join(dir, 'videos'), kit: join(res, 'hydrogen_kit.py'),
     region: (app.getLocaleCountryCode() || 'US').toUpperCase(),
     channelName: () => db.get<Channel>('channel')?.title ?? 'the channel',
-    blocked: () => !tools.claude() || !account.signedIn ? 'Claude needs you to sign in'
+    blocked: () => !tools.claude() ? 'Claude Code is missing' : router.missing() ? router.missing()
       : !tools.hermes() || !db.get('hermesReady') ? 'Hermes is not set up yet'
         : !youtube.connected || !db.get('channel') || db.get('youtubeLost') ? 'YouTube is not connected'
           : !tools.ready ? 'Blender or FilmCraft is missing' : null,
@@ -118,12 +135,15 @@ function openSlot(id: string): Slot {
       account.signedIn = false;
       if (!slots.some((s) => s.db.notices(10).some((n) => !n.read && n.action?.type === 'connect-claude'))) db.addNotice('action', 'Claude is signed out', 'Sign in again so work can continue.', { type: 'connect-claude', label: 'Sign in' });
     },
+    keyRefused: (id) => {
+      if (!slots.some((s) => s.db.notices(10).some((n) => !n.read && n.action?.type === 'connect-ai'))) db.addNotice('action', `${preset(id)?.name ?? 'Your AI'} no longer accepts the key`, 'Paste a new one in the settings so work can continue.', { type: 'connect-ai', label: 'Settings' });
+    },
     youtubeLost: () => {
       db.set('youtubeLost', true);
       if (!alreadyAsked('connect-youtube')) db.addNotice('action', 'YouTube is disconnected', 'Google ended the connection. Connect again so videos can be published.', { type: 'connect-youtube', label: 'Connect' });
     },
   });
-  return { id, dir, db, hermes, youtube, engine, meter: new ProgressMeter(db), connecting: null, hermesSetup: null, lastNotice: db.notices(1)[0]?.id ?? 0 };
+  return { id, dir, db, hermes, kept, youtube, engine, meter: new ProgressMeter(db), connecting: null, hermesSetup: null, lastNotice: db.notices(1)[0]?.id ?? 0 };
 }
 
 let slots: Slot[] = [];
@@ -137,17 +157,21 @@ const working = (s: Slot) => WORKING.includes(s.engine.status().phase);
 async function checkClaude() {
   const before = account.signedIn;
   account = await claude.account();
-  if (!before && account.signedIn) wakeAll();
+  if (!before && account.signedIn) { router.clearLimits('claude'); wakeAll(); }
   changed();
 }
 
-/** Hermes answers through the same Claude sign-in, so connecting one connects both. */
+/** Hermes needs its connection to Claude only when it, or the backup, uses the owner's Claude plan. */
+const hermesOnClaude = () => { const a = appDb.settings(); return a.provider === 'claude' || a.hermesProvider === 'claude' || a.fallback === 'claude'; };
+
+/** Hermes answers through the same Claude sign-in or the same AI, so connecting one connects both. */
 function setUpHermes(s: Slot): Promise<void> {
-  if (s.db.get('hermesReady') && tools.hermes()) return Promise.resolve();
+  if (s.db.get('hermesReady') && tools.hermes() && (!hermesOnClaude() || s.db.get('hermesReady') !== 'other')) return Promise.resolve();
   s.hermesSetup ??= (async () => {
     await tools.installHermes();
-    if (!test?.hermesReady) await s.hermes.configure();
-    s.db.set('hermesReady', true);
+    const claude = hermesOnClaude();
+    if (!test?.hermesReady) await s.hermes.configure(claude);
+    s.db.set('hermesReady', claude ? true : 'other');
     changed();
   })().finally(() => { s.hermesSetup = null; });
   return s.hermesSetup;
@@ -186,6 +210,71 @@ function bringBack(s: Slot): boolean {
   changed();
   return true;
 }
+
+// Messages on the owner's phone
+
+const messenger = new Messenger({
+  hermes: tools.hermes, home: join(root, 'messages'), load: () => unseal<SavedChat>(appDb, 'chat'), save: (v) => seal(appDb, 'chat', v), outbox: { get: () => appDb.get<News[]>('outbox') ?? [], set: (n) => appDb.set('outbox', n) }, changed: () => changed(), config: test?.chat,
+  heard: async (text) => {
+    const waiting = slots.flatMap((s) => s.db.videos('awaiting_approval').map((v) => ({ s, v })));
+    const name = (s: Slot) => s.db.get<Channel>('channel')?.title ?? 'New channel';
+    const c = parseCommand(text);
+    if (!c || c.type === 'help') return `You can write:\nstatus\npause or resume\n${waiting.length ? 'approve\nchange: what should be different\ndiscard\n' : ''}When several videos wait, add their number, such as "approve 2".`;
+    if (c.type === 'status') return slots.map((s) => { const e = s.engine.status(); const p = s.meter.read(e, s.db.settings().mode); return `${name(s)}: ${e.text}${e.until ? ` at ${clockTime(e.until)}` : ''}${p && working(s) ? `. ${p.title}, about ${p.percent}%` : ''}`; }).join('\n');
+    if (c.type === 'pause' || c.type === 'resume') { for (const s of slots) if (s.db.settings().onboarded) s.engine.pause(c.type === 'pause'); return c.type === 'pause' ? 'Paused.' : 'Working again.'; }
+    if (!('n' in c)) return null;
+    if (!waiting.length) return 'No video is waiting for you.';
+    if (waiting.length > 1 && c.n === null) return `Several videos wait. Add the number:\n${waiting.map((w, i) => `${i + 1}. ${w.v.title}`).join('\n')}`;
+    const w = waiting[(c.n ?? 1) - 1];
+    if (!w) return 'There is no video with that number.';
+    if (c.type === 'change') { w.s.engine.requestChanges(w.v.id, c.text); return `Claude makes that change to "${w.v.title}".`; }
+    if (c.type === 'approve') { w.s.engine.approve(w.v.id); return `Approved. "${w.v.title}" goes to YouTube.`; }
+    w.s.engine.discard(w.v.id);
+    return `Discarded "${w.v.title}".`;
+  },
+});
+const clockTime = (at: number) => new Date(at).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+
+/** Passes a notice on, if the owner wants that kind of news. */
+function tell(s: Slot, n: { kind: string; title: string; body: string; action: NoticeAction | null }) {
+  const a = appDb.settings();
+  if (!messenger.ready) return;
+  const posted = n.title === 'Published';
+  const asks = n.kind === 'decision' || n.action?.type === 'review';
+  if (posted ? !a.tellPosted : asks ? !a.tellNeedsYou : !a.tellProblems || (n.kind === 'info' && /was updated to/.test(n.title))) return;
+  const where = slots.length > 1 ? `${s.db.get<Channel>('channel')?.title ?? 'New channel'}: ` : '';
+  const video = n.action?.type === 'review' ? s.db.video(n.action.videoId) : null;
+  const picture = video && ['thumbnail.png', 'sheet.jpg'].map((f) => join(video.dir, f)).find((f) => existsSync(f));
+  const text = posted ? `${where}Published "${n.body}"${n.action?.type === 'open-url' ? `\n${n.action.url}` : ''}`
+    : video ? `${where}"${video.title}" is ready.\n\n${video.details?.description.slice(0, 500) ?? ''}\n\nReply "approve", "change: ..." or "discard".` : `${where}${n.title}. ${n.body}`;
+  messenger.tell(text, picture ?? null);
+}
+
+// Power
+
+/** While the owner is asked something, the computer looks for the answer now and then. */
+const ASK_EVERY = 45 * 60_000;
+const power = new Power({
+  system: WIN && (!test || test.power) ? windowsPower(process.execPath) : null,
+  on: () => appDb.settings().powerControl,
+  working: () => slots.some(working) || Boolean(signIn) || slots.some((s) => s.connecting) || tools.statuses().some((t) => t.state === 'installing') || !active().db.settings().onboarded || updater.status().phase === 'downloading',
+  next: () => {
+    const times = slots.flatMap((s) => s.engine.nextWork() ?? []);
+    if (messenger.ready && slots.some((s) => s.db.videos('awaiting_approval').length && !s.db.settings().paused)) times.push(Date.now() + ASK_EVERY);
+    return times.length ? Math.min(...times) : null;
+  },
+  idle: () => powerMonitor.getSystemIdleTime(),
+  say: async (what, until) => {
+    if (what === 'soon') { new Notification({ title: 'Going to sleep in a minute', body: 'Everything is done for now. Move the mouse to stay awake.' }).show(); return; }
+    // Short naps to look for an answer are not news.
+    const short = what === 'sleep' && until !== null && until - Date.now() <= ASK_EVERY;
+    if (what === 'sleep') napping = short;
+    if (!appDb.settings().tellPower || !messenger.ready || napping) return;
+    await Promise.race([messenger.send(what === 'sleep' ? `Everything is done for now. The computer sleeps${until ? ` until ${clockTime(until)}` : ' until you wake it'}.` : 'The computer is awake again and the work goes on.').catch(() => {}), new Promise((r) => setTimeout(r, 30_000))]);
+  },
+  changed: () => changed(),
+});
+let napping = false;
 
 // Updates
 
@@ -229,7 +318,8 @@ function showcase(db: Db, videos: VideoWithMetrics[]): Snapshot['showcase'] {
 
 function nodes(): { id: NodeId; name: string; ready: boolean }[] {
   return [
-    { id: 'hydrogen', name: 'Hydrogen', ready: true }, { id: 'hermes', name: 'Hermes', ready: Boolean(tools.hermes()) }, { id: 'claude', name: 'Claude', ready: account.signedIn },
+    { id: 'hydrogen', name: 'Hydrogen', ready: true }, { id: 'hermes', name: 'Hermes', ready: Boolean(tools.hermes()) }, { id: 'claude', name: 'Claude', ready: account.signedIn || router.missing() === null },
+    ...(router.pick('hermes') && router.pick('hermes')!.id !== 'claude' ? [{ id: 'ai', name: router.pick('hermes')!.name, ready: true }] : []),
     { id: 'youtube', name: 'YouTube', ready: slots.some((s) => s.youtube.connected) }, { id: 'analytics', name: 'Analytics', ready: slots.some((s) => s.youtube.connected) },
     { id: 'github', name: 'Updates', ready: updater.status().phase !== 'off' }, { id: 'files', name: 'Project files', ready: true }, { id: 'ffmpeg', name: 'FFmpeg', ready: true },
     { id: 'blender', name: 'Blender', ready: Boolean(tools.blender()) },
@@ -259,6 +349,12 @@ function snapshot(): Snapshot {
     engine: engine.status(),
     claude: { installed: Boolean(tools.claude()), ...account, signInUrl },
     hermes: { installed: Boolean(tools.hermes() && db.get('hermesReady')) },
+    providers: router.views(),
+    using: { claude: router.pick('claude')?.id ?? null, hermes: router.pick('hermes')?.id ?? null },
+    messaging: messenger.status(),
+    power: power.status(),
+    kept: at.kept.list(),
+    style: db.get<string>('look'),
     youtube: {
       hasClient: Boolean(googleClient()), connected: youtube.connected, channel: youtube.connected ? db.get<Channel>('channel') : null,
       needsReconnect: Boolean(db.get('youtubeLost')),
@@ -288,6 +384,7 @@ function changed() {
     for (const s of slots) {
       const fresh = s.db.notices(10).filter((n) => n.id > s.lastNotice);
       s.lastNotice = Math.max(s.lastNotice, ...fresh.map((n) => n.id));
+      for (const n of [...fresh].reverse()) tell(s, n);
       if (win?.isFocused()) continue;
       for (const n of fresh) if (n.kind !== 'info') {
         const o = new Notification({ title: slots.length > 1 ? `${s.db.get<Channel>('channel')?.title ?? 'New channel'}: ${n.title}` : n.title, body: n.body });
@@ -347,6 +444,10 @@ function login() {
   if (app.isPackaged && WIN && !test) app.setLoginItemSettings({ openAtLogin: appDb.settings().launchAtLogin && slots.some((s) => s.db.settings().onboarded), args: ['--hidden'] });
 }
 
+let powerTold = 0;
+/** Windows goes back to sleep two minutes after waking by itself, so ask it to wait until the work has begun. */
+function holdAwake() { const id = powerSaveBlocker.start('prevent-app-suspension'); setTimeout(() => powerSaveBlocker.stop(id), 4 * 60_000); }
+
 let cpuBefore = { idle: 0, all: 0 };
 
 const api: Api = {
@@ -355,9 +456,12 @@ const api: Api = {
     const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => k in DEFAULT_SETTINGS && !['onboarded', 'mode', 'paused'].includes(k)));
     const mine = Object.entries(clean).filter(([k]) => !(APP_SETTINGS as readonly string[]).includes(k));
     if (mine.length) active().db.updateSettings(Object.fromEntries(mine));
+    if ('provider' in clean && clean.provider !== 'claude' && !preset(String(clean.provider))) throw new Error('There is no such AI.');
     if (mine.length < Object.keys(clean).length) appDb.updateSettings(Object.fromEntries(Object.entries(clean).filter(([k]) => (APP_SETTINGS as readonly string[]).includes(k))));
     if ('launchAtLogin' in clean) login();
     if ('hardwareAcceleration' in clean) void studio();
+    if ('powerControl' in clean) { if (clean.powerControl) void power.look(); else void power.off(); }
+    if (['provider', 'hermesProvider', 'fallback'].some((k) => k in clean)) { for (const s of slots) if (tools.hermes()) setUpHermes(s).catch(() => {}); wakeAll(); }
     changed();
   },
 
@@ -403,7 +507,7 @@ const api: Api = {
 
   identityDraft: async (about) => {
     if (!about.trim()) throw new Error('Say in a few words what the channel is about.');
-    return claude.ask(identityPrompt(about.trim(), active().db.get<Channel>('channel')?.title ?? ''), IdentitySchema, 'sonnet');
+    return claude.ask(identityPrompt(about.trim(), active().db.get<Channel>('channel')?.title ?? ''), IdentitySchema, router.pick('claude') ?? undefined);
   },
   identityPicture: async (kind, data) => {
     const m = /^data:image\/(?:png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(data);
@@ -486,12 +590,20 @@ const api: Api = {
     if (fresh && s.youtube.connected) await refreshLibrary(s.db, s.youtube);
     return readLibrary(s.db);
   },
-  nudge: async (text) => {
+  libraryDelete: async (youtubeId) => {
+    const s = active();
+    if (!readLibrary(s.db).some((i) => i.youtubeId === youtubeId)) throw new Error('This video is not in the list any more.');
+    await s.youtube.deleteVideo(youtubeId);
+    forgetPost(s.db, youtubeId);
+    changed();
+  },
+  nudge: async (text, videos) => {
     const t = String(text).trim().slice(0, 600);
     if (t.length < 3) throw new Error('Write a few words about your idea.');
     const { db } = active();
-    if (db.nudges().length >= 5) throw new Error('Five nudges are waiting already. Remove one first.');
-    db.addNudge(t);
+    if (db.nudges().length >= 8) throw new Error('Eight nudges are active already. Remove one first.');
+    if (!NUDGE_LENGTHS.includes(videos)) throw new Error('Choose how long it lasts.');
+    db.addNudge(t, videos);
     changed();
   },
   nudgeRemove: async (id) => { active().db.removeNudge(id); changed(); },
@@ -506,6 +618,44 @@ const api: Api = {
   },
   updateCheck: async () => { if (updates) await live.track('hydrogen', 'github', 'Looking for a new version', null, () => updater.check()); },
   updateInstall: async () => updater.install(),
+
+  providerConnect: async (id, key, url) => { await router.connect(id, String(key), String(url)); wakeAll(); },
+  providerForget: async (id) => {
+    router.forget(id);
+    const a = appDb.settings();
+    appDb.updateSettings({
+      models: Object.fromEntries(Object.entries(a.models).filter(([k]) => k !== id)),
+      ...(a.provider === id ? { provider: 'claude' } : {}), ...(a.hermesProvider === id ? { hermesProvider: 'same' } : {}), ...(a.fallback === id ? { fallback: null } : {}),
+    });
+    changed();
+    if (id === 'deepai') await gateway.remove();
+  },
+  providerCheck: async (id, model) => {
+    if (model !== null && (typeof model !== 'string' || model.length > 200)) throw new Error('Choose a model.');
+    await router.check(id, model);
+    const { [id]: _old, ...rest } = appDb.settings().models;
+    appDb.updateSettings({ models: model ? { ...rest, [id]: model } : rest });
+    wakeAll();
+    changed();
+  },
+  providerKeyPage: async (id) => { const page = id === 'deepai' ? await gateway.start() : preset(id)?.keyPage; if (page) openExternal(page); },
+  agentsSetUp: async () => {
+    if (!tools.claude()) await tools.installClaude();
+    for (const s of slots) await setUpHermes(s);
+    for (const { db } of slots) db.markNoticesRead(db.notices().filter((n) => n.action?.type === 'connect-ai').map((n) => n.id));
+    wakeAll();
+    changed();
+  },
+
+  messagingConnect: (platform, token, extra) => messenger.connect(platform, String(token), String(extra)),
+  messagingHelp: async (platform) => { if (platform in CHAT_HELP) openExternal(CHAT_HELP[platform]); },
+  messagingTest: async () => { await messenger.send(`This is a test from Hydrogen. ${CHAT_NAMES[messenger.status().platform ?? 'telegram']} works.`); },
+  messagingDisconnect: async () => messenger.disconnect(),
+
+  powerAllowWake: () => power.allowWake(),
+  stayAwake: async () => power.stayAwake(),
+  keptRemove: async (id) => { active().kept.remove(String(id)); changed(); },
+  styleSet: async (text) => { active().db.set('look', String(text).trim().slice(0, 1500) || null); changed(); },
 
   link: async (l) => { if (l in LINKS) openExternal(LINKS[l]()); },
   openUrl: async (url) => openExternal(url),
@@ -536,10 +686,11 @@ function serveMedia(req: Request): Response {
   });
 }
 
-app.on('second-instance', show);
+// The alarm that wakes the computer starts Hydrogen again, quietly.
+app.on('second-instance', (_e, argv) => { if (argv.includes('--hidden')) for (const s of slots) void s.engine.kick(); else show(); });
 app.on('activate', show);
 app.on('window-all-closed', () => { if (!tray || !slots.some((s) => s.db.settings().onboarded)) app.quit(); });
-app.on('before-quit', () => { quitting = true; for (const s of slots) s.engine.stop(); signIn?.cancel(); killAll(); });
+app.on('before-quit', () => { quitting = true; for (const s of slots) s.engine.stop(); signIn?.cancel(); messenger.stop(); router.relay.stop(); killAll(); });
 
 void app.whenReady().then(async () => {
   app.setAppUserModelId('com.crossbowcraft13.hydrogen');
@@ -554,16 +705,22 @@ void app.whenReady().then(async () => {
   const hidden = process.argv.includes('--hidden') || appDb.get<boolean>('startHidden');
   appDb.set('startHidden', false);
   if (!hidden || !active().db.settings().onboarded) createWindow();
+  await router.relay.start();
   await checkClaude();
+  messenger.listen();
   for (const s of slots) {
     if (s.youtube.connected) void loadChannel(s).catch((e) => { if (e instanceof ReconnectError) { s.db.set('youtubeLost', true); changed(); } });
-    if (account.signedIn && s.id !== FIRST) setUpHermes(s).catch(() => {});
+    if (router.missing() === null && s.id !== FIRST) setUpHermes(s).catch(() => {});
   }
   if (tools.blender()) void studio();
   for (const s of slots) void s.engine.kick();
   setInterval(() => { for (const s of slots) void s.engine.kick(); }, 60_000);
   // Frames are counted in another process, so progress is read again while something is being made.
   setInterval(() => { if (win?.isVisible() && slots.some(working)) changed(); }, 1500);
+  // Power: the computer may only sleep when all is done, and picks up at once when it wakes.
+  if (appDb.settings().powerControl) void power.look();
+  setInterval(() => { for (const s of slots) if (working(s)) s.meter.read(s.engine.status(), s.db.settings().mode); void power.tick().catch((e) => { if (Date.now() - powerTold > 6 * 3_600_000) { powerTold = Date.now(); active().db.addNotice('info', 'The computer could not be put to sleep', (e as Error).message); changed(); } }); }, 10_000);
+  powerMonitor.on('resume', () => { void power.woke(); for (const s of slots) void s.engine.kick(); holdAwake(); });
   setInterval(() => updater.tick(), test?.updates ? 1000 : 60_000);
   if (appDb.settings().autoUpdate) setTimeout(() => void api.updateCheck(), test ? 0 : 15_000);
   setInterval(() => { if (!signIn) void checkClaude(); }, 30 * 60_000);

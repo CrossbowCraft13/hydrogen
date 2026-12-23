@@ -1,7 +1,9 @@
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { agentEnv, killTree, run, start } from '../proc';
+import { CLAUDE_ROUTE, type Route } from '../providers/router';
 import type { Job } from '../studio/mcp';
 import { classify } from './errors';
 
@@ -13,7 +15,9 @@ export interface CraftServer { id: string; command: string; args: string[] }
 export interface ProduceOptions {
   job: Job;
   prompt: string;
-  model: string;
+  via: Route;
+  /** For one Claude of a team: the only folder it may write to. */
+  folder?: string;
   sessionId: string | null;
   craft: CraftServer[];
   signal: AbortSignal;
@@ -21,7 +25,12 @@ export interface ProduceOptions {
   onActivity: (text: string) => void;
 }
 
+/** What Claude should remember about a channel comes from Hermes. Its own notes would only cost usage. */
+const QUIET = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };
 const LONG = String(6 * 3_600_000);
+
+/** Automatic leaves the choice to Claude Code, which has a good default for every model. */
+const effortArgs = (via: Route) => (via.effort === 'auto' ? [] : ['--effort', via.effort]);
 
 export class Claude {
   constructor(
@@ -75,11 +84,11 @@ export class Claude {
   }
 
   /** One question, one structured answer, no tools. */
-  async ask<T>(prompt: string, schema: z.ZodType<T>, model: string, signal?: AbortSignal): Promise<T> {
+  async ask<T>(prompt: string, schema: z.ZodType<T>, via: Route = CLAUDE_ROUTE, signal?: AbortSignal): Promise<T> {
     const r = await run(this.command(), [
-      '-p', '--output-format', 'json', '--model', model, '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence',
+      '-p', '--output-format', 'json', '--model', via.quick, '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence',
       '--json-schema', JSON.stringify(z.toJSONSchema(schema, { target: 'draft-7' })),
-    ], { env: agentEnv(this.env), input: prompt, timeoutMs: 10 * 60_000, signal });
+    ], { cwd: tmpdir(), env: agentEnv({ ...QUIET, ...this.env, ...via.env }), input: prompt, timeoutMs: 10 * 60_000, signal });
     let out: { is_error?: boolean; result?: string; structured_output?: unknown };
     try { out = JSON.parse(r.stdout); } catch { throw classify(r.stderr || r.stdout || 'Claude did not answer.', Date.now()); }
     if (out.is_error) throw classify(String(out.result ?? ''), Date.now());
@@ -87,15 +96,15 @@ export class Claude {
   }
 
   /** Describes a picture. This Claude has no tools and knows nothing about how the picture was made. */
-  async look(image: string, question: string, model: string, signal?: AbortSignal): Promise<string> {
+  async look(image: string, question: string, via: Route = CLAUDE_ROUTE, signal?: AbortSignal): Promise<string> {
     const message = { type: 'user', message: { role: 'user', content: [
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: readFileSync(image).toString('base64') } },
       { type: 'text', text: question },
     ] } };
     const r = await run(this.command(), [
-      '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--model', model,
+      '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--model', via.quick,
       '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence',
-    ], { env: agentEnv(this.env), input: `${JSON.stringify(message)}\n`, timeoutMs: 10 * 60_000, signal });
+    ], { cwd: tmpdir(), env: agentEnv({ ...QUIET, ...this.env, ...via.env }), input: `${JSON.stringify(message)}\n`, timeoutMs: 10 * 60_000, signal });
     const events = r.stdout.split(/\r?\n/).flatMap((l) => { try { return [JSON.parse(l) as { type?: string; is_error?: boolean; result?: string }]; } catch { return []; } });
     const out = events.findLast((e) => e.type === 'result');
     if (!out || out.is_error || !out.result) throw classify(String(out?.result ?? '') || r.stderr || 'Claude did not answer.', Date.now());
@@ -105,7 +114,8 @@ export class Claude {
   /** Lets Claude make a video on its own, start to finish. Resumes the same session when there is one. */
   async produce(o: ProduceOptions): Promise<void> {
     const { dir } = o.job;
-    const internal = join(dir, '.hydrogen');
+    // Claudes that work side by side each have their own settings and progress.
+    const internal = join(dir, '.hydrogen', ...(o.job.part ? [o.job.part] : []));
     mkdirSync(internal, { recursive: true });
     const jobFile = join(internal, 'job.json');
     writeFileSync(jobFile, JSON.stringify(o.job));
@@ -118,11 +128,11 @@ export class Claude {
     }));
 
     const args = [
-      '-p', '--output-format', 'stream-json', '--verbose', '--model', o.model,
+      '-p', '--output-format', 'stream-json', '--verbose', '--model', o.via.model, ...effortArgs(o.via),
       '--tools', 'Read,Write,Edit,Glob,Grep',
       // No shell. Anything that is not listed is refused without asking.
       '--permission-mode', 'dontAsk',
-      '--allowedTools', ['Read(./**)', 'Edit(./**)', 'Glob', 'Grep', 'mcp__hydrogen', ...o.craft.map((c) => `mcp__${c.id}`)].join(','),
+      '--allowedTools', ['Read(./**)', `Edit(./${o.folder ? `${o.folder}/` : ''}**)`, 'Glob', 'Grep', 'mcp__hydrogen', ...o.craft.map((c) => `mcp__${c.id}`)].join(','),
       '--mcp-config', mcp, '--strict-mcp-config', '--setting-sources', '',
       ...(o.sessionId ? ['--resume', o.sessionId] : []),
     ];
@@ -132,7 +142,7 @@ export class Claude {
     let session = o.sessionId;
     const r = await run(this.command(), args, {
       cwd: dir,
-      env: agentEnv({ MCP_TOOL_TIMEOUT: LONG, MCP_TIMEOUT: '60000', ...this.env }),
+      env: agentEnv({ ...QUIET, MCP_TOOL_TIMEOUT: LONG, MCP_TIMEOUT: '60000', ...this.env, ...o.via.env }),
       input: o.prompt,
       timeoutMs: 10 * 3_600_000,
       signal: o.signal,

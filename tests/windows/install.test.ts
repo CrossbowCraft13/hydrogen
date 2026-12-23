@@ -33,7 +33,7 @@ describe.skipIf(process.platform !== 'win32')('a clean Windows computer', () => 
     console.log(await findHardware(join(process.cwd(), 'vendor', 'ffmpeg', 'ffmpeg.exe'), tools.blender(), true));
   });
   it('installs Hermes and connects it to Claude', async () => {
-    await tools.installHermes();
+    await tools.installHermes().catch((e) => { console.error((e as Error).cause); throw e; }); // The installer's own words, for the log of the test run.
     share('HYDROGEN_HERMES', tools.hermes()!);
     const hermes = new Hermes(tools.hermes, join(home, 'hermes-home'), tools.claude);
     await hermes.configure();

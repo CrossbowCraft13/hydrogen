@@ -79,12 +79,13 @@ export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise
 
 /**
  * The environment for Claude Code and Hermes. Inherited Anthropic keys or endpoints would
- * silently override the account the user signed in with, so they are dropped.
+ * silently override the account the user signed in with, so they are dropped. So is what npm sets for its own
+ * scripts: Hermes' installer refuses to go on when it seems to run inside another package manager.
  */
 export function agentEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (/^(ANTHROPIC_|CLAUDE_CODE_|CLAUDECODE$|ELECTRON_)/i.test(k)) continue;
+    if (/^(ANTHROPIC_|CLAUDE_CODE_|CLAUDECODE$|ELECTRON_|npm_)/i.test(k)) continue;
     env[k] = v;
   }
   return { ...env, ...extra };

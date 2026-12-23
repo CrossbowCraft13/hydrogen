@@ -12,10 +12,24 @@ const key = (youtubeId: string) => `yt:${youtubeId}`;
 export async function refreshLibrary(db: Db, youtube: Pick<YouTube, 'uploads' | 'videoMetrics'>, now = Date.now()): Promise<void> {
   const saved = db.get<{ at: number; items: Upload[] }>('uploads');
   if (saved && now - saved.at < FRESH) return;
-  const items = await youtube.uploads();
+  // YouTube still lists a deleted video for a little while.
+  const gone = new Set(db.get<string[]>('deletedPosts') ?? []);
+  const items = (await youtube.uploads()).filter((i) => !gone.has(i.id));
   const metrics = await youtube.videoMetrics(items.map((i) => i.id), Math.min(now, ...items.map((i) => i.publishedAt)) - 24 * HOUR);
   for (const [id, m] of metrics) db.addMetrics(key(id), m);
   db.set('uploads', { at: now, items });
+}
+
+/** Takes a deleted video out of the lists. Its idea is remembered, so Hermes does not plan the same thing again. */
+export function forgetPost(db: Db, youtubeId: string) {
+  const saved = db.get<{ at: number; items: Upload[] }>('uploads');
+  if (saved) db.set('uploads', { ...saved, items: saved.items.filter((i) => i.id !== youtubeId) });
+  db.set('deletedPosts', [...(db.get<string[]>('deletedPosts') ?? []), youtubeId].slice(-200));
+  const v = db.videos('published', 'scheduled').find((x) => x.youtubeId === youtubeId);
+  if (!v) return;
+  v.status = 'discarded';
+  db.saveVideo(v);
+  db.addActivity('hydrogen', `You deleted "${v.title}" from YouTube`, v.id);
 }
 
 export function readLibrary(db: Db, now = Date.now()): LibraryItem[] {

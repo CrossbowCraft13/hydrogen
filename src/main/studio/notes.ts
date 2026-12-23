@@ -9,23 +9,28 @@ export interface StudioNotes {
   encoding: { file: string; seconds: number } | null;
 }
 
-const place = (dir: string) => join(dir, '.hydrogen', 'progress.json');
+const place = (dir: string, part?: string) => join(dir, '.hydrogen', ...(part ? [part] : []), 'progress.json');
 
-export function readNotes(dir: string): StudioNotes {
-  try { return { renders: {}, encoding: null, ...JSON.parse(readFileSync(place(dir), 'utf8')) }; } catch { return { renders: {}, encoding: null }; }
+export function readNotes(dir: string, part?: string): StudioNotes {
+  try { return { renders: {}, encoding: null, ...JSON.parse(readFileSync(place(dir, part), 'utf8')) }; } catch { return { renders: {}, encoding: null }; }
+}
+
+/** The counts of everyone who works on a video, added up. */
+export function readAllNotes(dir: string, parts: string[]): StudioNotes {
+  return parts.map((p) => readNotes(dir, p)).reduce((a, b) => ({ renders: { ...a.renders, ...b.renders }, encoding: a.encoding }), readNotes(dir));
 }
 
 export class Notes {
   readonly now: StudioNotes;
   private saved = 0;
 
-  constructor(private readonly dir: string) { this.now = { ...readNotes(dir), encoding: null }; }
+  constructor(private readonly dir: string, private readonly part?: string) { this.now = { ...readNotes(dir, part), encoding: null }; }
 
   /** Progress is nice to have. Nothing here may ever stop a render. */
   save(force = false) {
     if (!force && Date.now() - this.saved < 1000) return;
     this.saved = Date.now();
-    try { mkdirSync(dirname(place(this.dir)), { recursive: true }); writeFileSync(place(this.dir), JSON.stringify(this.now)); } catch { /* Shown a little later. */ }
+    try { mkdirSync(dirname(place(this.dir, this.part)), { recursive: true }); writeFileSync(place(this.dir, this.part), JSON.stringify(this.now)); } catch { /* Shown a little later. */ }
   }
 
   /** Reads one line of ffmpeg's -progress report. */

@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
 import type { Accent, Metrics, Snapshot, UpdateStatus, Video, VideoProgress } from '../../shared/types';
+import { pointText } from '../../shared/types';
+import { AiSettings } from './Ai';
 import { Backdrop } from './Backdrop';
 import { h, useAction } from './bridge';
 import { ago, count, money, when } from './format';
 import { ConnectYouTube, GoogleKey } from './GoogleKey';
 import { ACCENTS, BACKGROUNDS, GRADIENTS, LANGUAGES, THEMES } from './options';
+import { MessageKinds, MessagesSetup, messagesOn } from './Messages';
 import { Rhythm } from './Rhythm';
 import { Overall, Steps } from './Steps';
 import { Button, Choices, Problem, Row, Sheet, Switch } from './ui';
@@ -49,7 +52,7 @@ export function VideoSheet({ video: v, progress, onClose }: { video: Video & { m
               {m.subscribersGained !== undefined && <div><dt>New subscribers</dt><dd>{count(m.subscribersGained)}</dd></div>}
               {m.revenue !== undefined && <div><dt>Revenue</dt><dd>{money(m.revenue)}</dd></div>}
             </dl>}
-            {v.critique && <><h3>Hermes on the animation: {v.critique.score}/10</h3><ul className="lessons">{v.critique.improvements.map((x, i) => <li key={i}>{x}</li>)}</ul></>}
+            {v.critique && <Rating c={v.critique} />}
             <div className="review-actions">
               {v.youtubeId && <Button kind="main" onClick={() => h.openUrl(v.status === 'published' ? `https://youtu.be/${v.youtubeId}` : `https://studio.youtube.com/video/${v.youtubeId}/edit`)}>{v.status === 'published' ? 'Watch on YouTube' : 'Open in YouTube Studio'}</Button>}
               <Button onClick={() => h.showFiles(v.id)}>Show files</Button>
@@ -60,6 +63,12 @@ export function VideoSheet({ video: v, progress, onClose }: { video: Video & { m
       </div>
     </Sheet>
   );
+}
+
+/** Hermes' honest rating for Claude. Every remark shows what it rests on. */
+function Rating({ c }: { c: NonNullable<Video['critique']> }) {
+  const list = (title: string, points: typeof c.strengths) => points.length > 0 && <><h4>{title}</h4><ul className="lessons">{points.map((x, i) => <li key={i}>{pointText(x)}{typeof x !== 'string' && x.proof && <span className="evidence">{x.proof}</span>}</li>)}</ul></>;
+  return <div className="rating"><h3>Hermes' rating: {c.score}/10</h3><p className="hint">{c.basis === 'results' ? 'From how viewers reacted.' : 'From the finished frames. Rated again when YouTube has numbers.'}</p>{list('Done well', c.strengths)}{list('Not done well', c.improvements)}</div>;
 }
 
 function Swatches({ label, list, value }: { label: string; list: { value: Accent; label: string }[]; value: Accent }) {
@@ -79,6 +88,7 @@ function updateLine(u: UpdateStatus): string {
 
 export function SettingsSheet({ s, onClose }: { s: Snapshot; onClose: () => void }) {
   const claude = useAction();
+  const wake = useAction();
   const yt = useAction();
   const update = useAction();
   const remove = useAction();
@@ -99,12 +109,29 @@ export function SettingsSheet({ s, onClose }: { s: Snapshot; onClose: () => void
       {s.channels.length > 1 && <div className="rows"><Row title="Remove this channel" note={sure ? 'It stops here and is signed out. Nothing on YouTube changes. Connect it again later and Hermes still remembers it.' : undefined}>
         {sure ? <Button kind="danger" busy={remove.busy} onClick={async () => { if (await remove.run(() => h.channelRemove(s.channelId))) onClose(); }}>Remove</Button> : <Button kind="quiet" onClick={() => setSure(true)}>Remove</Button>}
       </Row><Problem text={remove.error} /></div>}
-      <h3>Connections</h3>
-      <div className="rows">
-        <Row title="Claude and Hermes" note={s.claude.signedIn ? `Signed in${s.claude.email ? ` as ${s.claude.email}` : ''}` : 'Signed out'}>
+      <h3>AI</h3>
+      <AiSettings s={s} claude={<>
+        <Row title="Claude plan" note={s.claude.signedIn ? `Signed in${s.claude.email ? ` as ${s.claude.email}` : ''}` : 'Signed out'}>
           {s.claude.signedIn ? <Button kind="quiet" onClick={() => h.link('claude-usage')}>See usage</Button> : <Button kind="main" busy={claude.busy} onClick={() => claude.run(h.claudeSignIn)}>Sign in with Claude</Button>}
         </Row>
         <Problem text={claude.error} />
+      </>} />
+      <h3>Messages</h3>
+      <MessagesSetup s={s} />
+      {messagesOn(s) && <MessageKinds s={s} />}
+      <h3>Power</h3>
+      <div className="rows">
+        <Row title="Sleep when everything is done" note={s.power.problem ?? 'The computer wakes for the next piece of work. It never sleeps while you or another program use it. The power button at the top does the same.'}>
+          <Switch label="Sleep when everything is done" on={s.settings.powerControl} onChange={(powerControl) => set({ powerControl })} />
+        </Row>
+        {s.power.wakeBlocked && <Row title="Windows may not wake up by itself" note="Hydrogen will not put the computer to sleep until this is allowed."><Button busy={wake.busy} onClick={() => wake.run(h.powerAllowWake)}>Allow</Button></Row>}
+        <Problem text={wake.error} />
+        {s.settings.fallback && <Row title="Stay awake for the backup" note={s.settings.backupKeepsAwake ? 'At the limit, the backup works on, with simpler videos.' : 'At the limit, the computer sleeps until the first AI can go on.'}>
+          <Switch label="Stay awake for the backup" on={s.settings.backupKeepsAwake} onChange={(backupKeepsAwake) => set({ backupKeepsAwake })} />
+        </Row>}
+      </div>
+      <h3>Connections</h3>
+      <div className="rows">
         <Row title="YouTube" note={lost ? 'Not connected' : s.youtube.channel?.title}>
           {!lost && <Button kind="quiet" busy={yt.busy} onClick={() => yt.run(h.youtubeDisconnect)}>Disconnect</Button>}
         </Row>
@@ -113,7 +140,6 @@ export function SettingsSheet({ s, onClose }: { s: Snapshot; onClose: () => void
       </div>
       <h3>Studio</h3>
       <div className="rows">
-        <Row title="Animator" note="Opus makes better videos. Sonnet uses less of your Claude plan."><Choices label="Animator" value={s.settings.model} options={[{ value: 'opus', label: 'Opus' }, { value: 'sonnet', label: 'Sonnet' }]} onChange={(model) => set({ model })} /></Row>
         <Row title="Hardware acceleration" note={!s.settings.hardwareAcceleration ? 'Off. Everything runs on the processor. The app window changes after a restart.' : s.hardware ? `Rendering: ${s.hardware.renderer}. Encoding: ${s.hardware.encoderName}.` : 'Checking your graphics card'}>
           <Switch label="Hardware acceleration" on={s.settings.hardwareAcceleration} onChange={(hardwareAcceleration) => set({ hardwareAcceleration })} />
         </Row>

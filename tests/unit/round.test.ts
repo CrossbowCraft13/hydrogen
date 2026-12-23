@@ -73,8 +73,8 @@ describe('nudges', () => {
   it('steer three plans and then end', () => {
     const db = new Db(join(fresh(), 'a.db'));
     const n = db.addNudge('More jellyfish');
-    const input = { settings: db.settings(), strategy: null, videos: [], lessons: [], trends: [], now: 0, rejected: [] };
-    expect(P.planPrompt({ ...input, nudges: ['More jellyfish'] })).toContain('- More jellyfish');
+    const input = { settings: db.settings(), strategy: null, videos: [], lessons: [], trends: [], now: 0, rejected: [], look: null, kept: [] };
+    expect(P.planPrompt({ ...input, nudges: [n] })).toContain('- (for this and the next 2) More jellyfish');
     expect(P.planPrompt({ ...input, nudges: [] })).not.toContain('nudge');
     db.useNudges([n.id], 'v1'); db.useNudges([n.id], 'v2');
     const late = db.addNudge('Shorter titles');
@@ -110,7 +110,7 @@ describe('the live view', () => {
     } } as any, live, 'main');
     await expect(claude.produce({ onActivity: (x: string) => seen.push(x) } as any)).rejects.toThrow('broke');
     expect(seen).toEqual(['Running a.py in Blender', 'Recording narration']);
-    expect(await claude.look('', '', '')).toBe('words');
+    expect(await claude.look('', '')).toBe('words');
     const hermes = watchHermes({ ask: async () => ({ ok: 1 }), writeSoul: () => {} } as any, live, 'main');
     expect(await hermes.ask('Decide the next video and', null as any)).toEqual({ ok: 1 });
     const v = live.view([{ id: 'claude', name: 'Claude', ready: true }, { id: 'blender', name: 'Blender', ready: true }]);
@@ -182,7 +182,7 @@ describe('progress', () => {
     expect(seen.at(-1)).toBeGreaterThan(90);
     expect(db.get('usual:planning')).toBe(30_000);
     v.status = 'published'; db.saveVideo(v);
-    expect(at('learning', 'Hermes is reviewing the animation')).toMatchObject({ videoId: null, steps: [{ id: 'learn' }] });
+    expect(at('learning', 'Hermes is rating the video')).toMatchObject({ videoId: null, steps: [{ id: 'learn' }] });
   });
 
   it('counts frames from Blender\'s log', () => {

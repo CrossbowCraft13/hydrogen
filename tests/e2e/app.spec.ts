@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { real } from '../integration/find';
 import { startGoogle } from '../mocks/google.mjs';
 import { startLlm, textOf } from '../mocks/llm.mjs';
+import { startTelegram } from '../mocks/telegram.mjs';
 
 /*
  * The whole app through its window: setup, a first video, a change, approval, publishing, learning.
@@ -21,24 +22,42 @@ let app: ElectronApplication;
 let page: Page;
 let google: Awaited<ReturnType<typeof startGoogle>>;
 let llm: Awaited<ReturnType<typeof startLlm>>;
+let phone: Awaited<ReturnType<typeof startTelegram>>;
 
-const scene = `import hydrogen_kit as hk
+const HALF = SECONDS / 2;
+const SCENES = [['the-dark', 'The dark'], ['the-reveal', 'The reveal']] as const;
+const scene = (id: string) => `import hydrogen_kit as hk
 hk.setup(seconds=2, scale=1, samples=2, engine='cycles', fps=12)
 hk.world('#04121f', '#0b3a52')
-hk.add('sphere', at=(0, 0, 1), color='#7fe3ff', size=1.1, mat=hk.material('#7fe3ff', glow=1.5))
-hk.title('Glass squid', at=(0, 0, 3))
+squid = hk.add('sphere', at=(0, 0, 1), color='#7fe3ff', size=1.1, mat=hk.material('#7fe3ff', glow=1.5))
+hk.title('${id === 'the-dark' ? 'Glass squid' : 'Hidden'}', at=(0, 0, 3))
 hk.camera(at=(0, -9, 2.4), look=(0, 0, 1.8))
 hk.lights()
-hk.still('still.png', 1)
-hk.music('audio/bed.wav', ${SECONDS}, bpm=80)
+hk.still('scenes/${id}/still.png', 1)
+hk.keep('glass-squid', [squid], 'A glowing glass squid, 2 m wide, seen from the front.')
 `;
-const steps = [
-  { name: 'Write', input: (dir: string) => ({ file_path: join(dir, 'scene.py'), content: scene }) },
-  { name: 'mcp__hydrogen__blender', input: () => ({ script: 'scene.py' }) },
-  { name: 'mcp__hydrogen__narrate', input: () => ({ text: 'Far below the light, a squid made of glass is hiding in plain sight.', out: 'audio/line.wav' }) },
-  { name: 'mcp__hydrogen__ffmpeg', input: () => ({ args: ['-loop', '1', '-framerate', '24', '-i', 'still.png', '-i', 'audio/bed.wav', '-i', 'audio/line.wav', '-filter_complex', `[0]scale=2200:-2,crop=1920:1080:x='(iw-ow)/2+60*sin(t/2)':y='(ih-oh)/2+30*cos(t/3)'[v];[2]adelay=500:all=1,apad[n];[1][n]amix=inputs=2:duration=first[a]`, '-map', '[v]', '-map', '[a]', '-t', String(SECONDS), '-c:v', 'auto', '-c:a', 'aac', 'final.mp4'] }) },
-  { name: 'mcp__hydrogen__ffmpeg', input: () => ({ args: ['-i', 'still.png', '-vf', 'scale=1280:720', 'thumbnail.png'] }) },
-  { name: 'mcp__hydrogen__check_final', input: () => ({}) },
+type Call = { name: string; input: (dir: string) => unknown };
+const write = (file: string, content: string): Call => ({ name: 'Write', input: (dir) => ({ file_path: join(dir, ...file.split('/')), content }) });
+const ffmpeg = (...args: string[]): Call => ({ name: 'mcp__hydrogen__ffmpeg', input: () => ({ args }) });
+const check: Call = { name: 'mcp__hydrogen__check_final', input: () => ({}) };
+/** What each Claude does, by the beginning of its instructions. The last match in a conversation counts. */
+const JOBS: [RegExp, (text: string) => Call[]][] = [
+  [/^You lead a team that makes this/, () => [
+    { name: 'mcp__hydrogen__narrate', input: () => ({ text: 'Far below the light, a squid made of glass is hiding in plain sight.', out: 'audio/line.wav' }) },
+    write('style.py', 'BLUE = "#7fe3ff"\n'),
+    write('plan.json', JSON.stringify({ scenes: SCENES.map(([id, name]) => ({ id, name, seconds: HALF, task: 'The squid glows in the dark and the camera glides past it.' })) })),
+  ]],
+  [/^You are one of several animators/, (text) => {
+    const id = /^scenes\/([\w-]+)\/scene\.mp4:/m.exec(text)![1];
+    return [write(`scenes/${id}/scene.py`, scene(id)), { name: 'mcp__hydrogen__blender', input: () => ({ script: `scenes/${id}/scene.py` }) },
+      ffmpeg('-loop', '1', '-framerate', '24', '-i', `scenes/${id}/still.png`, '-vf', "scale=2200:-2,crop=1920:1080:x='(iw-ow)/2+60*sin(t/2)':y='(ih-oh)/2+30*cos(t/3)'", '-t', String(HALF), '-c:v', 'auto', `scenes/${id}/scene.mp4`)];
+  }],
+  [/# Put the video together/, () => [
+    write('mix.py', `import hydrogen_kit as hk\nhk.music('audio/bed.wav', ${SECONDS}, bpm=80)\n`), { name: 'mcp__hydrogen__blender', input: () => ({ script: 'mix.py' }) },
+    ffmpeg(...SCENES.flatMap(([id]) => ['-i', `scenes/${id}/scene.mp4`]), '-i', 'audio/bed.wav', '-i', 'audio/line.wav', '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v];[3]adelay=500:all=1,apad[n];[2][n]amix=inputs=2:duration=first[a]', '-map', '[v]', '-map', '[a]', '-t', String(SECONDS), '-c:v', 'auto', '-c:a', 'aac', 'final.mp4'),
+    ffmpeg('-i', 'scenes/the-dark/still.png', '-vf', 'scale=1280:720', 'thumbnail.png'), check,
+  ]],
+  [/Now revise it once/, () => [check]], [/asks for this change/, () => [check]],
 ];
 const ideas = ['Glass squid hiding in plain sight', 'Volcano plumbing explained with marbles', 'Desert ants navigating polarised skies', 'Suspension bridges humming secret songs'];
 let planned = 0;
@@ -48,6 +67,7 @@ let checks: string[] = [];
 /** Plays both models. Claude's turn is found by counting its tool results since the last instruction. */
 function model(r: any) {
   const all = textOf(r);
+  if (r.tools?.some((t: any) => t.function?.name === 'answer')) return { tool: { name: 'answer', input: { color: 'blue' } } }; // Hydrogen tries out another AI.
   if (r.tools?.some((t: any) => t.name === 'StructuredOutput')) {
     return { tool: { name: 'StructuredOutput', input: {
       name: 'Midnight Zone', description: 'Short true stories from the deepest water on Earth. New animals every week.', keywords: ['deep sea', 'ocean animals', 'marine biology'],
@@ -62,29 +82,32 @@ function model(r: any) {
     const j = (o: unknown) => ({ text: JSON.stringify(o) });
     if (ask.includes('Decide the next video')) { const title = ideas[planned++ % ideas.length]; return j({ title, format: 'video', hook: 'A light blinks in the dark', premise: `${title}, told as one continuous journey.`, beats: ['The dark', 'The reveal', 'Why it works'], style: 'Deep blue, glowing glass, slow camera', targetSeconds: SECONDS, whyItShouldWork: 'It is a mystery with a clear answer.' }); }
     if (ask.includes('The video is finished')) return j({ title: /Working title: (.*)/.exec(ask)![1], description: 'How an animal made of glass disappears.', tags: ['deep sea', 'squid'], categoryId: '27', realisticSyntheticContent: false });
-    if (ask.includes('Study the results')) return j({ lessons: [{ text: 'Openings with a single light in the dark keep people watching.', evidence: 'One video, weak evidence.' }], retireLessonIds: [], strategy: { postsPerWeek: 4, bestHour: 18, focus: 'Hidden animals.', formatMix: 'Mostly videos' }, tellTheOwner: { title: 'Four videos a week', body: 'The first video held attention well, so the channel moves from three to four posts a week.' } });
-    return j({ score: 6, strengths: ['Strong color'], improvements: ['Move the camera closer for the reveal', 'Add particles so the water has depth'] });
+    if (ask.includes('Study the results')) return j({ lessons: [{ text: 'Openings with a single light in the dark keep people watching.', evidence: 'One video, weak evidence.' }], retireLessonIds: [], strategy: { postsPerWeek: 4, bestHour: 18, focus: 'Hidden animals.', formatMix: 'Mostly videos' }, ratings: [], tellTheOwner: { title: 'Four videos a week', body: 'The first video held attention well, so the channel moves from three to four posts a week.' } });
+    if (ask.includes('Take a quick look at a finished video')) return j({ verdict: 'publish', note: 'Clear and easy to follow.', problems: [] });
+    return j({
+      score: 6, keep: ['glass squid'], look: 'Deep blue water, glowing glass, soft light from above.', didWell: [{ text: 'Strong color', proof: ['F1'] }],
+      didNotDoWell: [{ text: 'Move the camera closer for the reveal', proof: ['F2'] }, { text: 'Add particles so the water has depth', proof: ['X1'] }, { text: 'The voice sounds bored', proof: [] }],
+    });
   }
-  if (all.includes('12 frames of one animated video')) { looked += JSON.stringify(r.messages).includes('"type":"image"') ? 1 : 0; return { text: 'A glowing glass squid in deep blue water. The last six frames look alike.' }; }
+  if (all.includes('12 frames of one animated video')) { looked += JSON.stringify(r.messages).includes('"type":"image"') ? 1 : 0; return { text: 'F1: A glowing glass squid in deep blue water.\nF2: The same squid, far away.\nX1: The last six frames look alike.' }; }
   if (!r.tools?.some((t: any) => t.name === 'Write')) return { text: 'ok' };
-  const results: any[] = [];
+  let calls: Call[] = [];
   let since = 0;
+  let last = '';
   for (const m of r.messages) for (const b of Array.isArray(m.content) ? m.content : [{ type: 'text', text: m.content }]) {
-    if (b.type !== 'tool_result') { /* counted below */ } else {
-      results.push(b);
+    if (b.type === 'tool_result') {
+      last = JSON.stringify(b.content ?? '');
       // A call that failed or was cut off by a restart is made again.
-      if (!b.is_error && !/interrupted/i.test(JSON.stringify(b.content))) since++;
+      if (!b.is_error && !/interrupted/i.test(last)) since++;
+      else if (process.env.HYDROGEN_E2E_LOG) console.log('failed call:', last.slice(0, 400));
     }
-    if (b.type === 'text' && m.role === 'user' && /asks for this change/.test(b.text)) since = 0;
+    const job = b.type === 'text' && m.role === 'user' ? JOBS.findLast(([start]) => start.test(b.text)) : null;
+    if (job) { calls = job[1](b.text); since = 0; }
   }
-  const last = JSON.stringify(results.at(-1)?.content ?? '');
   if (/Passed|Not ready/.test(last)) checks.push(last);
-  const changing = all.includes('asks for this change');
-  if (changing && since === 0) return { tool: { name: 'mcp__hydrogen__check_final', input: {} } };
-  if (changing) return { text: 'Changed.' };
   const dir = /(?:full paths inside this folder: |Primary working directory: |working directory: )([^\n]+)/.exec(all)![1].trim();
-  const s = steps[since];
-  return s ? { tool: { name: s.name, input: s.input(dir) } } : { text: 'The video is finished.' };
+  const c = calls[since];
+  return c ? { tool: { name: c.name, input: c.input(dir) } } : { text: 'Done.' };
 }
 
 const shot = async (name: string) => { if (shots) { mkdirSync(shots, { recursive: true }); await page.waitForTimeout(700); await page.screenshot({ path: join(shots, `${name}.png`) }); } };
@@ -99,7 +122,7 @@ async function launch() {
     ...(process.env as Record<string, string>),
     HYDROGEN_CLAUDE: real.claude!, HYDROGEN_HERMES: real.hermes!, HYDROGEN_BLENDER: real.blender!, HYDROGEN_CRAFT_DIR: process.env.HYDROGEN_CRAFT_DIR ?? dirname(real.filmcraft!),
     HYDROGEN_TEST: JSON.stringify({
-      home, google: google.endpoints, hermesReady: true,
+      home, google: google.endpoints, hermesReady: true, chat: { base_url: `${phone.url}/bot`, base_file_url: `${phone.url}/file/bot` },
       claudeEnv: { ANTHROPIC_BASE_URL: llm.url, ANTHROPIC_API_KEY: 'test-key', CLAUDE_CONFIG_DIR: join(home, 'claude'), DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
     }),
   };
@@ -115,6 +138,7 @@ test.beforeAll(async () => {
   google.state.multi = true;
   google.state.channel = { id: 'UC1', title: 'Untitled', description: '' };
   llm = await startLlm(model);
+  phone = await startTelegram();
   standIn(join(home, 'hermes'));
   await launch();
 });
@@ -123,7 +147,7 @@ function standIn(h: string) {
   mkdirSync(h, { recursive: true });
   for (const [k, v] of [['model.provider', 'custom'], ['model.base_url', `${llm.url}/v1`], ['model.default', 'mock'], ['model.api_key', 'x']]) execFileSync(real.hermes!, ['config', 'set', k, v], { env: { ...process.env, HERMES_HOME: h } });
 }
-test.afterAll(async () => { await app?.close(); google?.close(); llm?.close(); });
+test.afterAll(async () => { await app?.close(); google?.close(); llm?.close(); phone?.close(); });
 
 test('from first start to a channel that runs itself', async () => {
   test.setTimeout(1_000_000);
@@ -137,7 +161,34 @@ test('from first start to a channel that runs itself', async () => {
   });
 
   await test.step('Claude and Hermes', async () => {
-    await page.getByRole('button', { name: /Sign in with Claude|Set up Hermes/ }).click();
+    await expect(page.getByRole('radio', { name: /Your Claude plan, recommended/ })).toBeChecked();
+    await shot('choose-ai');
+    await page.getByRole('radio', { name: /A free AI/ }).click();
+    await next();
+    await expect(page.getByRole('button', { name: 'Get a key' })).toBeVisible();
+    await shot('free-ai');
+    await page.getByRole('radio', { name: 'Ollama' }).click();
+    await page.getByRole('button', { name: 'Check and connect' }).click();
+    await expect(page.getByRole('alert')).toContainText('Ollama is not running');
+    // The real gateway is downloaded, checked and started. Nobody can sign in to DeepAI here, so its answer to a wrong key has to do.
+    await page.getByRole('radio', { name: 'DeepAI' }).click();
+    await expect(page.getByText('It could block your account')).toBeVisible();
+    await shot('deepai');
+    expect(existsSync(join(home, 'deepai'))).toBe(false);
+    await page.getByRole('button', { name: 'Get a key' }).click();
+    await expect(page.getByRole('button', { name: 'Getting it ready' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Get a key' })).toBeVisible({ timeout: 180_000 });
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(existsSync(join(home, 'deepai', 'deepai.db'))).toBe(true);
+    await page.getByLabel('Key').fill('sk-not-a-key');
+    await page.getByRole('button', { name: 'Check and connect' }).click();
+    await expect(page.getByRole('alert')).toContainText('DeepAI Gateway did not accept this key');
+    await page.getByRole('button', { name: 'Back' }).click();
+    await page.getByRole('radio', { name: /Your Claude plan/ }).click();
+    await next();
+    const signIn = page.getByRole('button', { name: /Sign in with Claude|Set up Hermes/ });
+    await expect(signIn.or(page.getByText('Hermes is ready.'))).toBeVisible();
+    if (await signIn.isVisible()) await signIn.click();
     await expect(page.getByText('Hermes is ready.')).toBeVisible({ timeout: 60_000 });
     await next();
     await next(); // Language
@@ -176,6 +227,25 @@ test('from first start to a channel that runs itself', async () => {
     await page.getByRole('radio', { name: 'Videos', exact: true }).click();
     await expect(page.getByText('Short length')).toBeHidden();
     await next();
+  });
+
+  await test.step('messages on the phone', async () => {
+    await shot('messages');
+    await page.getByLabel('Bot token').fill('123:wrong');
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('did not accept the token');
+    await page.getByLabel('Bot token').fill(`123:good-${process.pid}`);
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    const code = page.locator('.pairing strong');
+    await expect(code).toHaveText(/^\d{6}$/, { timeout: 300_000 });
+    await shot('messages-code');
+    phone.say(`/start ${await code.innerText()}`);
+    await expect(page.getByText('Telegram is connected.')).toBeVisible({ timeout: 120_000 });
+    await shot('messages-on');
+    await next();
+  });
+
+  await test.step('start', async () => {
     await shot('ready');
     await page.getByRole('button', { name: /Start Hydrogen|Install and start/ }).click();
     const rest = page.getByRole('button', { name: 'Start without the rest' });
@@ -184,15 +254,17 @@ test('from first start to a channel that runs itself', async () => {
   });
 
   await test.step('the first video is made and waits', async () => {
-    await expect(page.getByRole('heading', { name: /Hermes is choosing|Claude is making/ })).toBeVisible({ timeout: 60_000 });
-    await expect(page.getByRole('heading', { name: 'Claude is making the video' })).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByRole('heading', { name: /Hermes is choosing|Claude is preparing/ })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole('heading', { name: /Claude/ })).toBeVisible({ timeout: 90_000 });
     await expect(page.getByRole('group', { name: /^Idea, Hermes, 100%/ })).toBeVisible();
-    await expect(page.getByRole('group', { name: /^Scenes, Claude, about \d+%/ })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole('heading', { name: '2 Claudes are animating' })).toBeVisible({ timeout: 120_000 });
+    await expect(page.getByRole('group', { name: /^Animation, Claude, .*\d+%/ })).toBeVisible();
     await expect(page.getByRole('progressbar', { name: 'Whole video' })).toBeVisible();
     await shot('making');
     await expect(page.getByText('Finished and waiting for you.')).toBeVisible({ timeout: 300_000 });
     expect(checks.at(-1)).toContain('Passed');
     expect(looked).toBe(1);
+    await expect.poll(() => phone.files.length + phone.sent.filter((x: any) => /is ready/.test(x.text)).length, { timeout: 60_000 }).toBeGreaterThan(0);
     expect(google.state.uploads).toHaveLength(0);
     await shot('waiting');
     await page.getByRole('button', { name: 'Notifications, 1 new' }).click();
@@ -214,7 +286,10 @@ test('from first start to a channel that runs itself', async () => {
   await test.step('a nudge for the next video', async () => {
     await page.getByRole('button', { name: /^Nudge/ }).click();
     await page.getByRole('textbox', { name: 'Nudge the next videos' }).fill('Something with volcanoes');
-    await page.keyboard.press('Enter');
+    await page.getByRole('radio', { name: 'Always' }).click();
+    await expect(page.getByText('Every video from now on, until you remove it.')).toBeVisible();
+    await page.getByRole('radio', { name: '10', exact: true }).click();
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(page.getByText('Waiting for the next plan', { exact: false })).toBeVisible();
     await shot('nudge');
     await page.keyboard.press('Escape');
@@ -236,7 +311,7 @@ test('from first start to a channel that runs itself', async () => {
 
   await test.step('automatic mode keeps going after a restart', async () => {
     await page.getByRole('radio', { name: 'Automatic' }).first().click();
-    await expect(page.getByRole('heading', { name: 'Claude is making the video' })).toBeVisible({ timeout: 120_000 });
+    await expect(page.getByRole('heading', { name: /Claudes? (is|are) / })).toBeVisible({ timeout: 120_000 });
     await app.close();
     await launch();
     await expect(page.getByRole('heading', { name: 'Pick your color' })).toBeHidden();
@@ -245,13 +320,23 @@ test('from first start to a channel that runs itself', async () => {
     expect(google.state.videos.get('vid2').status.privacyStatus).toBe('private');
     const plans = llm.seen.filter((r: any) => textOf(r).includes('Decide the next video'));
     expect(textOf(plans[0])).not.toContain('volcanoes');
-    expect(plans.some((r: any) => textOf(r).includes('- Something with volcanoes'))).toBe(true);
+    expect(plans.some((r: any) => textOf(r).includes('(for this and the next 9) Something with volcanoes'))).toBe(true);
+    expect(plans.some((r: any) => /- glass-squid: A glowing glass squid/.test(textOf(r)) && textOf(r).includes('Deep blue water, glowing glass'))).toBe(true);
+    expect(llm.seen.some((r: any) => textOf(r).includes('kept/glass-squid: A glowing glass squid'))).toBe(true);
+    await expect.poll(() => phone.sent.some((x: any) => /Published "The squid made of glass"/.test(x.text)), { timeout: 60_000 }).toBe(true);
     await page.getByRole('button', { name: /^Nudge/ }).click();
-    await expect(page.getByText('Used for 1 of 3 videos')).toBeVisible();
+    await expect(page.getByText('Used for 1 of 10 videos')).toBeVisible();
     await page.keyboard.press('Escape');
-    expect(llm.seen.some((r: any) => r.api === 'anthropic' && textOf(r).includes('Move the camera closer for the reveal'))).toBe(true);
+    expect(llm.seen.some((r: any) => r.api === 'anthropic' && textOf(r).includes('Move the camera closer for the reveal (Frame 2: The same squid, far away.)'))).toBe(true);
+    expect(llm.seen.some((r: any) => r.api === 'anthropic' && textOf(r).includes('The voice sounds bored'))).toBe(false);
     await expect(page.getByRole('tab', { name: /Views/ })).toBeVisible();
     await shot('dashboard');
+    await page.getByRole('row', { name: /The squid made of glass/ }).getByRole('button').click();
+    await expect(page.getByText('Move the camera closer for the reveal')).toBeVisible();
+    await shot('rating');
+    await page.getByRole('button', { name: 'Close' }).click();
+    phone.say('status');
+    await expect.poll(() => phone.sent.at(-1)?.text ?? '', { timeout: 60_000 }).toContain('The next video is ready');
   });
 
   await test.step('advanced view', async () => {
@@ -279,6 +364,17 @@ test('from first start to a channel that runs itself', async () => {
     await expect(post.getByText('Engagement')).toBeVisible();
     await expect(post.getByRole('img', { name: /Hydrogen score \d+ of 100/ })).toBeVisible();
     await shot('posted');
+    await post.hover();
+    await post.getByRole('button', { name: 'Delete Made by hand' }).click();
+    await expect(page.getByRole('dialog')).toContainText('gone for good');
+    await shot('delete');
+    await page.getByRole('button', { name: 'Keep it' }).click();
+    expect(google.state.deleted).toEqual([]);
+    await post.hover();
+    await post.getByRole('button', { name: 'Delete Made by hand' }).click();
+    await page.getByRole('button', { name: 'Delete for good' }).click();
+    await expect(page.getByText('2 posts')).toBeVisible({ timeout: 20_000 });
+    expect(google.state.deleted).toEqual(['old1']);
     await page.getByRole('radio', { name: 'Shorts' }).click();
     await expect(page.getByText('Nothing of this kind is posted yet.')).toBeVisible();
     await page.getByRole('button', { name: 'Back to the dashboard' }).click();
@@ -307,7 +403,7 @@ test('from first start to a channel that runs itself', async () => {
     const rest = page.getByRole('button', { name: 'Start without the rest' });
     await expect(rest.or(page.getByRole('button', { name: 'Settings' }))).toBeVisible({ timeout: 120_000 });
     if (await rest.isVisible()) await rest.click();
-    await expect(page.getByRole('heading', { name: 'Claude is making the video' })).toBeVisible({ timeout: 120_000 });
+    await expect(page.getByRole('heading', { name: /Claudes? (is|are) / })).toBeVisible({ timeout: 120_000 });
     await shot('second-channel');
     await main().click();
     await expect(page.getByRole('heading', { name: /The next video is ready/ })).toBeVisible();
@@ -332,12 +428,32 @@ test('from first start to a channel that runs itself', async () => {
     await expect(page.getByRole('heading', { name: /The next video is ready/ })).toBeVisible();
   });
 
+  await test.step('approval from the phone', async () => {
+    const before = google.state.uploads.length;
+    phone.say('approve');
+    await expect.poll(() => google.state.uploads.length, { timeout: 120_000 }).toBe(before + 1);
+    await expect.poll(() => phone.sent.some((x: any) => /^Approved\\?\. /.test(x.text)), { timeout: 60_000 }).toBe(true);
+  });
+
   await test.step('settings, dark mode and hardware acceleration', async () => {
     await page.getByRole('button', { name: 'Settings' }).click();
     await expect(page.getByText(/Rendering: .+\. Encoding: .+\./)).toBeVisible({ timeout: 60_000 });
     await page.getByRole('radio', { name: 'Dark' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await shot('settings');
+    await page.getByLabel('Backup', { exact: true }).selectOption({ label: 'DeepAI Gateway, not connected' });
+    await expect(page.getByText('It could block your account')).toBeVisible();
+    await page.getByRole('button', { name: 'Get a key' }).scrollIntoViewIfNeeded();
+    await shot('settings-deepai');
+    await page.getByLabel('Backup', { exact: true }).selectOption({ label: 'Another address, not connected' });
+    await page.getByLabel('Address').fill(llm.url);
+    await page.getByLabel('Key, if it needs one').fill('abc');
+    await page.getByRole('button', { name: 'Check and connect' }).click();
+    await expect(page.getByLabel('Model of Another address')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByLabel('Backup', { exact: true })).toHaveValue('custom');
+    await shot('settings-backup');
+    await page.getByRole('button', { name: 'Disconnect Another address' }).click();
+    await expect(page.getByLabel('Backup', { exact: true })).toHaveValue('');
     await page.getByRole('radio', { name: 'Ocean' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-accent', 'ocean');
     await page.getByRole('radio', { name: /Floating neon/ }).click();

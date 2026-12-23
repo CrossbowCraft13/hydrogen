@@ -26,5 +26,14 @@ export function took(ms: number): string {
   const m = Math.floor(s / 60);
   return m < 60 ? `${m} min ${Math.round(s % 60)} s` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }
+/** Time that is left, rounded the way people say it. */
+export function left(ms: number): string {
+  const m = Math.max(1, Math.round(ms / 60_000));
+  if (m < 10) return `${m} min`;
+  if (m < 60) return `${Math.round(m / 5) * 5} min`;
+  const q = Math.round(m / 15) * 15;
+  const [hours, rest] = [Math.floor(q / 60), q % 60];
+  return m >= 60 * 10 ? `${Math.round(m / 60)} h` : rest ? `${hours} h ${rest} min` : `${hours} h`;
+}
 export const clock = (t: number) => new Date(t).toLocaleTimeString('en-GB');
 export const size = (bytes: number) => bytes >= 1e12 ? `${(bytes / 1e12).toFixed(1)} TB` : `${Math.round(bytes / 1e9)} GB`;

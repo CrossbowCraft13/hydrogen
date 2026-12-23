@@ -1,7 +1,8 @@
-import { copyFileSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import { offers } from '../../src/main/keep';
 import { run } from '../../src/main/proc';
 import { blenderArgs } from '../../src/main/studio/mcp';
 import { probe } from '../../src/main/studio/media';
@@ -45,4 +46,33 @@ it.skipIf(!real.blender || !real.ffmpeg)('every helper works in this Blender', a
   const p = await probe({ ffmpeg: real.ffmpeg!, ffprobe: real.ffprobe! }, join(dir, 'clip.mp4'));
   expect(p.video).toBeTruthy();
   expect(p.seconds).toBeCloseTo(1, 0);
+});
+
+it.skipIf(!real.blender)('what one video keeps, the next one can use', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hydrogen-keep-'));
+  copyFileSync('resources/hydrogen_kit.py', join(dir, 'hydrogen_kit.py'));
+  writeFileSync(join(dir, 'one.py'), `import hydrogen_kit as hk, bpy
+hk.setup(seconds=1, fps=24, engine='cycles', samples=1, scale=.1)
+body = hk.add('cube', at=(0, 0, 1), color='#ff8844')
+head = hk.add('sphere', at=(0, 0, 2.5), color='#66ccff')
+head.parent = body
+hk.key(body, 'rotation_euler', {0: (0, 0, 0), 1: (0, 0, 2)})
+hk.keep('robo-cat', [body], 'A cat robot, 3 m tall, facing -Y.')
+print('KEPT', len(bpy.context.scene.objects))
+`);
+  const go = (f: string) => run(real.blender!, blenderArgs(dir, join(dir, f)), { cwd: dir, env: { ...process.env, HYDROGEN_FORMAT: 'video', HYDROGEN_GPU: '0' }, timeoutMs: 170_000 });
+  const one = await go('one.py');
+  expect(one.stdout, one.stderr.slice(-2000)).toContain('KEPT');
+  expect(offers(dir)).toMatchObject([{ id: 'robo-cat', about: 'A cat robot, 3 m tall, facing -Y.', files: ['about.txt', 'robo-cat.blend'] }]);
+  cpSync(join(dir, 'keep'), join(dir, 'kept'), { recursive: true });
+  writeFileSync(join(dir, 'two.py'), `import hydrogen_kit as hk, bpy
+hk.setup(seconds=1, fps=24, engine='cycles', samples=1, scale=.1)
+a = hk.use('robo-cat', at=(5, 0, 0), size=2)
+b = hk.use('robo-cat', at=(-5, 0, 0))
+bpy.context.view_layer.update()
+body = a.children[0]
+print('USED', len(a.children), len(body.children), [round(x, 1) for x in body.children[0].matrix_world.translation], body.active_material.name, bool(body.animation_data and body.animation_data.action), len(b.children), 'OK')
+`);
+  const two = await go('two.py');
+  expect(two.stdout, two.stderr.slice(-2000)).toMatch(/USED 1 1 \[5\.0, 0\.0, 7\.0\] \S+.* True 1 OK/);
 });

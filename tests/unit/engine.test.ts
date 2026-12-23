@@ -1,11 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { ProduceOptions } from '../../src/main/agents/claude';
 import { LimitError } from '../../src/main/agents/errors';
 import { Db } from '../../src/main/db';
 import { Engine, type EngineDeps } from '../../src/main/engine';
+import { KeptLibrary } from '../../src/main/keep';
+import { Router } from '../../src/main/providers/router';
 import { YouTube, type Tokens } from '../../src/main/youtube';
 import type { Settings } from '../../src/shared/types';
 import { real } from '../integration/find';
@@ -23,8 +26,8 @@ const IDEAS = ['Glass squid lanterns below the twilight ocean', 'Volcano plumbin
 
 beforeAll(() => {
   const ff = (...a: string[]) => execFileSync(real.ffmpeg!, ['-y', '-v', 'error', ...a]);
-  ff('-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=24:d=31', '-f', 'lavfi', '-i', 'sine=f=330:d=31', '-af', 'volume=2', '-preset', 'ultrafast', '-shortest', good);
-  ff('-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=24:d=31', '-preset', 'ultrafast', silent);
+  ff('-f', 'lavfi', '-i', 'gradients=s=1280x720:r=24:d=31:speed=.05', '-f', 'lavfi', '-i', 'sine=f=330:d=31', '-af', 'volume=2', '-preset', 'ultrafast', '-shortest', good);
+  ff('-f', 'lavfi', '-i', 'gradients=s=1280x720:r=24:d=31:speed=.05', '-preset', 'ultrafast', silent);
   ff('-f', 'lavfi', '-i', 'testsrc2=s=1280x720', '-frames:v', '1', thumb);
 });
 
@@ -38,10 +41,20 @@ let hermesFails: Error | null;
 let tellOwner: { title: string; body: string } | null;
 let ideas: string[];
 let lost: { claude: number; youtube: number };
+let team: number;
+let secrets: Map<string, string>;
+let router: Router;
+let inspection: { verdict: 'publish' | 'fix'; note: string; problems: string[] };
+let rating: Record<string, unknown>;
+/** What Claude does instead of making files, for tests about teams and helpers. */
+let works: ((o: ProduceOptions) => Promise<void> | void) | null;
+let looks: string;
+let reviewRatings: unknown[];
 
 function deps(): EngineDeps {
   let tokens: Tokens | null = { access: 'a', refresh: 'r', expires: 9e15 };
   return {
+    router, kept: new KeptLibrary(join(root, 'kept', String(now), db.get<string>('kept-dir') ?? 'a'), db, () => now), team: () => team, cores: 8, keyRefused: () => {},
     db, now: () => now, videosDir: join(root, 'videos'), kit: 'resources/hydrogen_kit.py', region: 'US', channelName: () => 'Deep Things', blocked: () => null, changed: () => {},
     signedOut: () => { lost.claude++; }, youtubeLost: () => { lost.youtube++; },
     youtube: new YouTube({ client: () => ({ id: 'i', secret: 's' }), tokens: () => tokens, save: (t) => { tokens = t; } }, g.endpoints),
@@ -53,13 +66,14 @@ function deps(): EngineDeps {
         if (hermesFails) throw hermesFails;
         if (prompt.startsWith('Decide')) return schema.parse({ title: ideas.shift(), format: 'video', hook: 'A light blinks on', premise: `A story of ${ideas.length} ${Math.random().toString(36)} ${'x'.repeat(12)}`, beats: ['a', 'b'], style: 'dark and glowing', targetSeconds: 50, whyItShouldWork: 'curiosity' });
         if (prompt.startsWith('The video is finished')) { expect(prompt).toContain('A squid in the dark.'); return schema.parse({ title: `${/Working title: (.*)/.exec(prompt)![1]}!`, description: 'All about it.', tags: ['sea'], categoryId: '27', realisticSyntheticContent: false }); }
-        if (prompt.startsWith('Study')) return schema.parse({ lessons: [{ text: `Lesson ${prompts.hermes.length}`, evidence: 'one video' }], retireLessonIds: [], strategy: { postsPerWeek: 7, bestHour: 18, focus: 'Sea', formatMix: 'videos' }, tellTheOwner: tellOwner });
-        return schema.parse({ score: 6, strengths: ['colour'], improvements: ['Light the subject from the side'] });
+        if (prompt.startsWith('Study')) return schema.parse({ lessons: [{ text: `Lesson ${prompts.hermes.length}`, evidence: 'one video' }], retireLessonIds: [], ratings: reviewRatings, strategy: { postsPerWeek: 7, bestHour: 18, focus: 'Sea', formatMix: 'videos' }, tellTheOwner: tellOwner });
+        if (prompt.startsWith('Take a quick look')) return schema.parse(inspection);
+        return schema.parse(rating);
       },
     },
     claude: {
-      look: async (image: string) => { expect(existsSync(image)).toBe(true); return 'A squid in the dark.'; },
-      produce: async (o) => { prompts.claude.push(o.prompt); if (!o.sessionId) o.onSession(`s${prompts.claude.length}`); makes(prompts.claude.length, o.job.dir); },
+      look: async (image: string) => { expect(existsSync(image)).toBe(true); return looks; },
+      produce: async (o) => { prompts.claude.push(o.prompt); if (!o.sessionId) o.onSession(`s${prompts.claude.length}`); if (works) await works(o); else makes(prompts.claude.length, o.job.dir); },
     },
   };
 }
@@ -80,7 +94,20 @@ beforeEach(async () => {
   tellOwner = null;
   ideas = [...IDEAS];
   lost = { claude: 0, youtube: 0 };
+  team = 1;
+  works = null;
+  reviewRatings = [];
+  looks = 'F1: A squid in the dark.\nF2: The squid lights up.\nX1: Frame 5 is empty.';
+  inspection = { verdict: 'publish', note: 'It looks good.', problems: [] };
+  rating = {
+    score: 6, keep: [], look: null, didWell: [{ text: 'Strong colour', proof: ['F2'] }],
+    didNotDoWell: [{ text: 'Light the subject from the side', proof: ['F1', 'X1'] }, { text: 'The music was boring', proof: ['F40'] }, { text: 'The voice was flat', proof: [] }],
+  };
+  secrets = new Map();
+  router = new Router({ settings: () => db.settings(), get: (k) => db.get(k), set: (k, v) => db.set(k, v), secret: (k) => secrets.get(k) ?? null, setSecret: (k, v) => { if (v) secrets.set(k, v); else secrets.delete(k); }, claudeReady: () => true, changed: () => {}, now: () => now });
 });
+/** The first instructions for each video, without revisions and fixes. */
+const briefs = () => prompts.claude.filter((p) => p.startsWith('You are the animator'));
 afterEach(() => { engine.stop(); g.close(); });
 
 describe('automatic mode', () => {
@@ -96,9 +123,13 @@ describe('automatic mode', () => {
     expect(g.state.videos.get('vid2').status).toMatchObject({ privacyStatus: 'private', publishAt: new Date(b.publishAt!).toISOString() });
     expect(g.state.thumbnails).toEqual(['vid1', 'vid2']);
     expect(engine.status()).toMatchObject({ phase: 'idle', until: b.publishAt });
-    // Hermes' note on the first animation reaches Claude with the second brief.
-    expect(prompts.claude[0]).not.toContain('Light the subject from the side');
-    expect(prompts.claude[1]).toContain('Light the subject from the side');
+    // Hermes' note on the first animation reaches Claude with the second brief, with what it rests on.
+    expect(briefs()[0]).not.toContain('Light the subject from the side');
+    expect(briefs()[1]).toContain('Light the subject from the side (Frame 1: A squid in the dark. Seen in the frames: Frame 5 is empty.)');
+    expect(briefs()[1]).toContain('Strong colour');
+    // Remarks without a true fact behind them are gone.
+    expect(a.critique).toMatchObject({ basis: 'frames', strengths: [{ text: 'Strong colour' }], improvements: [{ text: 'Light the subject from the side' }] });
+    expect(briefs()[1]).not.toMatch(/music was boring|voice was flat/);
     expect(existsSync(join(a.dir, 'final.mp4'))).toBe(true);
     expect(existsSync(join(a.dir, 'clip.mov'))).toBe(false);
   });
@@ -150,7 +181,8 @@ describe('manual mode', () => {
     const [v] = db.videos();
     engine.requestChanges(v.id, 'Make the ending faster');
     await idle();
-    expect(prompts.claude[1]).toContain('Make the ending faster');
+    expect(prompts.claude.at(-1)).toContain('Make the ending faster');
+    expect(prompts.claude).toHaveLength(3); // Made, revised once, changed once.
     expect(db.video(v.id)).toMatchObject({ status: 'awaiting_approval', sessionId: 's1', feedback: null });
   });
   it('moves on after a discard', async () => {
@@ -172,6 +204,101 @@ describe('manual mode', () => {
     for (let i = 0; i < 6; i++) { engine.approve(db.videos('awaiting_approval')[0].id); await idle(); await advanceTo(now + DAY); }
     expect(db.notices().filter((n) => n.action?.type === 'set-mode')).toHaveLength(1);
     expect(db.settings().mode).toBe('manual');
+  });
+});
+
+describe('other AIs', () => {
+  const connect = () => { db.set('ai:custom', { url: 'http://127.0.0.1:9', auto: 'model-a', sees: { 'model-a': true } }); };
+  it('lets the backup take over at the limit, and goes back when it resets', async () => {
+    connect();
+    let limited = true;
+    const used: string[] = [];
+    works = (o) => { used.push(o.via.id); if (o.via.id === 'claude' && limited) throw new LimitError(now + 5 * HOUR); make(o.job.dir); };
+    await start({ fallback: 'custom' });
+    expect(used).toEqual(['claude', 'custom', 'custom']); // Tried, then made and revised by the backup.
+    expect(db.videos()[0].status).toBe('awaiting_approval');
+    expect(db.videos()[0].attempts).toBe(0);
+    limited = false;
+    now += 6 * HOUR;
+    engine.discard(db.videos()[0].id);
+    await idle();
+    expect(used.slice(3)).toEqual(['claude', 'claude']);
+  });
+  it('sleeps through a limit instead when the owner wants the power button to come first', async () => {
+    connect();
+    works = (o) => { if (o.via.id === 'claude') throw new LimitError(now + 5 * HOUR); make(o.job.dir); };
+    await start({ fallback: 'custom', powerControl: true, backupKeepsAwake: false });
+    expect(engine.status()).toMatchObject({ phase: 'waiting', until: now + 5 * HOUR });
+    expect(engine.nextWork()).toBe(now + 5 * HOUR);
+  });
+  it('starts a fresh conversation when another AI continues', async () => {
+    connect();
+    const sessions: (string | null)[] = [];
+    let first = true;
+    works = (o) => { sessions.push(o.sessionId); if (first) { first = false; throw new LimitError(now + 5 * HOUR); } make(o.job.dir); };
+    await start({ fallback: 'custom' });
+    expect(sessions).toEqual([null, null, 's2']);
+    expect(prompts.claude[1]).toContain('You were interrupted');
+    expect(prompts.claude[1]).toContain('You are the animator');
+  });
+});
+
+describe('nudges about other channels', () => {
+  it('looks at the channel once and describes it for as long as the nudge lasts', async () => {
+    g.state.known.set('@tinyworlds', ['How ants sleep', 'A castle in a cup', 'Rain, but slow']);
+    db.addNudge('Make it look like @tinyworlds', null);
+    looks = 'A squid in the dark. Soft paper cut-outs in warm light.';
+    await start({ mode: 'auto' });
+    const plans = prompts.hermes.filter((p) => p.startsWith('Decide'));
+    expect(plans).toHaveLength(2);
+    for (const p of plans) { expect(p).toContain('Soft paper cut-outs in warm light. Usual length: 31 seconds.'); expect(p).toContain('(for every video from now on)'); }
+    expect(db.activity(200).filter((a) => a.text.startsWith('Looked at how'))).toHaveLength(1);
+    expect(db.nudges()).toHaveLength(1);
+  });
+  it('goes by the words alone when the channel does not exist', async () => {
+    db.addNudge('Like @nobodyhere please', 1);
+    await start();
+    expect(db.videos()[0].status).toBe('awaiting_approval');
+    expect(db.activity(200).some((a) => a.text.includes('@nobodyhere was not found'))).toBe(true);
+    expect(db.nudges()).toHaveLength(0);
+  });
+});
+
+describe('the revision, the inspection and what is kept', () => {
+  it('is sent back by Hermes once and never again', async () => {
+    inspection = { verdict: 'fix', note: 'The text is cut off.', problems: ['The title at the start is cut off.'] };
+    await start();
+    expect(prompts.claude).toHaveLength(3);
+    expect(prompts.claude[1]).toContain('revise it once');
+    expect(prompts.claude[2]).toContain('The title at the start is cut off.');
+    expect(prompts.hermes.filter((p) => p.startsWith('Take a quick look'))).toHaveLength(1);
+    expect(db.videos()[0].status).toBe('awaiting_approval');
+  });
+  it('brings the good version back when a revision breaks it', async () => {
+    works = (o) => { if (prompts.claude.length === 1) make(o.job.dir); else writeFileSync(join(o.job.dir, 'final.mp4'), 'broken'); };
+    await start();
+    const [v] = db.videos();
+    expect(v.status).toBe('awaiting_approval');
+    expect(statSync(join(v.dir, 'final.mp4')).size).toBe(statSync(good).size);
+    expect(db.activity(200).some((a) => a.text.includes('the version before it is used'))).toBe(true);
+  });
+  it('keeps what Hermes finds good and hands it to the next video, with the look', async () => {
+    works = (o) => { make(o.job.dir); for (const n of ['lantern-squid', 'ugly rock']) { mkdirSync(join(o.job.dir, 'keep', n), { recursive: true }); writeFileSync(join(o.job.dir, 'keep', n, 'x.blend'), n); writeFileSync(join(o.job.dir, 'keep', n, 'about.txt'), `A ${n}, 2 m long.`); } };
+    rating = { ...rating, keep: ['lantern squid', 'something invented'], look: 'Dark water, glowing outlines.' };
+    await start({ mode: 'auto' });
+    const [, b] = db.videos();
+    expect(b.kept).toEqual(['lantern-squid']);
+    expect(prompts.hermes.filter((p) => p.startsWith('Decide'))[1]).toMatch(/Dark water, glowing outlines\.[\s\S]*lantern-squid: A lantern-squid, 2 m long\./);
+    expect(briefs()[1]).toContain('kept/lantern-squid: A lantern-squid, 2 m long. Files: about.txt, x.blend');
+    expect(briefs()[1]).toContain('Dark water, glowing outlines.');
+  });
+  it('rates again when YouTube has numbers, and only by those', async () => {
+    await start({ mode: 'auto' });
+    reviewRatings = [{ video: 1, score: 9, didWell: [{ text: 'People stay to the end', proof: ['V1N2'] }], didNotDoWell: [{ text: 'It should have dogs', proof: ['V7N1'] }] }];
+    await advanceTo(now + 49 * HOUR);
+    const a = db.videos('published')[0];
+    expect(a.critique).toMatchObject({ basis: 'results', score: 9, improvements: [] });
+    expect((a.critique!.strengths[0] as { proof: string }).proof).toMatch(/^YouTube: Viewers watched 47\.5%/);
   });
 });
 

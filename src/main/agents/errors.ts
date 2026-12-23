@@ -1,10 +1,18 @@
 /** The plan's usage limit was reached. Not a failure: work continues when it resets. */
 export class LimitError extends Error {
+  /** Whose limit it is. */
+  route?: string;
   constructor(readonly until: number) { super('The Claude usage limit was reached.'); }
 }
 
 export class SignedOutError extends Error {
+  route?: string;
   constructor() { super('Claude is signed out.'); }
+}
+
+/** Another AI than the owner's Claude plan refused its key. */
+export class KeyError extends Error {
+  constructor(readonly route: string, readonly provider: string) { super(`${provider} no longer accepts the saved key.`); }
 }
 
 const HOUR = 3_600_000;

@@ -5,6 +5,10 @@ export type Accent = 'blue' | 'violet' | 'teal' | 'rose' | 'amber' | 'graphite' 
 export type Background = 'plain' | 'glow' | 'shapes' | 'dots' | 'neon' | 'aurora' | 'orbits' | 'stars';
 export type View = 'simple' | 'advanced';
 
+/** Who answers for Claude Code and Hermes. `claude` is the owner's own Claude plan; the others are listed in main/providers/presets.ts. */
+export type ProviderId = 'claude' | (string & {});
+export type Effort = 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
 export interface Settings {
   onboarded: boolean;
   /** Last wizard step reached, so closing the app mid-setup never loses progress. */
@@ -30,10 +34,29 @@ export interface Settings {
   background: Background;
   showcase: 'newest' | 'viral';
   autoUpdate: boolean;
+  /** Which AI does Claude Code's work. */
+  provider: ProviderId;
+  hermesProvider: ProviderId | 'same';
+  /** Takes over while the first choice is at its limit. */
+  fallback: ProviderId | null;
+  /** The owner's pick per provider. Missing means Hydrogen chooses. */
+  models: Record<string, string>;
+  effort: Effort;
+  /** How many Claudes share one video. null means Hydrogen decides from the computer. */
+  agents: number | null;
+  /** Put the computer to sleep when there is nothing to do, and wake it when there is. */
+  powerControl: boolean;
+  /** Whether the backup AI keeps the computer awake while the first choice is at its limit. */
+  backupKeepsAwake: boolean;
+  tellPower: boolean;
+  tellPosted: boolean;
+  tellNeedsYou: boolean;
+  tellProblems: boolean;
 }
 
 /** Settings of the app itself. All the others belong to one channel. */
-export const APP_SETTINGS = ['accent', 'theme', 'launchAtLogin', 'hardwareAcceleration', 'view', 'background', 'showcase', 'autoUpdate'] as const satisfies readonly (keyof Settings)[];
+export const APP_SETTINGS = ['accent', 'theme', 'launchAtLogin', 'hardwareAcceleration', 'view', 'background', 'showcase', 'autoUpdate',
+  'provider', 'hermesProvider', 'fallback', 'models', 'effort', 'agents', 'powerControl', 'backupKeepsAwake', 'tellPower', 'tellPosted', 'tellNeedsYou', 'tellProblems'] as const satisfies readonly (keyof Settings)[];
 
 export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
@@ -57,6 +80,18 @@ export const DEFAULT_SETTINGS: Settings = {
   background: 'plain',
   showcase: 'newest',
   autoUpdate: true,
+  provider: 'claude',
+  hermesProvider: 'same',
+  fallback: null,
+  models: {},
+  effort: 'auto',
+  agents: null,
+  powerControl: false,
+  backupKeepsAwake: true,
+  tellPower: false,
+  tellPosted: true,
+  tellNeedsYou: true,
+  tellProblems: true,
 };
 
 /**
@@ -87,10 +122,35 @@ export interface Details {
   realisticSyntheticContent: boolean;
 }
 
+/** Something Hermes says about a video, with the frame, measurement or YouTube number it rests on. Ratings from before 1.2 are plain text. */
+export interface Point { text: string; proof: string }
 export interface Critique {
   score: number;
-  strengths: string[];
-  improvements: string[];
+  strengths: (string | Point)[];
+  improvements: (string | Point)[];
+  /** `results` once YouTube's numbers were part of it. */
+  basis?: 'frames' | 'results';
+}
+export const pointText = (p: string | Point) => (typeof p === 'string' ? p : p.text);
+
+/** One piece of a video that one Claude makes on its own. */
+export interface Scene {
+  id: string; name: string; task: string; seconds: number;
+  state: 'waiting' | 'working' | 'done' | 'missing';
+  sessionId: string | null; via: ProviderId | null;
+}
+/** How far the making of a video is. Saved after every step, so a restart picks up here. */
+export interface Making {
+  step: 'plan' | 'scenes' | 'assemble' | 'revise' | 'inspect' | 'done';
+  scenes: Scene[];
+  /** What Hermes said at the inspection, once it happened. */
+  inspection: { verdict: 'publish' | 'fix'; note: string; problems: string[] } | null;
+  /** The current step was already started once. */
+  begun?: boolean;
+  /** Made with the revision and the inspection. Missing for videos begun before 1.2. */
+  team?: boolean;
+  /** The lead has prepared the video. */
+  led?: boolean;
 }
 
 export interface Metrics {
@@ -116,6 +176,11 @@ export interface Video {
   critique: Critique | null;
   dir: string;
   sessionId: string | null;
+  /** Whose conversation `sessionId` is. A conversation cannot move to another AI. */
+  via?: ProviderId;
+  making?: Making;
+  /** Kept models that were handed to Claude for this video. */
+  kept?: string[];
   feedback: string | null;
   youtubeId: string | null;
   uploadUrl: string | null;
@@ -137,6 +202,7 @@ export type NoticeAction =
   | { type: 'set-mode'; label: string; mode: Mode }
   | { type: 'connect-youtube'; label: string }
   | { type: 'connect-claude'; label: string }
+  | { type: 'connect-ai'; label: string }
   | { type: 'resume'; label: string };
 
 export interface Notice {
@@ -165,11 +231,24 @@ export interface EngineStatus {
 }
 
 /** An idea from the owner that steers what Hermes plans next. */
-export interface Nudge { id: string; at: number; text: string; /** Videos planned with it so far. */ videoIds: string[] }
-/** After this many videos a nudge has done its work. */
+export interface Nudge {
+  id: string; at: number; text: string;
+  /** Videos planned with it so far. */
+  videoIds: string[];
+  /** After this many videos it has done its work. null keeps it for the whole channel. */
+  videos?: number | null;
+  /** What another channel that the nudge names looks like, once Hydrogen has looked. */
+  reference?: string;
+}
+/** What a nudge lasts when nothing else is chosen. Nudges from before 1.2 have no number of their own. */
 export const NUDGE_VIDEOS = 3;
+export const NUDGE_LENGTHS: (number | null)[] = [1, 3, 10, 25, null];
+export const nudgeLength = (n: Nudge) => (n.videos === undefined ? NUDGE_VIDEOS : n.videos);
 
-export type StepId = 'idea' | 'scenes' | 'animation' | 'sound' | 'edit' | 'title' | 'approval' | 'upload' | 'learn';
+/** Something Hermes decided is good enough to use again: a character, a set, a prop, a piece of music. */
+export interface Kept { id: string; name: string; about: string; files: string[]; bytes: number; from: string; at: number; uses: number }
+
+export type StepId = 'idea' | 'scenes' | 'animation' | 'sound' | 'edit' | 'revision' | 'inspection' | 'title' | 'approval' | 'upload' | 'learn';
 export interface VideoStep {
   id: StepId; name: string; who: 'hermes' | 'claude' | 'hydrogen' | 'you';
   state: 'waiting' | 'active' | 'done';
@@ -181,7 +260,7 @@ export interface VideoStep {
   log: { at: number; text: string }[];
 }
 /** How far the video in progress is. */
-export interface VideoProgress { videoId: string | null; title: string; percent: number; estimate: boolean; steps: VideoStep[] }
+export interface VideoProgress { videoId: string | null; title: string; percent: number; estimate: boolean; steps: VideoStep[]; /** Milliseconds of work left, once there is something to base it on. */ left: number | null }
 
 export interface ChannelTab { id: string; title: string; avatar: string; onboarded: boolean; phase: EngineStatus['phase']; attention: boolean; percent: number | null }
 
@@ -224,6 +303,37 @@ export interface LibraryItem {
   score: number | null;
 }
 
+/** An AI that can do the work, as the window shows it. */
+export interface ProviderView {
+  id: ProviderId; name: string; note: string;
+  kind: 'subscription' | 'free' | 'local' | 'key' | 'custom';
+  needsKey: boolean; hasKey: boolean; canGetKey: boolean;
+  /** What the owner has to know before choosing it. */
+  warning?: string;
+  /** Only for the custom address and local programs. */
+  url: string | null;
+  ready: boolean;
+  /** The model in use, and the ones to choose from. */
+  model: string | null; models: string[];
+  /** From Hydrogen's own check: can the model see pictures? null before the check. */
+  sees: boolean | null;
+  limitedUntil: number | null;
+}
+
+export type ChatPlatform = 'telegram' | 'discord' | 'slack';
+export interface Messaging { platform: ChatPlatform | null; phase: 'off' | 'starting' | 'pairing' | 'on' | 'error'; /** To send to the bot, so it knows who the owner is. */ code: string | null; to: string | null; /** Opens the bot with the code already filled in, where that is possible. */ link: string | null; message: string }
+
+export interface PowerStatus {
+  /** Why this computer cannot be controlled, or null. */
+  problem: string | null;
+  /** Windows is set to ignore wake-up times. */
+  wakeBlocked: boolean;
+  /** Counting down to sleep. */
+  sleepAt: number | null;
+  /** When the work goes on, if the computer went to sleep now. */
+  wakeAt: number | null;
+}
+
 export type VideoWithMetrics = Video & { metrics: Metrics | null };
 
 export interface Snapshot {
@@ -240,6 +350,14 @@ export interface Snapshot {
   engine: EngineStatus;
   claude: { installed: boolean; signedIn: boolean; email: string | null; plan: string | null; signInUrl: string | null };
   hermes: { installed: boolean };
+  providers: ProviderView[];
+  /** Which AI does the work right now. Differs from the first choice while the backup stands in. */
+  using: { claude: ProviderId | null; hermes: ProviderId | null };
+  messaging: Messaging;
+  power: PowerStatus;
+  kept: Kept[];
+  /** The look every video keeps, as Hermes wrote it down. */
+  style: string | null;
   youtube: { hasClient: boolean; connected: boolean; channel: Channel | null; needsReconnect: boolean };
   tools: ToolStatus[];
   hardware: Hardware | null;

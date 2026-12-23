@@ -60,6 +60,14 @@ export function Switch({ label, on, onChange }: { label: string; on: boolean; on
   return <button type="button" role="switch" className="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}><i /></button>;
 }
 
+/** A list that opens. For choices with too many options to show at once. */
+export function Select({ label, value, options = [], groups = [], disabled, onChange }: {
+  label: string; value: string; options?: { value: string; label: string }[]; groups?: { label: string; options: { value: string; label: string }[] }[]; disabled?: boolean; onChange: (v: string) => void;
+}) {
+  const item = (o: { value: string; label: string }) => <option key={o.value} value={o.value}>{o.label}</option>;
+  return <span className="select"><select aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>{options.map(item)}{groups.map((g) => <optgroup key={g.label} label={g.label}>{g.options.map(item)}</optgroup>)}</select><Icon name="down" /></span>;
+}
+
 export function Problem({ text }: { text: string }) { return text ? <p className="problem" role="alert">{text}</p> : null; }
 
 /** A small panel under a button. Escape and a click outside close it. */
@@ -92,8 +100,9 @@ export function Sheet({ title, onClose, wide, children }: { title: string; onClo
 }
 
 const PATHS = {
-  close: 'M6 6l12 12M18 6L6 18', bell: 'M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16zM10 20.5h4', gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 4.5v5M8 14.5v5',
+  alert: 'M12 4.500l8.500 15h-17zM12 10.500v4M12 17v.200', close: 'M6 6l12 12M18 6L6 18', bell: 'M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16zM10 20.5h4', gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 4.5v5M8 14.5v5',
   play: 'M8 5.5v13l10.5-6.5L8 5.5z', pause: 'M8.5 6v12M15.5 6v12', check: 'M5 12.5l4.5 4.5L19 7.5', back: 'M14.5 6l-6 6 6 6', refresh: 'M19 12a7 7 0 1 1-2-4.9M19 4v4h-4', plus: 'M12 5.5v13M5.500 12h13',
+  power: 'M12 3.500v8.500M7.200 6.600a7.500 7.500 0 1 0 9.600 0', down: 'M7 10l5 5 5-5', trash: 'M5 7h14M10 7V4.500h4V7M7 7l.8 12.500h8.400L17 7M10.500 10.500v5.500M13.500 10.500v5.500',
   grid: 'M4.500 4.500h6v6h-6ZM13.500 4.500h6v6h-6ZM4.500 13.500h6v6h-6ZM13.500 13.500h6v6h-6Z', nudge: 'M4 12h9M10 8l4 4-4 4M18 5.500c2 4 2 9 0 13',
 };
 export function Icon({ name }: { name: keyof typeof PATHS }) {

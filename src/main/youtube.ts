@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { openAsBlob, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, openAsBlob, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Channel, ChannelDay, Details, Metrics } from '../shared/types';
 
 export interface GoogleClient { id: string; secret: string }
@@ -83,6 +85,13 @@ export function cleanDetails(d: Details): Details {
   let description = strip(d.description).trim();
   while (Buffer.byteLength(description) > 4900) description = description.slice(0, -50);
   return { ...d, title: cut(strip(d.title).trim(), 100), description, tags };
+}
+
+/** The channel that a text names, as @handle or as a link, or null. */
+export function channelIn(text: string): string | null {
+  const link = /youtube\.com\/(?:channel\/(UC[\w-]{20,24})|(?:c\/|user\/)?(@?[\w.-]{3,40}))/i.exec(text);
+  if (link) { const name = link[1] ?? link[2]; return link[1] ? name : /^(watch|shorts|playlist|feed|results|channel)$/i.test(name) ? null : `@${name.replace(/^@/, '')}`; }
+  return /(?:^|[\s("'])(@[\w.-]{3,30})/.exec(text)?.[1].replace(/[.-]+$/, '') ?? null;
 }
 
 export class YouTube {
@@ -361,6 +370,35 @@ export class YouTube {
   }
 
   /** What people are watching in this niche lately. Searches have a small daily allowance, so call this sparingly. */
+  /** The newest videos of any channel, with their preview pictures. For learning a look, never for copying content. */
+  async study(who: string): Promise<{ titles: string[]; seconds: number; pictures: string[] } | null> {
+    const c = (await this.get('channels', { part: 'contentDetails', ...(who.startsWith('@') ? { forHandle: who } : { id: who }) })).items?.[0];
+    const list = c?.contentDetails?.relatedPlaylists?.uploads;
+    if (!list) return null;
+    const ids = ((await this.get('playlistItems', { part: 'contentDetails', playlistId: list, maxResults: '12' })).items ?? []).map((i: any) => i.contentDetails.videoId as string);
+    if (!ids.length) return null;
+    const items = ((await this.get('videos', { part: 'snippet,contentDetails', id: ids.join(',') })).items ?? []) as any[];
+    const lengths = items.map((i) => isoSeconds(i.contentDetails.duration)).sort((a, b) => a - b);
+    const dir = mkdtempSync(join(tmpdir(), 'hydrogen-study-'));
+    const pictures: string[] = [];
+    for (const [n, i] of items.entries()) {
+      const url = i.snippet.thumbnails?.high?.url ?? i.snippet.thumbnails?.medium?.url;
+      const r = url ? await fetch(url).catch(() => null) : null;
+      if (!r?.ok) continue;
+      const file = join(dir, `${n}.jpg`);
+      writeFileSync(file, Buffer.from(await r.arrayBuffer()));
+      pictures.push(file);
+    }
+    return pictures.length ? { titles: items.map((i) => String(i.snippet.title).slice(0, 100)), seconds: lengths[Math.floor(lengths.length / 2)] ?? 0, pictures } : null;
+  }
+
+  /** Takes a video off YouTube. There is no way back, so this is only ever called for the owner's own click. */
+  async deleteVideo(id: string): Promise<void> {
+    const r = await this.send(`${this.at.api}/videos?${new URLSearchParams({ id })}`, { method: 'DELETE' });
+    if (r.status === 404) return; // Gone already.
+    if (!r.ok) await this.fail(r);
+  }
+
   async niche(query: string, region: string): Promise<TrendItem[]> {
     const found = await this.get('search', { part: 'id', type: 'video', q: query, order: 'viewCount', maxResults: '25', regionCode: region, publishedAfter: new Date(Date.now() - 45 * 86_400_000).toISOString() });
     const ids = (found.items ?? []).map((i: any) => i.id.videoId).filter(Boolean);
