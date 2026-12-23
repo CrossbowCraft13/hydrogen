@@ -28,7 +28,7 @@ afterAll(() => { m?.stop(); service?.close(); });
 describe.skipIf(!real.hermes)('messages through the real Hermes', () => {
   it('connects with a code, listens only to the owner, and sends words and a picture', async () => {
     await m.connect('telegram', TOKEN, '');
-    await until('the code', () => m.status().phase === 'pairing');
+    await until('the code', () => m.status().phase === 'pairing', 300_000); // Hermes downloads its part for Telegram first.
     service.say('hello?', 7, 'Stranger');
     service.say('000000', 7, 'Stranger');
     expect(m.status().link).toBe(`https://t.me/hydro_bot?start=${m.status().code}`);
@@ -57,7 +57,7 @@ describe.skipIf(!real.hermes)('messages through the real Hermes', () => {
       try { if (statSync(f).size < 5_000_000) text = readFileSync(f, 'latin1'); } catch { /* Hermes removed it meanwhile. */ }
       expect(text.includes(TOKEN), f).toBe(false);
     }
-  }, 400_000);
+  }, 700_000);
 
   it('says when the token is wrong', async () => {
     await expect(m.connect('telegram', '123:wrong', '')).rejects.toThrow('did not accept the token');

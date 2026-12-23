@@ -37,7 +37,7 @@ export function startGoogle(port = 0) {
     if (p === '/revoke') return json({});
     if (!req.headers.authorization?.startsWith('Bearer ')) return error(401, 'authError');
     if (p === '/api/channels' && req.method === 'PUT') { s.branding = JSON.parse(body); s.channel.description = s.branding.brandingSettings.channel.description; return json({}); }
-    if (p === '/api/channels' && (u.searchParams.has('forHandle') || u.searchParams.has('id'))) {
+    if (p === '/api/channels' && (u.searchParams.has('forHandle') || s.known.has(u.searchParams.get('id')))) {
       const who = u.searchParams.get('forHandle') ?? u.searchParams.get('id');
       return json({ items: s.known.has(who) ? [{ id: who, contentDetails: { relatedPlaylists: { uploads: `known:${who}` } } }] : [] });
     }

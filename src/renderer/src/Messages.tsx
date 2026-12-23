@@ -43,7 +43,7 @@ export function MessagesSetup({ s }: { s: Snapshot }) {
       <label className="field"><span>Bot token</span><input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} /></label>
       {on === 'slack' && <label className="field"><span>App token</span><input type="password" autoComplete="off" value={extra} placeholder="xapp-" onChange={(e) => setExtra(e.target.value)} /></label>}
       <div className="connect-actions"><Button type="submit" kind="main" busy={starting} disabled={!token.trim()}>{starting ? 'Connecting' : 'Connect'}</Button><Button kind="quiet" onClick={() => h.messagingHelp(on)}>Open {on === 'telegram' ? 'BotFather' : NAMES[on]}</Button></div>
-      {starting && <p className="hint">The first time takes up to a minute.</p>}
+      {starting && <p className="hint">The first time can take a few minutes.</p>}
       <Problem text={a.error || (m.phase === 'error' ? m.message : '')} />
     </form>
   );

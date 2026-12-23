@@ -181,7 +181,12 @@ if ([Hydrogen.Power]::PowerReadACValueIndex([IntPtr]::Zero, $scheme, [ref]$group
 if (-not [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)) { throw 'The computer did not go to sleep.' }`, 24 * 3_600_000);
     },
     alarm: async (at) => {
-      if (at === null) { await ps(`Unregister-ScheduledTask -TaskName ${quote(TASK)} -Confirm:$false -ErrorAction SilentlyContinue`); return; }
+      if (at === null) { // Without the last line, PowerShell calls it a failure when there was no alarm.
+        await ps(`$t = Get-ScheduledTask -TaskName ${quote(TASK)} -ErrorAction SilentlyContinue
+if ($t) { $t | Unregister-ScheduledTask -Confirm:$false }
+exit 0`);
+        return;
+      }
       // The time is given as seconds since 1970, so neither the language nor the time zone matters.
       await ps(`$when = [DateTimeOffset]::FromUnixTimeSeconds(${Math.ceil(at / 1000)}).LocalDateTime
 $action = New-ScheduledTaskAction -Execute ${quote(exe)} -Argument '--hidden'
