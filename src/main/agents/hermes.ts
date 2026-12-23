@@ -38,11 +38,26 @@ export class Hermes {
     return bin;
   }
 
+  /**
+   * The first command in a new folder makes Hermes download its own parts for it, which takes minutes on a slow computer.
+   * Cut off or failed, the next command starts with parts missing. So it gets the time it needs, and a second try.
+   */
+  private async prepare(bin: string, env: NodeJS.ProcessEnv): Promise<string> {
+    for (let attempt = 0; ; attempt++) {
+      const r = await run(bin, ['plugins', 'list'], { env, timeoutMs: 20 * 60_000 });
+      if (r.code === 0) return r.stdout;
+      const said = `${r.stderr}\n${r.stdout}`.trim();
+      // Hermes tells the reason first. What follows is only what broke because of it.
+      if (attempt >= 1) throw new Error(`Hermes could not get ready: ${(said.split(/\r?\n/).filter((l) => /^hermes:|error/i.test(l)).slice(0, 4).join(' ') || said.slice(-300)).slice(0, 600)}`);
+    }
+  }
+
   /** Gets Hermes ready, with its connection to the owner's Claude plan when that is used. Safe to run again. */
   async configure(claude = true) {
     const bin = this.command();
     const env = this.vars();
-    if (claude && !(await run(bin, ['plugins', 'list'], { env, timeoutMs: 120_000 })).stdout.includes('claude-subscription')) {
+    const plugins = await this.prepare(bin, env);
+    if (claude && !plugins.includes('claude-subscription')) {
       const r = await run(bin, ['plugins', 'install', CLAUDE_PLUGIN], { env, timeoutMs: 5 * 60_000 });
       if (r.code !== 0) throw new Error(`Hermes could not add its Claude connection: ${(r.stderr || r.stdout).trim().slice(-300)}`);
     }

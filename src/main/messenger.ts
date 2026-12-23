@@ -237,7 +237,7 @@ export class Messenger {
     if (!s?.owner || !bin) throw new Error('Nobody is connected.');
     // A title could contain this word, and then Hermes would attach a file.
     const clean = text.replace(/MEDIA:/gi, 'Media ');
-    const r = await run(bin, ['send', '--to', `${s.platform}:${s.owner.chat}`, '--file', '-', '--quiet'], { env: this.env(s), cwd: this.d.home, input: picture ? `${clean}\n\nMEDIA:${picture}` : clean, timeoutMs: 120_000 });
+    const r = await run(bin, ['send', '--to', `${s.platform}:${s.owner.chat}`, '--file', '-', '--quiet'], { env: this.env(s), cwd: this.d.home, input: picture ? `${clean}\n\nMEDIA:${picture}` : clean, timeoutMs: 10 * 60_000 });
     if (r.code !== 0) throw new Error(`The message could not be sent: ${(r.stderr || r.stdout).trim().slice(-200)}`);
   }
 
