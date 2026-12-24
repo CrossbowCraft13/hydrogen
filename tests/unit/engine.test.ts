@@ -49,6 +49,9 @@ let rating: Record<string, unknown>;
 /** What Claude does instead of making files, for tests about teams and helpers. */
 let works: ((o: ProduceOptions) => Promise<void> | void) | null;
 let looks: string;
+let lookFails: Error | null;
+/** What Claude was asked about pictures. */
+let asked: string[];
 let reviewRatings: unknown[];
 
 function deps(): EngineDeps {
@@ -72,7 +75,7 @@ function deps(): EngineDeps {
       },
     },
     claude: {
-      look: async (image: string) => { expect(existsSync(image)).toBe(true); return looks; },
+      look: async (image: string, question: string) => { expect(existsSync(image)).toBe(true); asked.push(question); if (lookFails) throw lookFails; return looks; },
       produce: async (o) => { prompts.claude.push(o.prompt); if (!o.sessionId) o.onSession(`s${prompts.claude.length}`); if (works) await works(o); else makes(prompts.claude.length, o.job.dir); return 'Done.'; },
     },
   };
@@ -96,6 +99,8 @@ beforeEach(async () => {
   lost = { claude: 0, youtube: 0 };
   team = 1;
   works = null;
+  lookFails = null;
+  asked = [];
   reviewRatings = [];
   looks = 'F1: A squid in the dark.\nF2: The squid lights up.\nX1: Frame 5 is empty.';
   inspection = { verdict: 'publish', note: 'It looks good.', problems: [] };
@@ -261,6 +266,74 @@ describe('nudges about other channels', () => {
     expect(db.videos()[0].status).toBe('awaiting_approval');
     expect(db.activity(200).some((a) => a.text.includes('@nobodyhere was not found'))).toBe(true);
     expect(db.nudges()).toHaveLength(0);
+  });
+});
+
+describe('channels to feel like', () => {
+  const add = (id = '@tinyworlds') => { g.state.known.set(id, ['How ants sleep', 'A castle in a cup', 'Rain, but slow']); db.addReference({ id, title: id.slice(1), avatar: '' }); };
+
+  it('looks at one once, and has it guide the plan, Claude, the title and the look', async () => {
+    add();
+    db.set('look', 'Neon on black.');
+    looks = 'F1: Soft paper cut-outs in warm light.\nF2: A squid in the dark.';
+    rating.look = 'Paper in warm light.';
+    await start({ mode: 'auto' });
+    const plans = prompts.hermes.filter((p) => p.startsWith('Decide'));
+    expect(plans).toHaveLength(2);
+    for (const p of plans) { expect(p).toContain('- tinyworlds: F1: Soft paper cut-outs in warm light. F2: A squid in the dark. Usual length: 31 seconds.'); expect(p).toContain('"Rain, but slow", "A castle in a cup"'); }
+    expect(plans[0]).toContain('move it toward them');
+    expect(briefs()[0]).toContain('# The feel the owner wants');
+    expect(briefs()[0]).toContain('Soft paper cut-outs');
+    expect(briefs()[0]).not.toContain('How ants sleep');
+    expect(prompts.hermes.find((p) => p.startsWith('The video is finished'))).toContain('- tinyworlds: "Rain, but slow"');
+    expect(asked.filter((q) => q.startsWith('Each row of this picture'))).toHaveLength(1);
+    expect(db.get('look')).toBe('Paper in warm light.');
+    expect(db.references()[0].problem).toBeUndefined();
+  });
+
+  it('goes by the preview pictures when there are none from inside the videos', async () => {
+    g.state.noFrames = true;
+    add();
+    await start();
+    expect(asked.some((q) => q.startsWith('This picture shows the preview pictures of the most watched'))).toBe(true);
+    expect(db.references()[0].feel?.looks).toContain('squid');
+  });
+
+  it('leaves a video alone that was planned before', async () => {
+    await start();
+    expect(db.videos()[0].status).toBe('awaiting_approval');
+    add();
+    await engine.kick(); // Looked at while the video waits for the owner.
+    expect(db.references()[0].feel).toBeDefined();
+    engine.requestChanges(db.videos()[0].id, 'Faster');
+    await idle();
+    expect(prompts.claude.some((p) => p.includes('The feel the owner wants'))).toBe(false);
+  });
+
+  it('plans without one that cannot be looked at, and tries again later', async () => {
+    db.addReference({ id: 'UCgone', title: 'Gone', avatar: '' });
+    await start();
+    expect(db.videos()[0].status).toBe('awaiting_approval');
+    expect(db.references()[0].problem?.text).toContain('no public videos');
+    expect(prompts.hermes[0]).not.toContain('Gone');
+    const tries = () => db.activity(200).filter((a) => a.text.startsWith('Gone could not')).length;
+    await engine.kick();
+    expect(tries()).toBe(1);
+    await advanceTo(now + 7 * HOUR);
+    expect(tries()).toBe(2);
+  });
+
+  it('waits for the limit to end instead of giving up', async () => {
+    add();
+    lookFails = new LimitError(now + 5 * HOUR);
+    await start();
+    expect(engine.status().phase).toBe('waiting');
+    expect(db.references()[0].problem).toBeUndefined();
+    expect(prompts.hermes).toHaveLength(0);
+    lookFails = null;
+    await advanceTo(now + 5 * HOUR + 60_000);
+    expect(db.references()[0].feel).toBeDefined();
+    expect(prompts.hermes[0]).toContain('tinyworlds');
   });
 });
 

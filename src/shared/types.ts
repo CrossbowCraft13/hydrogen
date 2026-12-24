@@ -206,6 +206,8 @@ export interface Video {
   making?: Making;
   /** Kept models that were handed to Claude for this video. */
   kept?: string[];
+  /** The channels whose feel it was planned with. */
+  references?: string[];
   feedback: string | null;
   youtubeId: string | null;
   uploadUrl: string | null;
@@ -269,6 +271,17 @@ export interface Nudge {
 export const NUDGE_VIDEOS = 3;
 export const NUDGE_LENGTHS: (number | null)[] = [1, 3, 10, 25, null];
 export const nudgeLength = (n: Nudge) => (n.videos === undefined ? NUDGE_VIDEOS : n.videos);
+
+/** Another channel whose feel the owner wants for this one. It counts for every video until it is removed. */
+export interface Reference {
+  /** YouTube's own id of the channel. */
+  id: string; at: number; title: string; avatar: string;
+  /** What Hydrogen learned about it, once it has looked. `looks` is empty when the AI at work cannot see pictures. */
+  feel?: { looks: string; length: string; titles: string[] };
+  /** Why the last look did not work out, and when that was. */
+  problem?: { at: number; text: string };
+}
+export const MAX_REFERENCES = 6;
 
 /** Something Hermes decided is good enough to use again: a character, a set, a prop, a piece of music. */
 export interface Kept { id: string; name: string; about: string; files: string[]; bytes: number; from: string; at: number; uses: number }
@@ -377,6 +390,7 @@ export interface Snapshot {
   extraChannel: boolean;
   channels: ChannelTab[];
   nudges: Nudge[];
+  references: Reference[];
   progress: VideoProgress | null;
   showcase: { newest: VideoWithMetrics | null; viral: VideoWithMetrics | null };
   live: Live;

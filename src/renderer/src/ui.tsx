@@ -104,6 +104,7 @@ const PATHS = {
   play: 'M8 5.5v13l10.5-6.5L8 5.5z', pause: 'M8.5 6v12M15.5 6v12', check: 'M5 12.5l4.5 4.5L19 7.5', back: 'M14.5 6l-6 6 6 6', refresh: 'M19 12a7 7 0 1 1-2-4.9M19 4v4h-4', plus: 'M12 5.5v13M5.500 12h13',
   power: 'M12 3.500v8.500M7.200 6.600a7.500 7.500 0 1 0 9.600 0', down: 'M7 10l5 5 5-5', trash: 'M5 7h14M10 7V4.500h4V7M7 7l.8 12.500h8.400L17 7M10.500 10.500v5.500M13.500 10.500v5.500',
   grid: 'M4.500 4.500h6v6h-6ZM13.500 4.500h6v6h-6ZM4.500 13.500h6v6h-6ZM13.500 13.500h6v6h-6Z', nudge: 'M4 12h9M10 8l4 4-4 4M18 5.500c2 4 2 9 0 13',
+  style: 'M12 4a8 8 0 1 0 0 16c1.500 0 2.100-1.100 1.600-2.300-.6-1.500.4-2.700 2-2.700h1.900A2.500 2.500 0 0 0 20 12.500C20 7.700 16.500 4 12 4zM7.900 12.500v.1M9.700 8.500v.1M14.300 8.500v.1',
 };
 export function Icon({ name }: { name: keyof typeof PATHS }) {
   return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[name]} /></svg>;

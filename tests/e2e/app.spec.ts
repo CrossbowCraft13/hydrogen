@@ -322,6 +322,17 @@ test('from first start to a channel that runs itself', async () => {
     await expect.poll(() => show.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime), { timeout: 20_000 }).toBeGreaterThan(.2);
   });
 
+  await test.step('a channel to feel like', async () => {
+    google.state.known.set('@tinyworlds', ['How ants sleep', 'A castle in a cup', 'Rain, but slow']);
+    await page.getByRole('button', { name: /^Style/ }).click();
+    await page.getByRole('textbox', { name: 'Make my videos feel like these channels' }).fill('https://www.youtube.com/@tinyworlds @nobodyhere');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByRole('alert')).toHaveText('Not found on YouTube: @nobodyhere');
+    await expect(page.getByText('Guides every video from the next plan on')).toBeVisible({ timeout: 60_000 });
+    await shot('style');
+    await page.keyboard.press('Escape');
+  });
+
   await test.step('a nudge for the next video', async () => {
     await page.getByRole('button', { name: /^Nudge/ }).click();
     await page.getByRole('textbox', { name: 'Nudge the next videos' }).fill('Something with volcanoes');

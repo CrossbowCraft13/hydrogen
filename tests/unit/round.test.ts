@@ -73,7 +73,7 @@ describe('nudges', () => {
   it('steer three plans and then end', () => {
     const db = new Db(join(fresh(), 'a.db'));
     const n = db.addNudge('More jellyfish');
-    const input = { settings: db.settings(), strategy: null, videos: [], lessons: [], trends: [], now: 0, rejected: [], look: null, kept: [] };
+    const input = { settings: db.settings(), strategy: null, videos: [], lessons: [], trends: [], now: 0, rejected: [], references: [], look: null, kept: [] };
     expect(P.planPrompt({ ...input, nudges: [n] })).toContain('- (for this and the next 2) More jellyfish');
     expect(P.planPrompt({ ...input, nudges: [] })).not.toContain('nudge');
     db.useNudges([n.id], 'v1'); db.useNudges([n.id], 'v2');

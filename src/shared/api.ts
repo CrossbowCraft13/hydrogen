@@ -43,6 +43,9 @@ export interface Api {
   /** `videos` is how many plans it steers. null is every video from now on. */
   nudge(text: string, videos: number | null): Promise<void>;
   nudgeRemove(id: string): Promise<void>;
+  /** Adds every channel in a pasted text. Returns the parts that are not a channel, or that YouTube does not know. */
+  referenceAdd(text: string): Promise<{ missed: string[] }>;
+  referenceRemove(id: string): Promise<void>;
   system(): Promise<SystemStats>;
   updateCheck(): Promise<void>;
   updateInstall(): Promise<void>;
@@ -68,7 +71,7 @@ export interface Api {
 export const API_NAMES = [
   'state', 'settings', 'claudeSignIn', 'claudeCode', 'claudeCancel', 'googleClient', 'youtubeConnect', 'youtubeCancel', 'youtubeDisconnect', 'youtubeCheck',
   'identityDraft', 'identityPicture', 'identityApply', 'finishOnYouTube', 'installStudio', 'finish', 'mode', 'pause', 'approve', 'change', 'discard', 'noticesRead',
-  'refresh', 'link', 'openUrl', 'showFiles', 'channelAdd', 'channelSelect', 'channelRemove', 'library', 'libraryDelete', 'nudge', 'nudgeRemove', 'system', 'updateCheck', 'updateInstall',
+  'refresh', 'link', 'openUrl', 'showFiles', 'channelAdd', 'channelSelect', 'channelRemove', 'library', 'libraryDelete', 'nudge', 'nudgeRemove', 'referenceAdd', 'referenceRemove', 'system', 'updateCheck', 'updateInstall',
   'providerConnect', 'providerForget', 'providerCheck', 'providerKeyPage', 'agentsSetUp', 'messagingConnect', 'messagingHelp', 'messagingTest', 'messagingDisconnect',
   'powerAllowWake', 'stayAwake', 'keptRemove', 'styleSet',
 ] as const satisfies readonly (keyof Api)[];

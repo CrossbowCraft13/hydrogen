@@ -9,7 +9,8 @@ import { forgetPost, readLibrary, refreshLibrary } from '../../src/main/library'
 import { Messenger, parseCommand, type Inbound, type News, type Saved } from '../../src/main/messenger';
 import { Power, type Abilities, type PowerSystem } from '../../src/main/power';
 import { ProgressMeter } from '../../src/main/progress';
-import { channelIn, YouTube, type Tokens } from '../../src/main/youtube';
+import { addReferences } from '../../src/main/references';
+import { channelIn, channelsIn, usualLength, YouTube, type Tokens } from '../../src/main/youtube';
 import type { EngineStatus, Video, Piece, Role } from '../../src/shared/types';
 import { startGoogle } from '../mocks/google.mjs';
 
@@ -76,6 +77,38 @@ describe('nudges', () => {
       ['Like https://www.youtube.com/@Kurz_gesagt/videos', '@Kurz_gesagt'], ['like @some.one.', '@some.one'], ['https://youtube.com/channel/UCsXVk37bltHxD1rDPwtNM8Q', 'UCsXVk37bltHxD1rDPwtNM8Q'], ['youtube.com/c/Vox', '@Vox'],
       ['https://www.youtube.com/watch?v=abc', null], ['write to me@example.com', null], ['More cats', null],
     ] as const) expect(channelIn(text), text).toBe(want);
+  });
+});
+
+describe('channels to feel like', () => {
+  it('finds every channel in a pasted list and says what is not one', () => {
+    const id = 'UCsXVk37bltHxD1rDPwtNM8Q';
+    expect(channelsIn(`https://www.youtube.com/@Kurz_gesagt/videos, @some.one.\nyoutube.com/channel/${id}?x=1 ${id} (https://m.youtube.com/c/Vox) https://youtube.com/user/old
+      https://www.youtube.com/watch?app=desktop&v=dQw4w9WgXcQ https://youtu.be/abcdefghijk?si=1 https://youtube.com/shorts/ABCDEFGHIJK @%E6%97%A5%E6%9C%AC%E8%AA%9E`)).toEqual({
+      found: ['@Kurz_gesagt', '@some.one', id, '@Vox', 'user:old', 'video:dQw4w9WgXcQ', 'video:abcdefghijk', 'video:ABCDEFGHIJK', '@日本語'], unclear: [],
+    });
+    expect(channelsIn('MrBeast https://vimeo.com/123 https://youtube.com/feed/you me@example.com')).toEqual({ found: [], unclear: ['MrBeast', 'https://vimeo.com/123', 'https://youtube.com/feed/you', 'me@example.com'] });
+  });
+  it('tells the lengths of Shorts and videos apart', () => {
+    expect(usualLength([30, 40, 50])).toBe('40 seconds');
+    expect(usualLength([600, 610, 660, 30])).toBe('30 seconds for its short ones, 10 minutes for the others');
+    expect(usualLength([600, 620, 640, 660, 700, 720, 30])).toBe('11 minutes');
+    expect(usualLength([])).toBe('unknown');
+  });
+  it('adds the ones YouTube knows, once each, up to the limit', async () => {
+    const db = new Db(join(fresh(), 'a.db'));
+    db.set('channel', { id: 'own' });
+    const youtube = { connected: true, find: async (w: string) => (w === '@nobody' ? null : { id: w === '@same' ? '@one' : w.slice(w === '@own' ? 1 : 0), title: w, avatar: '' }) };
+    await expect(addReferences(db, youtube, 'just words')).rejects.toThrow('Paste a link');
+    await expect(addReferences(db, { ...youtube, connected: false }, '@one')).rejects.toThrow('Connect YouTube first');
+    expect(await addReferences(db, youtube, '@one @same @nobody hello')).toEqual({ missed: ['hello', '@nobody'] });
+    expect(db.references().map((r) => r.title)).toEqual(['@one']);
+    await expect(addReferences(db, youtube, '@own')).rejects.toThrow('this channel itself');
+    await expect(addReferences(db, youtube, '@two @three @four @five @six @seven')).rejects.toThrow('6 channels are the most');
+    expect(db.references()).toHaveLength(6);
+    db.removeReference('@one');
+    db.updateReference('@one', { title: 'gone' });
+    expect(db.references()).toHaveLength(5);
   });
 });
 

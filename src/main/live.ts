@@ -139,7 +139,7 @@ const CALLS: Partial<Record<keyof YouTube, [NodeId, string]>> = {
   upload: ['youtube', 'Uploading a video'], setThumbnail: ['youtube', 'Setting the thumbnail'], videoState: ['youtube', 'Checking a scheduled video'],
   channel: ['youtube', 'Reading the channel'], updateChannel: ['youtube', 'Updating the channel'], setBanner: ['youtube', 'Sending the banner'],
   uploads: ['youtube', 'Listing the posted videos'],
-  study: ['youtube', 'Looking at another channel'], deleteVideo: ['youtube', 'Deleting a video'],
+  study: ['youtube', 'Looking at another channel'], feel: ['youtube', 'Looking at another channel'], find: ['youtube', 'Looking for a channel'], deleteVideo: ['youtube', 'Deleting a video'],
   comments: ['youtube', 'Reading comments'], niche: ['youtube', 'Looking at what is popular'],
   videoMetrics: ['analytics', 'Reading video results'], channelDays: ['analytics', 'Reading channel results'], retention: ['analytics', 'Reading where viewers leave'],
 };

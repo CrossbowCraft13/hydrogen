@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import type { z } from 'zod';
-import type { Brief, Details, EngineStatus, Metrics, Mode, Nudge, Point, Settings, Strategy, Video } from '../shared/types';
+import type { Brief, Details, EngineStatus, Metrics, Mode, Nudge, Point, Reference, Settings, Strategy, Video } from '../shared/types';
 import type { Claude } from './agents/claude';
 import { KeyError, LimitError, SignedOutError } from './agents/errors';
 import { frameFacts, measureFacts, numberFacts, proven, type Fact } from './agents/evidence';
@@ -28,7 +28,7 @@ export interface EngineDeps {
   cores: number;
   /** The computer is short of memory. */
   tight?: () => boolean;
-  youtube: Pick<YouTube, 'upload' | 'setThumbnail' | 'videoState' | 'videoMetrics' | 'channelDays' | 'retention' | 'comments' | 'niche' | 'study'>;
+  youtube: Pick<YouTube, 'upload' | 'setThumbnail' | 'videoState' | 'videoMetrics' | 'channelDays' | 'retention' | 'comments' | 'niche' | 'study' | 'feel'>;
   studio: () => Promise<Studio>;
   /** Why work cannot start yet, or null when everything is connected. */
   blocked: () => string | null;
@@ -63,7 +63,7 @@ export class Engine {
     this.maker = new Maker({
       db: d.db, claude: d.claude, router: d.router, studio: d.studio, team: d.team, renders: d.renders, cores: d.cores, tight: d.tight, changed: d.changed,
       ask: (prompt, schema) => this.ask(prompt, schema), frames: (v) => this.frames(v), say: (t) => this.set('producing', t),
-      background: (v) => ({ ...this.remarks(), look: d.db.get<string>('look'), kept: d.kept.list().filter((k) => v.kept?.includes(k.id)) }),
+      background: (v) => ({ ...this.remarks(), references: this.referencesOf(v), look: d.db.get<string>('look'), kept: d.kept.list().filter((k) => v.kept?.includes(k.id)) }),
     });
   }
 
@@ -180,6 +180,7 @@ export class Engine {
       active = db.videos('planned', 'producing', 'describing', 'publishing')[0] ?? null;
       if (active) { await this.advance(active); db.set('failures', 0); return true; }
 
+      if (await this.getFeel()) return true;
       if (db.videos('awaiting_approval').length) { this.set('waiting', 'A video is waiting for your approval'); return false; }
       const next = db.videos('scheduled')[0];
       if (next) { this.set('idle', 'The next video is ready and goes out', next.publishAt); return false; }
@@ -248,10 +249,11 @@ export class Engine {
     const made = db.videos('published', 'scheduled', 'awaiting_approval', 'discarded', 'failed');
     const trends = await this.trends(s);
     const rejected: string[] = [];
+    const references = db.references().filter((r) => r.feel);
     for (let i = 0; i < 3; i++) {
       const nudges = await this.studied(db.nudges());
       const brief: Brief = await this.ask(P.planPrompt({
-        settings: s, strategy: db.strategy(), lessons: db.lessons(), trends, now: this.now(), rejected, nudges, look: db.get<string>('look'), kept: this.d.kept.list(),
+        settings: s, strategy: db.strategy(), lessons: db.lessons(), trends, now: this.now(), rejected, nudges, references, look: db.get<string>('look'), kept: this.d.kept.list(),
         videos: this.withMetrics(db.videos('published', 'scheduled')),
       }), P.BriefSchema);
       if (s.format === 'video' || s.format === 'short') brief.format = s.format;
@@ -262,7 +264,7 @@ export class Engine {
       const v: Video = {
         id, status: 'planned', format: brief.format, title: brief.title, brief, details: null, critique: null, dir: join(this.d.videosDir, id),
         sessionId: null, feedback: null, youtubeId: null, uploadUrl: null, publishAt: null, publishedAt: null, reviewed: [], attempts: 0, error: null,
-        createdAt: this.now(), updatedAt: this.now(), making: { step: 'plan', pieces: [], inspection: null },
+        createdAt: this.now(), updatedAt: this.now(), making: { step: 'plan', pieces: [], inspection: null }, references: references.map((r) => r.id),
       };
       db.saveVideo(v);
       db.useNudges(nudges.map((n) => n.id), id);
@@ -283,12 +285,7 @@ export class Engine {
       try {
         const c = await this.d.youtube.study(who);
         if (!c) { db.describeNudge(n.id, ''); db.addActivity('hydrogen', `${who} was not found on YouTube, so Hermes only has your words`); continue; }
-        const { media } = await this.d.studio();
-        const sheet = join(this.d.videosDir, `study-${n.id}.jpg`);
-        mkdirSync(this.d.videosDir, { recursive: true });
-        try { await tile(media, c.pictures, sheet); } finally { rmSync(dirname(c.pictures[0]), { recursive: true, force: true }); }
-        const looks = (await this.d.claude.look(sheet, P.STUDY, via, this.abort?.signal)).slice(0, 2000);
-        rmSync(sheet, { force: true });
+        const looks = await this.describePictures(c.pictures, n.id, P.STUDY, via);
         db.describeNudge(n.id, `${looks} Usual length: ${c.seconds} seconds. Its newest titles: ${c.titles.map((t) => `"${t}"`).join(', ')}`);
         db.addActivity('claude', `Looked at how ${who} makes its videos`);
       } catch (e) {
@@ -300,6 +297,52 @@ export class Engine {
     }
     this.set('planning', 'Hermes is choosing the next video');
     return db.nudges();
+  }
+
+  /** Has Claude describe pictures from another channel, side by side on one sheet. The pictures are deleted. */
+  private async describePictures(pictures: string[], name: string, question: string, via: Route): Promise<string> {
+    const sheet = join(this.d.videosDir, `study-${name}.jpg`);
+    try {
+      const { media } = await this.d.studio();
+      mkdirSync(this.d.videosDir, { recursive: true });
+      await tile(media, pictures, sheet);
+      return (await this.d.claude.look(sheet, question, via, this.abort?.signal)).slice(0, 2500);
+    } finally {
+      rmSync(dirname(pictures[0]), { recursive: true, force: true });
+      rmSync(sheet, { force: true });
+    }
+  }
+
+  /** The channels whose feel a video was planned with. One that was added later waits for the next video. */
+  private referencesOf(v: Video): Reference[] { return this.d.db.references().filter((r) => r.feel && v.references?.includes(r.id)); }
+
+  /** Looks at one channel that the owner wants this one to feel like. False when there is none left to look at. */
+  private async getFeel(): Promise<boolean> {
+    const { db, router } = this.d;
+    const via = router.pick('claude');
+    if (!via) return false;
+    // One that was read without pictures is looked at again once an AI that can see is at work.
+    const r = db.references().find((x) => (!x.feel || (!x.feel.looks && via.sees)) && (!x.problem || this.now() - x.problem.at > 6 * HOUR));
+    if (!r) return false;
+    this.set('learning', `Getting a feel for ${r.title}`);
+    try {
+      const c = await this.d.youtube.feel(r.id);
+      if (!c) throw new Error('It has no public videos.');
+      const see = via.sees && c.pictures.length > 0;
+      if (via.sees && !see) throw new Error('Its pictures could not be loaded.');
+      if (!see && c.pictures[0]) rmSync(dirname(c.pictures[0]), { recursive: true, force: true });
+      const looks = see ? await this.describePictures(c.pictures, r.id, P.feelQuestion(c.inside), via) : '';
+      db.updateReference(r.id, { feel: { looks, length: c.length, titles: c.titles }, problem: undefined });
+      db.addActivity('claude', `Got a feel for ${r.title}`);
+    } catch (e) {
+      if (this.abort?.signal.aborted || e instanceof ReconnectError) throw e;
+      const why = router.explain(via, e as Error);
+      if (why instanceof LimitError || why instanceof SignedOutError || why instanceof KeyError) throw why;
+      db.updateReference(r.id, { problem: { at: this.now(), text: (e as Error).message } });
+      db.addActivity('hydrogen', `${r.title} could not be looked at: ${(e as Error).message}`);
+    }
+    this.d.changed();
+    return true;
   }
 
   private async trends(s: Settings): Promise<TrendItem[]> {
@@ -350,7 +393,7 @@ export class Engine {
     const frames = await this.frames(v);
     const notesFile = join(v.dir, 'notes.md');
     const notes = existsSync(notesFile) ? readFileSync(notesFile, 'utf8').slice(0, 4000) : '';
-    v.details = await this.ask(P.detailsPrompt(v, db.lessons(), s, notes, frames || 'Nobody could look at it. Go by the notes, and only name what they say.'), P.DetailsSchema);
+    v.details = await this.ask(P.detailsPrompt(v, db.lessons(), s, notes, frames || 'Nobody could look at it. Go by the notes, and only name what they say.', this.referencesOf(v)), P.DetailsSchema);
     v.title = v.details.title;
     db.addActivity('hermes', `Titled it "${v.title}"`, v.id);
     // The mode is read again: the owner may have switched while this was running.
@@ -476,11 +519,12 @@ export class Engine {
       const facts = [...frameFacts(await this.frames(v)), ...measureFacts(measuresOf(v.dir))];
       const offered = offers(v.dir);
       const look = db.get<string>('look');
+      const references = this.referencesOf(v);
       if (!facts.length) { db.set(`critique:${v.id}`, 2); this.tidy(v); return true; }
-      const r = await this.ask(P.ratePrompt(v, facts, offered, look), P.RatingSchema);
+      const r = await this.ask(P.ratePrompt(v, facts, offered, look, references), P.RatingSchema);
       this.rate(v, r, facts, 'frames');
-      // The owner's nudge can change the look later. A single video that turned out differently cannot.
-      if (r.look && (!look || db.nudges().length)) { db.set('look', r.look.slice(0, 1500)); db.addActivity('hermes', look ? 'Changed the channel\'s look' : 'Wrote down the channel\'s look', v.id); }
+      // The owner's nudge or chosen channels can change the look later. A single video that turned out differently cannot.
+      if (r.look && (!look || db.nudges().length || references.length)) { db.set('look', r.look.slice(0, 1500)); db.addActivity('hermes', look ? 'Changed the channel\'s look' : 'Wrote down the channel\'s look', v.id); }
       const names = new Set(offered.map((o) => o.name));
       const kept = this.d.kept.take(v.dir, r.keep.filter((n) => names.has(n)), v.id);
       if (kept.length) db.addActivity('hermes', `Keeps for later videos: ${kept.map((k) => k.name).join(', ')}`, v.id);

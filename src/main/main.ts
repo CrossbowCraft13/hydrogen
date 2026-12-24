@@ -22,6 +22,7 @@ import { ProgressMeter } from './progress';
 import { preset } from './providers/presets';
 import { Gateway } from './providers/gateway';
 import { Router } from './providers/router';
+import { addReferences } from './references';
 import { FIRST, Registry } from './registry';
 import { findHardware } from './studio/hardware';
 import { isTight } from './studio/room';
@@ -344,6 +345,7 @@ function snapshot(): Snapshot {
       return { id: s.id, title: c?.title ?? 'New channel', avatar: c?.avatar ?? '', onboarded: s.db.settings().onboarded, phase: s.engine.status().phase, attention: s.db.notices(20).some((n) => !n.read && n.kind !== 'info'), percent: working(s) ? progress.get(s)?.percent ?? null : null };
     }),
     nudges: db.nudges(),
+    references: db.references(),
     progress: progress.get(at) ?? null,
     showcase: showcase(db, all),
     live: live.view(nodes()),
@@ -610,6 +612,11 @@ const api: Api = {
     changed();
   },
   nudgeRemove: async (id) => { active().db.removeNudge(id); changed(); },
+  referenceAdd: async (text) => {
+    const s = active();
+    try { return await addReferences(s.db, s.youtube, String(text).slice(0, 2000)); } finally { changed(); void s.engine.kick(); }
+  },
+  referenceRemove: async (id) => { active().db.removeReference(id); changed(); },
 
   system: async () => {
     const now = cpus().reduce((a, c) => { const t = c.times; return { idle: a.idle + t.idle, all: a.all + t.user + t.nice + t.sys + t.irq + t.idle }; }, { idle: 0, all: 0 });

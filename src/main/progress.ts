@@ -189,7 +189,7 @@ export class ProgressMeter {
     if (this.seen && this.seen !== v?.id) { const past = this.db.video(this.seen); if (past) this.eta.follow(past, this.spent.get(past.id) ?? 0); }
     this.seen = v?.id ?? null;
     if (e.phase === 'learning') {
-      const text = /rating/.test(e.text) ? 'Rating the video' : 'Studying the results';
+      const text = /rating/.test(e.text) ? 'Rating the video' : /^Getting a feel/.test(e.text) ? 'Studying another channel' : 'Studying the results';
       const percent = Math.round(this.timed(90_000));
       return { videoId: null, title: text, percent, estimate: true, left: null, spent: null, running: false, known: 0, tools: [], crew: [], steps: [{ id: 'learn', name: 'Learn', who: 'hermes', state: 'active', percent, estimate: true, detail: text, log: [] }] };
     }
