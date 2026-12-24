@@ -4,6 +4,8 @@ import { createServer } from 'node:http';
 export function startTelegram(port = 0) {
   const sent = [];
   const files = [];
+  /** Chats that were shown that an answer is coming. */
+  const typing = [];
   const queue = [];
   const waiting = [];
   let next = 1;
@@ -24,10 +26,11 @@ export function startTelegram(port = 0) {
       waiting.push(() => { clearTimeout(t); give(); });
       return;
     }
+    if (method === 'sendChatAction') { typing.push(String(p.chat_id ?? new URL(req.url, 'http://x').searchParams.get('chat_id'))); return ok(true); }
     if (/^send(Photo|Document)$/.test(method)) { files.push({ method, body: b }); return ok({ message_id: 900 + files.length, date: 1, chat: { id: 42, type: 'private' } }); }
-    if (method === 'sendMessage') { sent.push(p); return ok({ message_id: 100 + sent.length, date: 1, chat: { id: Number(p.chat_id), type: 'private' }, text: p.text }); }
+    if (method === 'sendMessage') { if (p.parse_mode === 'MarkdownV2') p.text = p.text.replace(/\\([^\w\s])/g, '$1'); /* As the owner reads it. */ sent.push(p); return ok({ message_id: 100 + sent.length, date: 1, chat: { id: Number(p.chat_id), type: 'private' }, text: p.text }); }
     ok(true);
   });
   const say = (text, user = 42, name = 'Sam') => { queue.push({ update_id: next, message: { message_id: next++, date: Math.floor(Date.now() / 1000), chat: { id: user, type: 'private', first_name: name }, from: { id: user, is_bot: false, first_name: name }, text } }); waiting.splice(0).forEach((f) => f()); };
-  return new Promise((r) => s.listen(port, '127.0.0.1', () => r({ url: `http://127.0.0.1:${s.address().port}`, sent, files, say, close: () => { s.closeAllConnections(); s.close(); } })));
+  return new Promise((r) => s.listen(port, '127.0.0.1', () => r({ url: `http://127.0.0.1:${s.address().port}`, sent, files, typing, say, close: () => { s.closeAllConnections(); s.close(); } })));
 }

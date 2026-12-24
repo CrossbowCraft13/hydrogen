@@ -101,6 +101,12 @@ function model(r: any) {
     const j = (o: unknown) => ({ text: JSON.stringify(o) });
     if (ask.includes('Decide the next video')) { const title = ideas[planned++ % ideas.length]; return j({ title, format: 'video', hook: 'A light blinks in the dark', premise: `${title}, told as one continuous journey.`, beats: ['The dark', 'The reveal', 'Why it works'], style: 'Deep blue, glowing glass, slow camera', targetSeconds: SECONDS, whyItShouldWork: 'It is a mystery with a clear answer.' }); }
     if (ask.includes('The video is finished')) return j({ title: /Working title: (.*)/.exec(ask)![1], description: 'How an animal made of glass disappears.', tags: ['deep sea', 'squid'], categoryId: '27', realisticSyntheticContent: false });
+    if (ask.includes('The owner writes to you')) {
+      const squid = /(V\d+) \[video\] "[^"]*glass[^"]*"/i.exec(ask)?.[1];
+      if (/\nCall it The squid in the window and go ahead with it\n/.test(ask)) return j({ reply: 'That is a stronger title.', actions: [{ do: 'edit', video: squid, title: 'The squid in the window' }, { do: 'approve', video: squid }] });
+      if (/\nWhat is it about\?\n/.test(ask) && ask.includes('told as one continuous journey')) return j({ reply: 'It follows a squid that hides by being see-through.' });
+      return j({ reply: 'I do not know.' });
+    }
     if (ask.includes('Study the results')) return j({ lessons: [{ text: 'Openings with a single light in the dark keep people watching.', evidence: 'One video, weak evidence.' }], retireLessonIds: [], strategy: { postsPerWeek: 3, bestHour: new Date(Date.now() + 8 * 3_600_000).getHours(), focus: 'Hidden animals.', formatMix: 'Mostly videos' }, ratings: [], tellTheOwner: { title: 'Three videos a week', body: 'The first video held attention well, so the channel moves from two to three posts a week.' } });
     if (ask.includes('Take a quick look at a finished video')) return j({ verdict: 'publish', note: 'Clear and easy to follow.', problems: [] });
     return j({
@@ -321,6 +327,18 @@ test('from first start to a channel that runs itself', async () => {
     await page.getByRole('button', { name: 'Close' }).click();
     const show = page.getByRole('complementary', { name: 'Showcase' });
     await expect.poll(() => show.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime), { timeout: 20_000 }).toBeGreaterThan(.2);
+  });
+
+  await test.step('a conversation with Hermes on the phone', async () => {
+    const answer = (what: RegExp) => expect.poll(() => phone.sent.some((x: any) => what.test(x.text)), { timeout: 120_000 }).toBe(true);
+    phone.say('What is it about?');
+    await answer(/^It follows a squid that hides by being see-through\.$/);
+    phone.say('Call it The squid in the window and go ahead with it');
+    await answer(/New title: "The squid in the window"\.\s+Reply "yes" to publish "/);
+    phone.say('no');
+    await answer(/nothing was changed/);
+    await expect(page.getByText('The squid in the window').first()).toBeVisible();
+    expect(google.state.uploads).toHaveLength(0);
   });
 
   await test.step('a nudge for the next video', async () => {

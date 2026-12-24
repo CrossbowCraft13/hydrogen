@@ -226,11 +226,14 @@ describe('the power button', () => {
 describe('messages from the owner', () => {
   it('understands clear answers and guesses at nothing', () => {
     expect(parseCommand('Approve')).toEqual({ type: 'approve', n: null });
-    expect(parseCommand('yes 2')).toEqual({ type: 'approve', n: 2 });
+    expect(parseCommand('approve 2')).toEqual({ type: 'approve', n: 2 });
+    // A yes in the middle of a conversation can mean anything. It only publishes when that was the question.
+    expect(parseCommand('yes')).toBeNull();
+    expect(parseCommand('yes 2', true)).toEqual({ type: 'approve', n: 2 });
     expect(parseCommand('change 2: make it faster\nplease')).toEqual({ type: 'change', n: 2, text: 'make it faster\nplease' });
     expect(parseCommand('Change: 3 cats instead')).toEqual({ type: 'change', n: null, text: '3 cats instead' });
     expect(parseCommand('/status')).toEqual({ type: 'status' });
-    for (const t of ['yes but not today', 'I do not approve', 'discard the intro', 'no', '']) expect(parseCommand(t), t).toBeNull();
+    for (const t of ['yes but not today', 'I do not approve', 'discard the intro', 'change the rhythm to daily', 'no', '']) expect(parseCommand(t), t).toBeNull();
   });
 
   it('are only taken from the one who knew the code', async () => {

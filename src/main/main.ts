@@ -5,17 +5,19 @@ import { cpus, freemem, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { Api, Link } from '../shared/api';
-import { APP_SETTINGS, DEFAULT_SETTINGS, NUDGE_LENGTHS, type Channel, type Hardware, type NodeId, Role, type NoticeAction, type Settings, type Snapshot, type Video, type VideoWithMetrics } from '../shared/types';
+import { APP_SETTINGS, DEFAULT_SETTINGS, type Channel, type Hardware, type NodeId, Role, type NoticeAction, type Settings, type Snapshot, type Video, type VideoWithMetrics } from '../shared/types';
 import { Claude, type ClaudeAccount } from './agents/claude';
 import { Hermes } from './agents/hermes';
 import { identityPrompt, IdentitySchema } from './agents/prompts';
+import { clock, type Said } from './agents/talk';
+import { Chat } from './chat';
 import { Db } from './db';
 import { Engine } from './engine';
 import { KeptLibrary } from './keep';
 import { forgetPost, readLibrary, refreshLibrary } from './library';
 import { crewNode, LiveLog, watchClaude, watchHermes, watchYouTube } from './live';
 import { renderRoom, teamSize } from './maker';
-import { CHAT_HELP, CHAT_NAMES, Messenger, parseCommand, type News, type Saved as SavedChat } from './messenger';
+import { CHAT_HELP, CHAT_NAMES, Messenger, type News, type Saved as SavedChat } from './messenger';
 import { Power, windowsPower } from './power';
 import { killAll, running } from './proc';
 import { ProgressMeter } from './progress';
@@ -240,22 +242,31 @@ function bringBack(s: Slot): boolean {
 
 const messenger = new Messenger({
   hermes: tools.hermes, home: join(root, 'messages'), load: () => unseal<SavedChat>(appDb, 'chat'), save: (v) => seal(appDb, 'chat', v), outbox: { get: () => appDb.get<News[]>('outbox') ?? [], set: (n) => appDb.set('outbox', n) }, changed: () => changed(), config: test?.chat,
-  heard: async (text) => {
-    const waiting = slots.flatMap((s) => s.db.videos('awaiting_approval').map((v) => ({ s, v })));
-    const name = (s: Slot) => s.db.get<Channel>('channel')?.title ?? 'New channel';
-    const c = parseCommand(text);
-    if (!c || c.type === 'help') return `You can write:\nstatus\npause or resume\n${waiting.length ? 'approve\nchange: what should be different\ndiscard\n' : ''}When several videos wait, add their number, such as "approve 2".`;
-    if (c.type === 'status') return slots.map((s) => { const e = s.engine.status(); const p = s.meter.read(e, s.db.settings().mode); return `${name(s)}: ${e.text}${e.until ? ` at ${clockTime(e.until)}` : ''}${p && working(s) ? `. ${p.title}, about ${p.percent}%` : ''}`; }).join('\n');
-    if (c.type === 'pause' || c.type === 'resume') { for (const s of slots) if (s.db.settings().onboarded) s.engine.pause(c.type === 'pause'); return c.type === 'pause' ? 'Paused.' : 'Working again.'; }
-    if (!('n' in c)) return null;
-    if (!waiting.length) return 'No video is waiting for you.';
-    if (waiting.length > 1 && c.n === null) return `Several videos wait. Add the number:\n${waiting.map((w, i) => `${i + 1}. ${w.v.title}`).join('\n')}`;
-    const w = waiting[(c.n ?? 1) - 1];
-    if (!w) return 'There is no video with that number.';
-    if (c.type === 'change') { w.s.engine.requestChanges(w.v.id, c.text); return `Claude makes that change to "${w.v.title}".`; }
-    if (c.type === 'approve') { w.s.engine.approve(w.v.id); return `Approved. "${w.v.title}" goes to YouTube.`; }
-    w.s.engine.discard(w.v.id);
-    return `Discarded "${w.v.title}".`;
+  heard: (text) => chat.hear(text),
+});
+const chat = new Chat({
+  channels: () => slots.filter((s) => s.db.settings().onboarded).map((s) => ({
+    id: s.id, name: s.db.get<Channel>('channel')?.title ?? 'New channel', db: s.db, engine: s.engine, hermes: watchHermes(s.hermes, live, s.id),
+    ready: Boolean(tools.hermes() && s.db.get('hermesReady')), progress: () => s.meter.read(s.engine.status(), s.db.settings().mode), kept: () => s.kept.list(),
+  })),
+  open: () => registry.active(), router, history: { get: () => appDb.get<Said[]>('talk') ?? [], set: (h) => appDb.set('talk', h) },
+  settings: () => appDb.settings(), setApp: (patch) => api.settings(patch), send: (text, picture) => messenger.send(text, picture), typing: () => messenger.typing(), checkPlan: () => checkPlan(false), resumed: () => void planRefreshed(),
+  app: () => {
+    const u = updater.status();
+    const p = power.status();
+    const a = appDb.settings();
+    const disk = statfsSync(root);
+    const gb = (n: number) => `${(n / 1024 ** 3).toFixed(0)} GB`;
+    const ai = (who: 'claude' | 'hermes') => router.pick(who)?.name ?? 'nobody right now, everyone is at their limit or not connected';
+    const limits = router.views().filter((v) => v.limitedUntil).map((v) => `${v.name} is at its usage limit until ${clock(v.limitedUntil!)}.`);
+    const missing = tools.statuses().filter((t) => t.state !== 'ready').map((t) => `${t.name} (${t.state})`);
+    return [
+      `Hydrogen ${u.version}. ${u.phase === 'ready' ? `Version ${u.next} is downloaded and installs when nothing is being made.` : u.phase === 'downloading' ? `Version ${u.next} is being downloaded.` : 'No newer version is waiting.'}`,
+      `The videos are made with ${ai('claude')}. You think with ${ai('hermes')}.${a.fallback ? ` The backup is ${preset(a.fallback)?.name ?? 'the Claude plan'}.` : ' There is no backup AI.'}`,
+      ...limits, ...(router.missing() ? [`${router.missing()}.`] : []), ...(missing.length ? [`Programs that are not ready: ${missing.join(', ')}.`] : []),
+      `The computer has ${cpus().length} processor threads and ${gb(totalmem())} of memory, ${gb(freemem())} free. ${gb(disk.bavail * disk.bsize)} of disk space are free. ${hardware ? `Rendering on ${hardware.renderer}, encoding with ${hardware.encoderName}.` : ''}`,
+      ...(a.powerControl ? [p.problem ?? `Power control is on.${p.wakeAt ? ` If the computer slept now, it would wake ${clock(p.wakeAt)}.` : ''}`] : []),
+    ];
   },
 });
 const clockTime = (at: number) => new Date(at).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
@@ -271,7 +282,8 @@ function tell(s: Slot, n: { kind: string; title: string; body: string; action: N
   const video = n.action?.type === 'review' ? s.db.video(n.action.videoId) : null;
   const picture = video && ['thumbnail.png', 'sheet.jpg'].map((f) => join(video.dir, f)).find((f) => existsSync(f));
   const text = posted ? `${where}Published "${n.body}"${n.action?.type === 'open-url' ? `\n${n.action.url}` : ''}`
-    : video ? `${where}"${video.title}" is ready.\n\n${video.details?.description.slice(0, 500) ?? ''}\n\nReply "approve", "change: ..." or "discard".` : `${where}${n.title}. ${n.body}`;
+    : video ? `${where}"${video.title}" is ready.\n\n${video.details?.description.slice(0, 500) ?? ''}\n\nReply "approve", say what should change, or ask me about it.` : `${where}${n.title}. ${n.body}`;
+  chat.news(text, Boolean(video));
   messenger.tell(text, picture ?? null);
 }
 
@@ -282,7 +294,7 @@ const ASK_EVERY = 45 * 60_000;
 const power = new Power({
   system: WIN && (!test || test.power) ? windowsPower(process.execPath) : null,
   on: () => appDb.settings().powerControl,
-  working: () => slots.some(working) || Boolean(signIn) || slots.some((s) => s.connecting) || tools.statuses().some((t) => t.state === 'installing') || !active().db.settings().onboarded || updater.status().phase === 'downloading',
+  working: () => slots.some(working) || chat.busy || Boolean(signIn) || slots.some((s) => s.connecting) || tools.statuses().some((t) => t.state === 'installing') || !active().db.settings().onboarded || updater.status().phase === 'downloading',
   next: () => {
     const times = slots.flatMap((s) => s.engine.nextWork() ?? []);
     if (messenger.ready && slots.some((s) => s.db.videos('awaiting_approval').length && !s.db.settings().paused)) times.push(Date.now() + ASK_EVERY);
@@ -309,7 +321,7 @@ const updater = new Updater({
   version: app.getVersion(),
   source: updates,
   automatic: () => appDb.settings().autoUpdate,
-  quiet: () => !slots.some(working) && !signIn && !slots.some((s) => s.connecting) && active().db.settings().onboarded
+  quiet: () => !slots.some(working) && !chat.busy && !signIn && !slots.some((s) => s.connecting) && active().db.settings().onboarded
     && !tools.statuses().some((t) => t.state === 'installing') && (!win?.isVisible() || win.isMinimized() || powerMonitor.getSystemIdleTime() > 300),
   beforeInstall: () => { appDb.set('startHidden', !win?.isVisible()); quitting = true; for (const s of slots) s.engine.stop(); },
   changed: () => changed(),
@@ -625,13 +637,7 @@ const api: Api = {
     changed();
   },
   nudge: async (text, videos) => {
-    const t = String(text).trim().slice(0, 600);
-    if (t.length < 3) throw new Error('Write a few words about your idea.');
-    const { db } = active();
-    if (db.nudges().length >= 8) throw new Error('Eight nudges are active already. Remove one first.');
-    if (!NUDGE_LENGTHS.includes(videos)) throw new Error('Choose how long it lasts.');
-    db.addNudge(t, videos);
-    changed();
+    active().engine.nudge(String(text), videos);
   },
   nudgeRemove: async (id) => { active().db.removeNudge(id); changed(); },
 
@@ -677,7 +683,7 @@ const api: Api = {
   messagingConnect: (platform, token, extra) => messenger.connect(platform, String(token), String(extra)),
   messagingHelp: async (platform) => { if (platform in CHAT_HELP) openExternal(CHAT_HELP[platform]); },
   messagingTest: async () => { await messenger.send(`This is a test from Hydrogen. ${CHAT_NAMES[messenger.status().platform ?? 'telegram']} works.`); },
-  messagingDisconnect: async () => messenger.disconnect(),
+  messagingDisconnect: async () => { await messenger.disconnect(); chat.forget(); },
 
   powerAllowWake: () => power.allowWake(),
   stayAwake: async () => power.stayAwake(),

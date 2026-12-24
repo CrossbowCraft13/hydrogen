@@ -119,6 +119,44 @@ beforeEach(async () => {
 const briefs = () => prompts.claude.filter((p) => p.startsWith('You are the animator'));
 afterEach(() => { engine.stop(); g.close(); });
 
+describe('the owner steps in', () => {
+  it('gives up a video in the making and goes on with another idea', async () => {
+    let first = '';
+    works = async (o) => {
+      if (first) { make(o.job.dir); return; }
+      first = db.videos('producing')[0].id;
+      engine.drop(first);
+      await new Promise((_, no) => { if (o.signal?.aborted) no(new Error('Stopped')); o.signal?.addEventListener('abort', () => no(new Error('Stopped'))); });
+    };
+    await start();
+    expect(db.video(first)).toMatchObject({ status: 'discarded', attempts: 0 });
+    expect(db.videos('awaiting_approval').map((v) => v.id)).not.toContain(first);
+    expect(db.videos('awaiting_approval')).toHaveLength(1);
+    expect(() => engine.drop(first)).toThrow('not in the making');
+  });
+
+  it('gives up a video while everything is paused', async () => {
+    works = () => { engine.pause(true); throw new Error('Stopped'); };
+    await start();
+    await idle();
+    const v = db.videos('producing')[0];
+    engine.drop(v.id);
+    await idle();
+    expect(db.video(v.id)?.status).toBe('discarded');
+    expect(engine.status().phase).toBe('paused');
+  });
+
+  it('changes the title of a waiting video without publishing it', async () => {
+    await start();
+    const v = db.videos('awaiting_approval')[0];
+    engine.edit(v.id, { title: 'A better title' });
+    expect(db.video(v.id)).toMatchObject({ status: 'awaiting_approval', title: 'A better title', details: { title: 'A better title', description: 'All about it.' } });
+    engine.approve(v.id);
+    await idle();
+    expect(g.state.videos.get('vid1').snippet.title).toBe('A better title');
+  });
+});
+
 describe('automatic mode', () => {
   it('publishes the first video at once, and begins the next when Hermes has learned from two days of results', async () => {
     await start({ mode: 'auto' });
