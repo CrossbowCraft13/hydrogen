@@ -68,6 +68,8 @@ const LONGEST = 3500;
 export class Chat {
   private queue: string[] = [];
   private thinking = false;
+  /** An answer is being thought about. Once it is on its way, the owner may already be replying to it. */
+  private composing = false;
   private open: { steps: Step[]; at: number } | null = null;
   private readonly now: () => number;
 
@@ -108,14 +110,15 @@ export class Chat {
 
   private async quick(text: string): Promise<string | null> {
     const open = this.open && this.now() - this.open.at < OPEN ? this.open : null;
-    if (open && !this.thinking && (YES.test(text) || NO.test(text))) {
+    const free = !this.composing && !this.queue.length;
+    if (open && free && (YES.test(text) || NO.test(text))) {
       this.open = null;
       if (NO.test(text)) return 'All right, nothing was changed.';
       const { done, failed } = await this.carryOut(open.steps);
       return [...done, ...failed].join('\n');
     }
     // A plain yes only approves a video when that was the last thing Hydrogen asked.
-    const c = parseCommand(text, !this.thinking && Boolean(this.d.history.get().at(-1)?.asks));
+    const c = parseCommand(text, free && Boolean(this.d.history.get().at(-1)?.asks));
     if (!c) return null;
     const channels = this.d.channels();
     const waiting = channels.flatMap((s) => s.db.videos('awaiting_approval').map((v) => ({ s, v })));
@@ -159,10 +162,12 @@ export class Chat {
     const typing = setInterval(() => { shows = shows && this.d.typing(); }, 4500);
     try {
       while (this.queue.length) {
+        this.composing = true;
         const text = this.queue.splice(0).join('\n');
         const before = this.d.history.get();
         this.remember('owner', text);
         const { answer, by } = await this.answer(text, before).then((a) => ({ answer: a, by: 'hermes' as const }), (e) => ({ answer: this.excuse(e as Error), by: 'hydrogen' as const }));
+        this.composing = false;
         if (!answer) continue;
         this.remember(by, answer);
         if (wait) clearTimeout(wait);

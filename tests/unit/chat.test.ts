@@ -25,6 +25,8 @@ let shows: boolean;
 /** When the plan refreshes, if Claude Code would say that it is used up. */
 let used: number | null;
 let resumed: () => void;
+/** Keeps a message on its way to the phone. */
+let hold: Promise<void> | null;
 
 const video = (title: string, status: VideoStatus, more: Partial<Video> = {}): Video => {
   const dir = join(root, title.replace(/\W+/g, '-'));
@@ -62,7 +64,7 @@ const label = (prompt: string, title: string) => new RegExp(`(V\\d+) \\[video\\]
 
 beforeEach(() => {
   now = NOW;
-  used = null;
+  used = hold = null;
   resumed = vi.fn();
   [sent, prompts, replies, history, limited, shows] = [[], [], [], [], null, true];
   app = { ...DEFAULT_SETTINGS };
@@ -70,7 +72,7 @@ beforeEach(() => {
   chat = new Chat({
     channels: () => channels, open: () => channels[0].id, history: { get: () => history, set: (h) => { history = h; } }, app: () => ['Hydrogen 1.4.1.'], settings: () => app, setApp: async (p) => { app = { ...app, ...p }; },
     router: { pick: () => (limited ? null : CLAUDE_ROUTE), nextFree: () => limited ?? 0, limited: (_id, until) => { limited = until; }, explain: (_r, e) => e },
-    send: async (text, picture) => { sent.push({ text, picture }); }, typing: () => shows, checkPlan: async () => { limited ??= used; }, resumed, now: () => now,
+    send: async (text, picture) => { sent.push({ text, picture }); await hold; }, typing: () => shows, checkPlan: async () => { limited ??= used; }, resumed, now: () => now,
   });
 });
 
@@ -250,6 +252,22 @@ describe('a plain yes', () => {
     chat.news('"Glass squid" is ready.', true);
     expect(await say('ok')).toContain('Approved.');
     expect(engine.approve).toHaveBeenCalledOnce();
+  });
+
+  it('counts as soon as the question can be read, even while it is still being sent', async () => {
+    const { db, engine } = channels[0];
+    db.saveVideo(video('Glass squid', 'awaiting_approval'));
+    replies = [(p) => ({ actions: [{ do: 'approve', video: label(p, 'Glass squid') }] })];
+    let delivered = () => {};
+    hold = new Promise((r) => { delivered = r; });
+    await chat.hear('put it out');
+    await vi.waitFor(() => expect(sent.at(-1)?.text).toContain('Reply "yes"'));
+    expect(chat.busy).toBe(true);
+    expect(await chat.hear('yes')).toContain('Approved.');
+    expect(engine.approve).toHaveBeenCalledOnce();
+    delivered();
+    await vi.waitFor(() => expect(chat.busy).toBe(false));
+    expect(prompts).toHaveLength(1);
   });
 
   it('means nothing when news came between the question and the answer', async () => {
