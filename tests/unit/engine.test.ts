@@ -54,7 +54,7 @@ let reviewRatings: unknown[];
 function deps(): EngineDeps {
   let tokens: Tokens | null = { access: 'a', refresh: 'r', expires: 9e15 };
   return {
-    router, kept: new KeptLibrary(join(root, 'kept', String(now), db.get<string>('kept-dir') ?? 'a'), db, () => now), team: () => team, cores: 8, keyRefused: () => {},
+    router, kept: new KeptLibrary(join(root, 'kept', String(now), db.get<string>('kept-dir') ?? 'a'), db, () => now), team: () => team, renders: 2, cores: 8, keyRefused: () => {},
     db, now: () => now, videosDir: join(root, 'videos'), kit: 'resources/hydrogen_kit.py', region: 'US', channelName: () => 'Deep Things', blocked: () => null, changed: () => {},
     signedOut: () => { lost.claude++; }, youtubeLost: () => { lost.youtube++; },
     youtube: new YouTube({ client: () => ({ id: 'i', secret: 's' }), tokens: () => tokens, save: (t) => { tokens = t; } }, g.endpoints),
@@ -73,7 +73,7 @@ function deps(): EngineDeps {
     },
     claude: {
       look: async (image: string) => { expect(existsSync(image)).toBe(true); return looks; },
-      produce: async (o) => { prompts.claude.push(o.prompt); if (!o.sessionId) o.onSession(`s${prompts.claude.length}`); if (works) await works(o); else makes(prompts.claude.length, o.job.dir); },
+      produce: async (o) => { prompts.claude.push(o.prompt); if (!o.sessionId) o.onSession(`s${prompts.claude.length}`); if (works) await works(o); else makes(prompts.claude.length, o.job.dir); return 'Done.'; },
     },
   };
 }

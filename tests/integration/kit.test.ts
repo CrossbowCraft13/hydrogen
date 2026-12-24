@@ -76,3 +76,39 @@ print('USED', len(a.children), len(body.children), [round(x, 1) for x in body.ch
   const two = await go('two.py');
   expect(two.stdout, two.stderr.slice(-2000)).toMatch(/USED 1 1 \[5\.0, 0\.0, 7\.0\] \S+.* True 1 OK/);
 });
+
+it.skipIf(!real.blender)('whole scenes take turns, stills do not, and models reach the other scenes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hydrogen-turns-'));
+  copyFileSync('resources/hydrogen_kit.py', join(dir, 'hydrogen_kit.py'));
+  const begin = `import hydrogen_kit as hk, bpy, time
+hk.setup(seconds=.25, fps=8, engine='cycles', samples=1, scale=.1)
+hk.camera(at=(0, -9, 3))
+`;
+  // The render itself is timed from inside, so waiting is not part of it.
+  const render = (n: number) => `${begin}
+bpy.app.handlers.render_init.append(lambda *a: print('FROM', time.time(), flush=True))
+bpy.app.handlers.render_post.append(lambda *a: time.sleep(.6))
+bpy.app.handlers.render_complete.append(lambda *a: print('TO', time.time(), flush=True))
+hk.render('clip${n}.mp4')
+`;
+  const env = { ...process.env, TMPDIR: dir, TEMP: dir, TMP: dir, HYDROGEN_FORMAT: 'video', HYDROGEN_GPU: '0', HYDROGEN_RENDERS: '1' };
+  const go = async (name: string, script: string) => { writeFileSync(join(dir, name), script); const r = await run(real.blender!, blenderArgs(dir, join(dir, name)), { cwd: dir, env, timeoutMs: 170_000 }); expect(r.code, r.stderr.slice(-1500)).toBe(0); return r.stdout; };
+  const [a, b] = await Promise.all([1, 2].map((n) => go(`r${n}.py`, render(n))));
+  const [x, y] = [a, b].map((t) => [Number(/FROM ([\d.]+)/.exec(t)![1]), Number(/TO ([\d.]+)/.exec(t)![1])]).sort((p, q) => p[0] - q[0]);
+  expect(y[0]).toBeGreaterThanOrEqual(x[1]);
+  expect(a + b).toContain('hydrogen_kit: waiting for a turn to render');
+
+  // The only place is taken now, by this process of Blender itself.
+  expect(await go('still.py', `${begin}
+turn = hk._turn()
+hk.still('still.png')
+ball = hk.add('sphere', name='Ball')
+hk.share('ball', [ball], 'A ball, 2 m wide.')
+print('STILL DONE')
+`)).toContain('STILL DONE');
+  expect(statSync(join(dir, 'models', 'ball', 'ball.blend')).size).toBeGreaterThan(1000);
+  expect(await go('use.py', `${begin}
+b = hk.use('ball', at=(1, 0, 0))
+print('CHILDREN', [c.name for c in b.children])
+`)).toContain("CHILDREN ['Ball']");
+});

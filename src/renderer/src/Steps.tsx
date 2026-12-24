@@ -1,5 +1,5 @@
 import { useState, type CSSProperties } from 'react';
-import type { VideoProgress, VideoStep } from '../../shared/types';
+import type { CrewMember, VideoProgress, VideoStep } from '../../shared/types';
 import { clock, left, when } from './format';
 import { Icon } from './ui';
 
@@ -14,6 +14,21 @@ export function Overall({ progress: p }: { progress: VideoProgress }) {
 }
 
 const value = (s: VideoStep) => s.id === 'approval' && s.state !== 'done' ? (s.state === 'active' ? 'Your turn' : '') : `${s.percent}%`;
+
+const ROLES: Record<CrewMember['role'], string> = { supervisor: 'Reports to Hermes', voice: 'Narration', model: 'Model', scene: 'Scene', sound: 'Music and mix', thumbnail: 'Picture' };
+const STATES: Record<CrewMember['state'], string> = { waiting: 'waiting', working: 'working', ready: 'being checked', done: 'finished', missing: 'taken over' };
+
+/** The supervisor, and below it everyone who reports to it. */
+function Crew({ crew }: { crew: CrewMember[] }) {
+  const [lead, ...team] = crew;
+  const card = (m: CrewMember) => <><i className="crew-dot" /><b>{m.name}</b><small>{ROLES[m.role]}</small><span title={m.text}>{m.text}</span></>;
+  return (
+    <section className="crew" aria-label="Team">
+      <div className="crew-card lead" data-state="working">{card(lead)}</div>
+      <ul>{team.map((m) => <li key={m.id} className="crew-card" data-state={m.state} aria-label={`${m.name}, ${STATES[m.state]}`}>{card(m)}</li>)}</ul>
+    </section>
+  );
+}
 
 /** The video's way from idea to upload, with who is on each step and how far it is. */
 export function Steps({ progress, deep = false }: { progress: VideoProgress; deep?: boolean }) {
@@ -33,6 +48,7 @@ export function Steps({ progress, deep = false }: { progress: VideoProgress; dee
             {deep ? <button type="button" aria-pressed={shown?.id === s.id} aria-label={label} onClick={() => setPicked(s.id)}>{inner}</button> : <div aria-label={label} role="group">{inner}</div>}</li>;
         })}
       </ol>
+      {deep && progress.crew.length > 0 && <Crew crew={progress.crew} />}
       {deep && shown && (
         <div className="step-more" key={shown.id}>
           <p><b>{shown.name}</b>{shown.detail && <span>{shown.detail}</span>}<span>{shown.estimate ? 'Estimated' : shown.state === 'done' ? 'Finished' : shown.percent ? 'Counted' : 'Not started'}</span></p>

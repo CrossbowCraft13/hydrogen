@@ -14,7 +14,7 @@ import { Engine } from './engine';
 import { KeptLibrary } from './keep';
 import { forgetPost, readLibrary, refreshLibrary } from './library';
 import { LiveLog, watchClaude, watchHermes, watchYouTube } from './live';
-import { teamSize } from './maker';
+import { renderRoom, teamSize } from './maker';
 import { CHAT_HELP, CHAT_NAMES, Messenger, parseCommand, type News, type Saved as SavedChat } from './messenger';
 import { Power, windowsPower } from './power';
 import { killAll, running } from './proc';
@@ -123,7 +123,7 @@ function openSlot(id: string): Slot {
   const alreadyAsked = (type: string) => db.notices(10).some((n) => !n.read && n.action?.type === type);
   const kept = new KeptLibrary(join(dir, 'kept'), db);
   const engine = new Engine({
-    db, router, kept, cores: cpus().length, team: (via) => teamSize(appDb.settings().agents, via, preset(via.id)?.kind ?? null, cpus().length, memoryGb), hermes: watchHermes(hermes, live, id), claude: watchClaude(claude, live, id), youtube, studio, videosDir: join(dir, 'videos'), kit: join(res, 'hydrogen_kit.py'),
+    db, router, kept, cores: cpus().length, renders: renderRoom(cpus().length, memoryGb), team: (via) => teamSize(appDb.settings().agents, via, preset(via.id)?.kind ?? null, cpus().length, memoryGb), hermes: watchHermes(hermes, live, id), claude: watchClaude(claude, live, id), youtube, studio, videosDir: join(dir, 'videos'), kit: join(res, 'hydrogen_kit.py'),
     region: (app.getLocaleCountryCode() || 'US').toUpperCase(),
     channelName: () => db.get<Channel>('channel')?.title ?? 'the channel',
     blocked: () => !tools.claude() ? 'Claude Code is missing' : router.missing() ? router.missing()

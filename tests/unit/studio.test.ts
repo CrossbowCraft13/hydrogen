@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { findEncoders, withEncoder } from '../../src/main/studio/hardware';
-import { checkFfmpegArgs, inside } from '../../src/main/studio/mcp';
+import { checkFfmpegArgs, inside, makeTools } from '../../src/main/studio/mcp';
 import { checkVideo, contactSheet } from '../../src/main/studio/media';
 import { newer, Tools } from '../../src/main/tools';
+import type { Role } from '../../src/shared/types';
 import { real } from '../integration/find';
 
 const dir = mkdtempSync(join(tmpdir(), 'hydrogen-studio-'));
@@ -24,6 +25,17 @@ describe('staying inside the project folder', () => {
     ['-i', 'http://example.com/a.mp4'], ['-i', 'concat:../a|b'], ['-i', 'file:/etc/passwd'], ['-i', '../secret.mp4'], ['/tmp/out.mp4'],
     ['-vf', "movie='/etc/x'"], ['-vf', 'subtitles=filename=C\\:/Users/x.srt'], ['-filter_complex_script', 'f.txt'], ['-i', 'a.mp4', 'tcp://1.2.3.4:80'],
   ])('refuses %s %s', (...args) => expect(() => checkFfmpegArgs(dir, args.filter(Boolean) as string[])).toThrow());
+});
+
+describe('the tools of a specialist', () => {
+  it('are only the ones it needs', () => {
+    const job = { dir, format: 'video' as const, targetSeconds: 60, blender: 'b', filmcraft: 'f', media: { ffmpeg: '', ffprobe: '' }, encoders: [], gpu: false };
+    const names = (role?: Role) => makeTools({ ...job, ...(role ? { role, part: role } : {}) }).map((t) => t.name).join(' ');
+    expect(names()).toBe('blender narrate ffmpeg probe look check_final');
+    expect(names('voice')).toBe('narrate ffmpeg probe');
+    expect(names('scene')).toBe('blender ffmpeg probe look');
+    expect(names('sound')).toBe('blender ffmpeg probe');
+  });
 });
 
 describe('hardware acceleration', () => {

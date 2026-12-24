@@ -16,6 +16,8 @@ Works with Blender 4.0 and newer.
 import math
 import os
 import random
+import tempfile
+import time
 import wave
 
 import bpy
@@ -346,7 +348,48 @@ def render(path):
     f.format, f.codec = 'MPEG4', 'H264'
     f.constant_rate_factor, f.ffmpeg_preset = 'HIGH', 'GOOD'
     s.render.filepath = os.path.abspath(path)
-    bpy.ops.render.render(animation=True)
+    turn = _turn()
+    try:
+        bpy.ops.render.render(animation=True)
+    finally:
+        if turn:
+            turn.close()
+
+
+def _turn():
+    """Waits until this computer has room for one more whole scene. Stills never wait.
+
+    Each place is a locked file. The system unlocks it when Blender ends, however it ends.
+    """
+    places = int(os.environ.get('HYDROGEN_RENDERS', '0'))
+    if not places:
+        return None
+    folder = os.path.join(tempfile.gettempdir(), 'hydrogen-renders')
+    os.makedirs(folder, exist_ok=True)
+    end = time.time() + 60 * float(os.environ.get('HYDROGEN_TURN_MINUTES', '45'))
+    said = False
+    while time.time() < end:
+        for n in range(places):
+            try:
+                f = open(os.path.join(folder, '%d.lock' % n), 'a+b')
+            except OSError:
+                continue
+            try:
+                f.seek(0)
+                if os.name == 'nt':
+                    import msvcrt
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return f
+            except OSError:
+                f.close()
+        if not said:
+            said = True
+            print('hydrogen_kit: waiting for a turn to render', flush=True)
+        time.sleep(.5)
+    return None
 
 
 # Things to use again ---------------------------------------------------------
@@ -357,11 +400,20 @@ def keep(name, objects, about):
     objects: a list of objects, or a collection. Children come along.
     about:   one sentence that says what it is, its size, and which way it faces.
     """
+    _save('keep', name, objects, about)
+
+
+def share(name, objects, about):
+    """The same, to models/<name>/ for the others who work on this video. They bring it in with use(name)."""
+    _save('models', name, objects, about)
+
+
+def _save(place, name, objects, about):
     root = objects.name if hasattr(objects, 'all_objects') else None
     wanted = list(objects.all_objects) if root else list(objects)
     for o in list(wanted):
         wanted += [c for c in o.children_recursive if c not in wanted]
-    path = os.path.join('keep', name, name + '.blend')
+    path = os.path.join(place, name, name + '.blend')
     _folder(path)
     box = bpy.data.collections.new(name)
     for o in wanted:
@@ -374,14 +426,14 @@ def keep(name, objects, about):
                 pass
     bpy.data.libraries.write(os.path.abspath(path), {box}, fake_user=True, compress=True)
     bpy.data.collections.remove(box)
-    with open(os.path.join('keep', name, 'about.txt'), 'w', encoding='utf-8') as f:
+    with open(os.path.join(place, name, 'about.txt'), 'w', encoding='utf-8') as f:
         f.write(about)
-    print('hydrogen_kit: kept', name)
+    print('hydrogen_kit: saved', path)
 
 
 def use(name, at=(0, 0, 0), size=1.0, rot=(0, 0, 0)):
-    """Brings something from kept/<name>/ into the scene. Returns an empty that moves the whole thing; its parts are its children."""
-    folder = os.path.join('kept', name)
+    """Brings something from models/<name>/ or kept/<name>/ into the scene. Returns an empty that moves the whole thing; its parts are its children."""
+    folder = next((f for f in (os.path.join('models', name), os.path.join('kept', name)) if os.path.isdir(f)), os.path.join('kept', name))
     files = sorted(f for f in os.listdir(folder) if f.endswith('.blend'))
     if not files:
         raise FileNotFoundError(folder + ' has no .blend file. Look inside for scripts or sounds.')

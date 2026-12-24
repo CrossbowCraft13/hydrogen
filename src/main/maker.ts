@@ -1,14 +1,15 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { z } from 'zod';
-import type { Kept, Point, ProviderId, Scene, Settings, Video } from '../shared/types';
+import type { Kept, Piece, Point, ProviderId, Settings, Video } from '../shared/types';
 import type { Claude, CraftServer } from './agents/claude';
 import { KeyError, LimitError, SignedOutError } from './agents/errors';
 import { frameFacts, measureFacts, type Fact } from './agents/evidence';
 import * as P from './agents/prompts';
 import type { Db } from './db';
 import type { Route, Router } from './providers/router';
-import { checkScene, checkVideo, type Measures, type MediaTools } from './studio/media';
+import { checkVideo, type Measures, type MediaTools } from './studio/media';
+import { checkPiece, fileOf, folderOf, type Plan } from './studio/pieces';
 
 export interface Studio { blender: string | null; filmcraft: string | null; media: MediaTools; encoders: string[]; gpu: boolean; craft: (dir: string) => CraftServer[] }
 
@@ -21,8 +22,10 @@ export interface MakerDeps {
   studio: () => Promise<Studio>;
   /** What the finished file shows, in words. Empty when nobody can see it. */
   frames: (v: Video) => Promise<string>;
-  /** How many Claudes may work side by side with this AI. */
+  /** How many specialists may work side by side with this AI. */
   team: (via: Route) => number;
+  /** How many whole scenes may render side by side on this computer. */
+  renders: number;
   cores: number;
   /** What Hermes said about the last videos, and what the channel keeps. */
   background: (v: Video) => { well: Point[]; badly: Point[]; look: string | null; kept: Kept[] };
@@ -30,11 +33,23 @@ export interface MakerDeps {
   changed: () => void;
 }
 
-/** Whose conversation it is: the lead's is kept with the video, an animator's with the scene. */
+/** Whose conversation it is: the supervisor's is kept with the video, a specialist's with its piece. */
 interface Holder { sessionId: string | null; via?: ProviderId | null }
 
-interface Work { v: Video; holder: Holder; signal: AbortSignal; /** The whole assignment, for a new conversation. */ start: string; /** The same for a conversation that knows the video already. */ next?: string; scene?: Scene; begun: boolean; threads?: number }
+interface Work { v: Video; holder: Holder; signal: AbortSignal; /** The whole assignment, for a new conversation. */ start: string; /** The same for a conversation that knows the video already. */ next?: string; piece?: Piece; begun: boolean }
 
+/** These the supervisor looks at. A voice it cannot hear, and a model it sees in the scenes. */
+const SHOWN: Piece['role'][] = ['scene', 'thumbnail'];
+const isOpen = (p: Piece) => p.state === 'waiting' || p.state === 'working';
+/** What others wait for comes first, then the longest work, and the thumbnail when there is room. */
+const ORDER: Piece['role'][] = ['voice', 'model', 'scene', 'sound', 'thumbnail'];
+const sooner = (a: Piece, b: Piece) => ORDER.indexOf(a.role) - ORDER.indexOf(b.role) || b.seconds - a.seconds;
+/** Names of folders that Hydrogen itself uses. */
+const TAKEN = ['voice', 'sound', 'thumbnail', 'before'];
+
+const SUPERVISOR = 'Supervisor';
+const REVIEW = 'review.json';
+const NOT_THERE = 'It is not there.';
 const INTERRUPTED = 'You were interrupted while doing this. Look at what is already in the folder and continue from there.';
 /** Problems that have nothing to do with the work itself. */
 const outside = (e: unknown) => e instanceof LimitError || e instanceof SignedOutError || e instanceof KeyError;
@@ -42,8 +57,9 @@ const outside = (e: unknown) => e instanceof LimitError || e instanceof SignedOu
 export const measuresOf = (dir: string): Measures | null => { try { return JSON.parse(readFileSync(join(dir, 'measures.json'), 'utf8')); } catch { return null; } };
 
 /**
- * Makes one video: a lead prepares, several Claudes animate side by side, the lead puts it together, Claude revises once
- * and Hermes inspects once. Every step is saved, and none of them can repeat without end.
+ * Makes one video. A supervisor plans it and hands it out. Specialists make their pieces side by side and report to it,
+ * and it sends back what is not good enough. Then it puts the video together and revises it once, and Hermes inspects it once.
+ * Every step is saved, and none of them can repeat without end.
  */
 export class Maker {
   constructor(private readonly d: MakerDeps) {}
@@ -51,28 +67,32 @@ export class Maker {
   async make(v: Video, signal: AbortSignal): Promise<void> {
     const { db } = this.d;
     const studio = await this.d.studio();
-    v.making ??= { step: 'assemble', scenes: [], inspection: null, begun: Boolean(v.sessionId) }; // Begun before there were teams.
+    v.making ??= { step: 'assemble', pieces: [], inspection: null, begun: Boolean(v.sessionId) }; // Begun before there were teams.
     const m = v.making;
+    m.pieces ??= (m.scenes ?? []).map((s) => ({ ...s, role: 'scene', needs: [] })); // Begun when there were only scenes.
+    delete m.scenes;
     const go = (step: NonNullable<Video['making']>['step']) => { m.step = step; m.begun = false; db.saveVideo(v); this.d.changed(); };
 
     if (m.step === 'plan') {
-      if (!await this.plan(v, signal)) m.scenes = [];
-      go(m.scenes.length ? 'scenes' : 'assemble');
+      if (!await this.plan(v, studio, signal)) m.pieces = [];
+      go(m.pieces.length ? 'scenes' : 'assemble');
     }
-    if (m.step === 'scenes') { await this.scenes(v, studio, signal); go('assemble'); }
+    if (m.step === 'scenes') {
+      await this.crew(v, studio, signal);
+      if (m.pieces.every((p) => p.role !== 'scene' || p.state === 'missing')) throw new Error('None of the scenes could be made.');
+      go('assemble');
+    }
     if (m.step === 'assemble') {
-      this.d.say(v.feedback ? 'Claude is making your change' : m.scenes.length ? 'Claude is putting the video together' : 'Claude is making the video');
+      this.d.say(v.feedback ? 'Claude is making your change' : m.pieces.length ? 'Claude is putting the video together' : 'Claude is making the video');
       const i = this.input(v, studio);
-      const change = v.feedback ? P.changePrompt(v.feedback) : null;
-      const whole = m.scenes.length ? P.assemblePrompt(i, m.scenes, true) : P.producePrompt(i);
-      await this.finish(v, studio, signal, change ? `${whole}\n\n${change}` : whole, change ?? (m.scenes.length ? P.assemblePrompt(i, m.scenes, false) : m.led ? `Make the whole video yourself after all.\n\n${whole}` : m.begun ? P.continuePrompt : whole), 3);
+      const whole = this.context(i);
+      if (v.feedback) await this.change(v, studio, signal, P.changePrompt(v.feedback), 3);
+      else await this.finish(v, studio, signal, { start: whole, next: m.pieces.length ? P.assemblePrompt(i, m.pieces, false) : m.led ? `Make the whole video yourself after all.\n\n${whole}` : m.begun ? P.continuePrompt : whole, begun: Boolean(m.begun) }, 3);
       go(v.feedback || !m.team ? 'done' : 'revise');
     }
     if (m.step === 'revise') {
       this.d.say('Claude is revising the video');
-      const facts = await this.facts(v);
-      const text = P.revisePrompt(facts, this.route().sees);
-      await this.improve(v, studio, signal, text);
+      await this.improve(v, studio, signal, P.revisePrompt(await this.facts(v), this.route().sees));
       db.addActivity('claude', 'Revised the video', v.id);
       go('inspect');
     }
@@ -105,141 +125,262 @@ export class Maker {
     return { video: v, settings: s, lessons: this.d.db.lessons(), craft, sees: this.route().sees, ...this.d.background(v) };
   }
 
+  /** Everything the supervisor knows, for a new conversation in the middle of the work. */
+  private context(i: P.ProduceInput) { const { pieces } = i.video.making!; return pieces.length ? P.assemblePrompt(i, pieces, true) : P.producePrompt(i); }
+
   private async facts(v: Video): Promise<Fact[]> { return [...frameFacts(await this.d.frames(v)), ...measureFacts(measuresOf(v.dir))]; }
 
-  /** One run of Claude. Goes on in the same conversation when there is one and the same AI is still at work. */
-  private async work(w: Work): Promise<void> {
-    const { v, holder, scene } = w;
+  /** One run of Claude. Goes on in the same conversation when there is one and the same AI is still at work. Returns its last words. */
+  private async work(w: Work): Promise<string> {
+    const { v, holder, piece } = w;
     const { db } = this.d;
     const via = this.route();
     const studio = await this.d.studio();
     if ((holder.via ?? 'claude') !== via.id) holder.sessionId = null;
     holder.via = via.id;
+    const crew = v.making!.pieces.length > 0;
+    const name = piece?.name ?? (crew ? SUPERVISOR : null);
+    const craft = studio.craft(v.dir);
     const run = (text: string) => this.d.claude.produce({
       job: {
-        dir: v.dir, format: v.format, targetSeconds: v.brief.targetSeconds, blender: studio.blender, filmcraft: studio.filmcraft, media: studio.media, encoders: studio.encoders, gpu: studio.gpu, sees: via.sees,
-        ...(scene ? { part: scene.id, threads: w.threads } : {}),
+        dir: v.dir, format: v.format, targetSeconds: v.brief.targetSeconds, blender: studio.blender, filmcraft: studio.filmcraft, media: studio.media, encoders: studio.encoders, gpu: studio.gpu, sees: via.sees, renders: this.d.renders,
+        ...(piece ? { part: piece.id, role: piece.role } : {}),
+        ...(crew && this.d.renders > 1 ? { threads: Math.max(2, Math.floor(this.d.cores / this.d.renders)) } : {}),
       },
-      prompt: text, via, folder: scene ? `scenes/${scene.id}` : undefined, sessionId: holder.sessionId, craft: studio.craft(v.dir), signal: w.signal,
+      // Reading out a given text needs no big model.
+      prompt: text, via: piece?.role === 'voice' ? { ...via, model: via.quick } : via, folder: piece && folderOf(piece), sessionId: holder.sessionId, craft: piece ? P.craftFor(piece.role, craft) : craft, signal: w.signal,
       onSession: (id) => { holder.sessionId = id; db.saveVideo(v); },
-      onActivity: (t) => { db.addActivity('claude', scene ? `${scene.name}: ${t}` : t, v.id); this.d.changed(); },
+      onActivity: (t) => { db.addActivity('claude', name ? `${name}: ${t}` : t, v.id); this.d.changed(); },
     });
     const again = (text: string) => (w.begun ? `${text}\n\n${INTERRUPTED}` : text);
     try {
-      try { await run(holder.sessionId ? (w.next === P.continuePrompt ? w.next : again(w.next ?? w.start)) : again(w.start)); } catch (e) {
+      try { return await run(holder.sessionId ? (w.next === P.continuePrompt ? w.next : again(w.next ?? w.start)) : again(w.start)); } catch (e) {
         // The saved conversation can be gone, after Claude Code was reinstalled for example. The files are still here.
         if (!holder.sessionId || !/no conversation found|session.*not found/i.test((e as Error).message)) throw e;
         holder.sessionId = null;
-        await run(`${w.start}\n\n${INTERRUPTED}`);
+        return await run(`${w.start}\n\n${INTERRUPTED}`);
       }
     } catch (e) { throw w.signal.aborted ? e : this.d.router.explain(via, e as Error); }
   }
 
-  /** The lead's part. False when the video cannot be split, which is fine: then one Claude makes it all. */
-  private async plan(v: Video, signal: AbortSignal): Promise<boolean> {
+  /** The supervisor's plan. False when the video cannot be shared out, which is fine: then one Claude makes it all. */
+  private async plan(v: Video, studio: Studio, signal: AbortSignal): Promise<boolean> {
     const { db } = this.d;
     const m = v.making!;
     const team = this.d.team(this.route());
     m.team = true;
     if (team < 2) return false;
-    this.d.say('Claude is preparing the scenes');
-    const studio = await this.d.studio();
-    const start = P.leadPrompt(this.input(v, studio), team);
-    const file = join(v.dir, 'plan.json');
+    this.d.say('Claude is planning the work');
+    const start = P.teamPrompt(this.input(v, studio), team);
+    const read = () => this.read(v, studio);
     const begun = Boolean(m.begun);
     m.begun = true;
     m.led = true;
     db.saveVideo(v);
-    let why = existsSync(file) ? this.read(v, file) : 'It is not there.';
+    let why = existsSync(join(v.dir, 'plan.json')) ? read() : NOT_THERE;
     // It may have been finished just before an interruption.
-    if (why) { await this.work({ v, holder: v, signal, start, begun }); why = this.read(v, file); }
-    if (why) { await this.work({ v, holder: v, signal, start: `${start}\n\n${P.planProblem(why)}`, next: P.planProblem(why), begun: false }); why = this.read(v, file); }
-    if (why) { db.addActivity('hydrogen', 'The video could not be split into scenes, so one Claude makes all of it', v.id); return false; }
-    if (m.scenes.length < 2) return false;
-    db.addActivity('claude', `Split the video into ${m.scenes.length} scenes`, v.id);
+    if (why) { await this.work({ v, holder: v, signal, start, begun }); why = read(); }
+    if (why) { await this.work({ v, holder: v, signal, start: `${start}\n\n${P.planProblem(why)}`, next: P.planProblem(why), begun: false }); why = read(); }
+    if (why) { db.addActivity('hydrogen', 'The work could not be shared out, so one Claude does all of it', v.id); return false; }
+    db.addActivity('claude', `${SUPERVISOR}: Handed out ${m.pieces.length} pieces of work`, v.id);
     return true;
   }
 
-  /** Reads the lead's plan into the video. Returns what is wrong with it, or an empty text. */
-  private read(v: Video, file: string): string {
-    let plan: z.infer<typeof P.ScenePlanSchema>;
-    try { plan = P.ScenePlanSchema.parse(JSON.parse(readFileSync(file, 'utf8'))); } catch (e) { return existsSync(file) ? (e as Error).message.slice(0, 600) : 'It is not there.'; }
-    if (new Set(plan.scenes.map((s) => s.id)).size !== plan.scenes.length) return 'Two scenes have the same id.';
+  /** Reads the supervisor's plan into the video. Returns what is wrong with it, or an empty text. */
+  private read(v: Video, studio: Studio): string {
+    const file = join(v.dir, 'plan.json');
+    let plan: z.infer<typeof P.TeamPlanSchema>;
+    try { plan = P.TeamPlanSchema.parse(JSON.parse(readFileSync(file, 'utf8'))); } catch (e) { return existsSync(file) ? (e as Error).message.slice(0, 600) : NOT_THERE; }
+    const ids = [...plan.scenes, ...plan.models].map((x) => x.id);
+    const twice = ids.find((id, n) => ids.indexOf(id) !== n || TAKEN.includes(id));
+    if (twice) return `The id "${twice}" is used twice or reserved. Every scene and model needs its own.`;
+    const uses = [...plan.scenes.flatMap((s) => s.uses), ...(plan.thumbnail?.uses ?? [])];
+    const unknown = uses.find((id) => !plan.models.some((x) => x.id === id));
+    if (unknown) return `"uses" names "${unknown}", which is not in "models". Things in the folder kept belong in the task instead.`;
     const total = plan.scenes.reduce((n, s) => n + s.seconds, 0);
     if (total < v.brief.targetSeconds * .6 || total > v.brief.targetSeconds * 1.6) return `The scenes add up to ${total.toFixed(0)} seconds, but the video should run about ${v.brief.targetSeconds}.`;
-    v.making!.scenes = plan.scenes.map((s) => ({ ...s, state: 'waiting', sessionId: null, via: null }));
+    const lost = plan.lines.find((l) => { const s = plan.scenes.find((x) => x.id === l.scene); return !s || l.at >= s.seconds; });
+    if (lost) return `The line "${lost.text.slice(0, 80)}" is not inside a scene. "at" counts from the start of its own scene.`;
+    if (!existsSync(join(v.dir, 'style.py'))) return 'It is fine, but style.py is not there.';
+
+    const lines = studio.filmcraft ? plan.lines : [];
+    const piece = (id: string, role: Piece['role'], name: string, task: string, needs: string[] = [], seconds = 0): Piece => ({ id, role, name: name.replace(/:\s*/g, ' ').trim(), task, needs, seconds, state: 'waiting', sessionId: null, via: null });
+    v.making!.lines = lines;
+    v.making!.pieces = [
+      ...(lines.length ? [piece('voice', 'voice', 'Voice', 'The narration')] : []),
+      // A model that nobody uses would only cost time.
+      ...plan.models.filter((x) => uses.includes(x.id)).map((x) => piece(x.id, 'model', x.name, x.task)),
+      ...plan.scenes.map((x) => piece(x.id, 'scene', x.name, x.task, x.uses, x.seconds)),
+      piece('sound', 'sound', 'Sound', plan.sound, lines.length ? ['voice'] : []),
+      ...(v.format === 'video' ? [piece('thumbnail', 'thumbnail', 'Thumbnail', plan.thumbnail?.task ?? 'The strongest moment of the video.', plan.thumbnail?.uses)] : []),
+    ];
     return '';
   }
 
-  private async scenes(v: Video, studio: Studio, signal: AbortSignal) {
+  /** Runs the specialists on everything that is open. Each starts as soon as what it needs is there, and the supervisor looks at the results meanwhile. */
+  private async crew(v: Video, studio: Studio, signal: AbortSignal) {
     const { db } = this.d;
-    const { scenes } = v.making!;
-    const team = Math.max(1, Math.min(this.d.team(this.route()), scenes.length));
-    this.d.say(team > 1 ? `${team} Claudes are animating` : 'Claude is animating');
-    const threads = team > 1 ? Math.max(2, Math.floor(this.d.cores / team)) : undefined;
+    const { pieces, step } = v.making!;
+    const team = Math.max(1, this.d.team(this.route()));
     const i = this.input(v, studio);
-    const queue = scenes.filter((s) => s.state === 'waiting' || s.state === 'working');
+    const active = new Set<string>();
+    const running = new Set<Promise<void>>();
+    const told = new Set<string>();
+    let looking = false;
     let stop: Error | null = null;
-    const animator = async () => {
-      while (!stop && !signal.aborted) {
-        const scene = queue.shift();
-        if (!scene) return;
-        const begun = scene.state === 'working';
-        scene.state = 'working';
-        db.saveVideo(v);
-        this.d.changed();
-        try {
-          await this.scene(v, scene, i, studio, signal, begun, threads);
-          scene.state = 'done';
-          db.addActivity('claude', `${scene.name}: Finished the scene`, v.id);
-        } catch (e) {
-          if (signal.aborted || outside(e)) { stop = e as Error; return; }
-          // One scene that will not work must not hold up the others. The lead makes it at the end.
-          scene.state = 'missing';
-          db.addActivity('hydrogen', `${scene.name}: This scene did not work out (${(e as Error).message.slice(0, 200)}). The lead takes it over`, v.id);
+    const saved = () => { db.saveVideo(v); this.d.changed(); };
+    const begin = (work: Promise<void>) => { const t: Promise<void> = work.catch((e) => { stop ??= e as Error; }).finally(() => running.delete(t)); running.add(t); };
+    const there = (id: string) => { const p = pieces.find((x) => x.id === id); return !p || p.state === 'done' || p.state === 'missing'; };
+
+    for (;;) {
+      if (!stop && !signal.aborted) {
+        const free = pieces.filter((p) => isOpen(p) && !active.has(p.id) && p.needs.every(there)).sort(sooner).slice(0, team - active.size);
+        for (const p of free) {
+          active.add(p.id);
+          begin(this.specialist(v, p, i, studio, signal).finally(() => active.delete(p.id)));
         }
-        db.saveVideo(v);
-        this.d.changed();
+        const come = looking ? [] : pieces.filter((p) => p.state === 'ready');
+        // The last one alone is looked at when the video is put together. Another round would only hold that up.
+        if (come.length && (come.length > 1 || pieces.some(isOpen))) {
+          looking = true;
+          const also = pieces.filter((p) => p.state === 'done' && p.report && !SHOWN.includes(p.role) && !told.has(p.id));
+          for (const p of also) told.add(p.id);
+          begin(this.look(v, i, signal, come, also).finally(() => { looking = false; }));
+        } else for (const p of come) p.state = p.problem ? 'missing' : 'done';
+        saved();
+        if (step === 'scenes' && active.size) this.d.say(`Claude is directing ${active.size === 1 ? 'a specialist' : `${active.size} specialists`}`);
       }
-    };
-    await Promise.all(Array.from({ length: team }, animator));
-    if (stop) throw stop;
+      if (!running.size) break;
+      await Promise.race(running);
+    }
     if (signal.aborted) throw new Error('Stopped');
-    if (scenes.every((s) => s.state === 'missing')) throw new Error('None of the scenes could be made.');
+    if (stop) throw stop;
+    for (const p of pieces) if (p.role === 'model' && p.state === 'done') this.offer(v, p);
   }
 
-  private async scene(v: Video, scene: Scene, i: P.ProduceInput, studio: Studio, signal: AbortSignal, begun: boolean, threads?: number) {
-    const file = join(v.dir, 'scenes', scene.id, 'scene.mp4');
-    mkdirSync(join(v.dir, 'scenes', scene.id), { recursive: true });
-    const start = P.scenePrompt(i, scene, v.making!.scenes);
-    await this.work({ v, holder: scene, scene, signal, start, begun, threads });
-    for (let round = 0; ; round++) {
-      const problems = await checkScene(studio.media, file, v.format, scene.seconds);
-      if (!problems.length) return;
-      if (round >= 2) throw new Error(problems.join(' '));
-      const fix = P.sceneFixPrompt(scene, problems);
-      await this.work({ v, holder: scene, scene, signal, start: `${start}\n\n${fix}`, next: fix, begun: false, threads });
+  /** One specialist, from its task to its report. */
+  private async specialist(v: Video, p: Piece, i: P.ProduceInput, studio: Studio, signal: AbortSignal) {
+    const { db } = this.d;
+    const { pieces, lines = [] } = v.making!;
+    const plan: Plan = { format: v.format, pieces, lines };
+    const begun = p.state === 'working';
+    const file = join(v.dir, fileOf(p));
+    // The first version is kept, in case the change breaks it.
+    const safe = join(v.dir, '.hydrogen', p.id, `first-${p.role}`);
+    if (p.note && !p.problem && !begun && existsSync(file)) { mkdirSync(join(v.dir, '.hydrogen', p.id), { recursive: true }); copyFileSync(file, safe); }
+    mkdirSync(join(v.dir, folderOf(p)), { recursive: true });
+    p.state = 'working';
+    db.saveVideo(v);
+    try {
+      const task = P.piecePrompt(i, p, pieces, lines);
+      const [start, next] = p.note ? [`${task}\n\n${P.pieceChangePrompt(p)}`, P.pieceChangePrompt(p)] : [task, undefined];
+      let report = await this.work({ v, holder: p, piece: p, signal, start, next, begun });
+      for (let round = 0; ; round++) {
+        const problems = await checkPiece(studio.media, v.dir, p, plan);
+        if (!problems.length) break;
+        if (round >= 2) throw new Error(problems.join(' '));
+        const fix = P.pieceFixPrompt(p, problems);
+        report = await this.work({ v, holder: p, piece: p, signal, start: `${start}\n\n${fix}`, next: fix, begun: false });
+      }
+      p.report = report.trim().slice(0, 1200);
+      delete p.problem;
+      p.state = SHOWN.includes(p.role) && !p.returned ? 'ready' : 'done';
+      db.addActivity('claude', `${p.name}: ${p.role === 'scene' ? 'Finished the scene' : 'Finished'}`, v.id);
+    } catch (e) {
+      if (signal.aborted || outside(e)) throw e;
+      // One piece that will not work must not hold up the others.
+      if (p.note && existsSync(safe)) {
+        copyFileSync(safe, file);
+        p.state = 'done';
+        db.addActivity('hydrogen', `${p.name}: The change did not work out, so the first version stays`, v.id);
+      } else {
+        p.problem = (e as Error).message.slice(0, 600);
+        p.state = p.returned ? 'missing' : 'ready';
+        db.addActivity('hydrogen', `${p.name}: This did not work out (${p.problem.slice(0, 200)}). The supervisor decides`, v.id);
+      }
+    }
+    if (p.role === 'thumbnail' && p.state !== 'missing' && !p.problem) copyFileSync(file, join(v.dir, 'thumbnail.png'));
+    rmSync(safe, { force: true });
+    db.saveVideo(v);
+  }
+
+  /** The supervisor looks at what came in, and sends back what is not good enough. */
+  private async look(v: Video, i: P.ProduceInput, signal: AbortSignal, come: Piece[], also: Piece[]) {
+    try {
+      rmSync(join(v.dir, REVIEW), { force: true });
+      await this.work({ v, holder: v, signal, start: P.reportsPrompt(i, come, also, true), next: P.reportsPrompt(i, come, also, false), begun: false });
+      this.sendBack(v, come);
+    } catch (e) {
+      if (signal.aborted || outside(e)) throw e;
+      this.d.db.addActivity('hydrogen', `The supervisor could not look at some pieces (${(e as Error).message.slice(0, 200)})`, v.id);
+    }
+    for (const p of come) if (p.state === 'ready') p.state = p.problem ? 'missing' : 'done';
+    this.d.db.saveVideo(v);
+  }
+
+  /** Reads what the supervisor sent back. An unreadable list sends nothing back. */
+  private sendBack(v: Video, from: Piece[]) {
+    let back: z.infer<typeof P.SentBackSchema>['back'];
+    try { ({ back } = P.SentBackSchema.parse(JSON.parse(readFileSync(join(v.dir, REVIEW), 'utf8')))); } catch { return; }
+    for (const { id, why } of back) {
+      const p = from.find((x) => x.id === id);
+      if (!p) continue;
+      p.note = why.slice(0, 2000);
+      p.returned = true;
+      if (p.problem || p.state === 'missing') p.sessionId = null; // Someone new, without the failed attempts in mind.
+      p.state = 'waiting';
+      this.d.db.addActivity('claude', `${SUPERVISOR}: Sent "${p.name}" back: ${why.slice(0, 300)}`, v.id);
     }
   }
 
-  /** Runs Claude until the finished files pass the check, at most `rounds` times. */
-  private async finish(v: Video, studio: Studio, signal: AbortSignal, start: string, next: string, rounds: number) {
-    const { db } = this.d;
+  /** What the team built is offered to Hermes for later videos. */
+  private offer(v: Video, p: Piece) {
+    const [from, to] = [join(v.dir, folderOf(p)), join(v.dir, 'keep', p.id)];
+    if (existsSync(join(from, 'about.txt')) && !existsSync(to)) cpSync(from, to, { recursive: true, filter: (f) => !/\.blend\d+$/.test(f) });
+  }
+
+  /** A change to the finished video. The supervisor changes the edit, and scenes go back to those who made them, all at the same time. */
+  private async change(v: Video, studio: Studio, signal: AbortSignal, text: string, rounds: number) {
     const m = v.making!;
-    let begun = Boolean(m.begun);
-    let text = { start, next };
-    m.begun = true;
+    const i = this.input(v, studio);
+    const context = this.context(i);
+    const begun = Boolean(m.begun);
+    const pieces = m.pieces.filter((p) => p.role !== 'model' && p.role !== 'voice');
+    if (!pieces.length || this.d.team(this.route()) < 2) return this.finish(v, studio, signal, { start: `${context}\n\n${text}`, next: text, begun }, rounds);
+    if (!m.pieces.some(isOpen)) {
+      m.begun = true;
+      this.d.db.saveVideo(v);
+      rmSync(join(v.dir, REVIEW), { force: true });
+      const all = `${text}\n\n${P.handOutPrompt(pieces)}`;
+      await this.work({ v, holder: v, signal, start: `${context}\n\n${all}`, next: all, begun });
+      this.sendBack(v, pieces);
+      this.d.db.saveVideo(v);
+    }
+    const back = m.pieces.filter(isOpen);
+    if (!back.length) return this.finish(v, studio, signal, { start: `${context}\n\n${text}` }, rounds);
+    await this.crew(v, studio, signal);
+    const again = P.rejoinPrompt(back.map((p) => fileOf(p)));
+    await this.finish(v, studio, signal, { start: `${context}\n\n${text}\n\n${again}`, next: again, begun: false }, rounds);
+  }
+
+  /** Runs Claude until the finished files pass the check, at most `rounds` times. Without `next` the work is done already, and only the check is left. */
+  private async finish(v: Video, studio: Studio, signal: AbortSignal, o: { start: string; next?: string; begun?: boolean }, rounds: number) {
+    const { db } = this.d;
+    v.making!.begun = true;
     db.saveVideo(v);
+    let next = o.next;
+    let start = o.start;
+    let begun = Boolean(o.begun);
     for (let round = 1; ; round++) {
-      await this.work({ v, holder: v, signal, ...text, begun });
+      if (next) await this.work({ v, holder: v, signal, start, next, begun });
       begun = false;
       const report = await checkVideo(studio.media, v.dir, { format: v.format, targetSeconds: v.brief.targetSeconds });
       if (report.measures) writeFileSync(join(v.dir, 'measures.json'), JSON.stringify(report.measures));
       if (report.ok) return;
       db.addActivity('hydrogen', `The check found: ${report.problems.join(' ')}`, v.id);
       if (round >= rounds) throw new Error(report.problems.join(' '));
-      const fix = P.fixPrompt(report.problems);
-      text = { start: `${start}\n\n${fix}`, next: fix };
+      next = P.fixPrompt(report.problems);
+      start = `${o.start}\n\n${next}`;
     }
   }
 
@@ -252,9 +393,7 @@ export class Maker {
       mkdirSync(safe, { recursive: true });
       for (const f of files) if (existsSync(join(v.dir, f))) copyFileSync(join(v.dir, f), join(safe, f));
     }
-    const i = this.input(v, studio);
-    const context = v.making!.scenes.length ? P.assemblePrompt(i, v.making!.scenes, true) : P.producePrompt(i);
-    try { await this.finish(v, studio, signal, `${context}\n\n${text}`, text, 2); } catch (e) {
+    try { await this.change(v, studio, signal, text, 2); } catch (e) {
       if (signal.aborted || outside(e)) throw e;
       for (const f of files) if (existsSync(join(safe, f))) copyFileSync(join(safe, f), join(v.dir, f));
       this.d.db.addActivity('hydrogen', 'The change made it worse, so the version before it is used', v.id);
@@ -263,10 +402,17 @@ export class Maker {
   }
 }
 
-/** How many Claudes work on one video when the owner leaves it to Hydrogen. Each one needs room to render. */
+/** How many whole scenes this computer can render at the same time. */
+export const renderRoom = (cores: number, memoryGb: number) => (cores >= 12 && memoryGb >= 30 ? 4 : cores >= 8 && memoryGb >= 15 ? 3 : cores >= 4 && memoryGb >= 7 ? 2 : 1);
+
+/**
+ * How many specialists work at the same time when the owner leaves it to Hydrogen. More than can render at once:
+ * most of the time a specialist thinks and writes, and renders take turns.
+ */
 export function teamSize(chosen: number | null, via: Pick<Route, 'id'>, kind: string | null, cores: number, memoryGb: number): number {
-  if (chosen) return Math.min(6, Math.max(1, chosen));
+  if (chosen) return Math.min(8, Math.max(1, chosen));
   if (kind === 'local') return 1; // The same graphics card thinks and renders.
-  const room = cores >= 12 && memoryGb >= 30 ? 4 : cores >= 8 && memoryGb >= 15 ? 3 : cores >= 4 && memoryGb >= 7 ? 2 : 1;
-  return kind === 'free' ? Math.min(2, room) : room;
+  const room = renderRoom(cores, memoryGb);
+  if (kind === 'free') return Math.min(2, room); // Free accounts only take a few requests a minute.
+  return [1, 3, 5, 6][room - 1];
 }

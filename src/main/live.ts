@@ -82,6 +82,9 @@ export function watchHermes(h: Hermes, live: LiveLog, channel: string): Pick<Her
   };
 }
 
+const PIECES: [RegExp, string][] = [[/^scenes\//, 'Animating'], [/^models\//, 'Building'], [/^voice$/, 'Recording the voice'], [/^sound$/, 'Making the sound'], [/^thumbnail$/, 'Making the thumbnail']];
+const pieceText = (folder: string) => { const [start, text] = PIECES.find(([r]) => r.test(folder)) ?? [/^/, 'Making']; return folder.includes('/') ? `${text} ${folder.replace(start, '').replace(/-/g, ' ')}` : text; };
+
 export function watchClaude(c: Claude, live: LiveLog, channel: string): Pick<Claude, 'produce' | 'look'> {
   return {
     look: (...a) => live.track('hydrogen', 'claude', 'Looking at pictures', channel, () => c.look(...a)),
@@ -89,7 +92,7 @@ export function watchClaude(c: Claude, live: LiveLog, channel: string): Pick<Cla
       // Claude reports when it starts a tool, not when the tool ends. The next one starting means the last one is done.
       let end: ((ok?: boolean) => void) | null = null;
       try {
-        await live.track('hydrogen', 'claude', o.folder ? `Animating ${o.folder.replace('scenes/', '').replace(/-/g, ' ')}` : 'Making the video', channel, () => c.produce({
+        return await live.track('hydrogen', 'claude', o.folder ? pieceText(o.folder) : 'Making the video', channel, () => c.produce({
           ...o,
           onActivity: (t) => {
             const node = toolNode(t);
