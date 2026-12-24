@@ -38,6 +38,7 @@ let v: Video;
 let calls: { who: string; o: ProduceOptions }[];
 let act: (who: string, o: ProduceOptions, n: number) => Promise<void> | void;
 let team: number;
+let tight: boolean;
 let said: string[];
 let inspection: object;
 let atOnce: { now: number; most: number };
@@ -47,7 +48,7 @@ const who = (o: ProduceOptions) => o.job.part ?? (/^You are the supervisor of a 
 
 function maker() {
   return new Maker({
-    db, router: { pick: () => CLAUDE_ROUTE, nextFree: () => 0, explain: (_r, e) => e }, team: () => team, renders: 3, cores: 12, say: (t) => { said.push(t); }, changed: () => {}, frames: async () => 'F1: A fish.',
+    db, router: { pick: () => CLAUDE_ROUTE, nextFree: () => 0, explain: (_r, e) => e }, team: () => team, tight: () => tight, renders: 3, cores: 12, say: (t) => { said.push(t); }, changed: () => {}, frames: async () => 'F1: A fish.',
     studio: async () => ({ blender: 'b', filmcraft: 'f', media: { ffmpeg: real.ffmpeg!, ffprobe: real.ffprobe! }, encoders: ['libx264'], gpu: false, craft: () => ['soundcraft', 'effectcraft'].map((id) => ({ id, command: 'x', args: [] })) }),
     background: () => ({ well: [], badly: [], look: null, kept: [] }), ask: async (_p, schema) => schema.parse(inspection),
     claude: { produce: async (o) => {
@@ -92,6 +93,7 @@ beforeEach(() => {
   calls = [];
   atOnce = { now: 0, most: 0 };
   team = 8;
+  tight = false;
   said = [];
   inspection = { verdict: 'publish', note: 'Good.', problems: [] };
   act = normal;
@@ -118,9 +120,16 @@ describe('a supervisor with specialists', () => {
     expect(calls.filter((c) => c.o.job.part).every((c) => c.o.sessionId === null)).toBe(true);
   });
 
+  it('adds nobody while memory is short, and still finishes', async () => {
+    tight = true;
+    await run();
+    expect(atOnce.most).toBeLessThanOrEqual(2); // One specialist, and the supervisor who looks.
+    expect(new Set(Object.values(states()))).toEqual(new Set(['done']));
+  });
+
   it('gives each specialist only its own job, folder and tools', async () => {
     await run();
-    expect(call('deep-water')).toMatchObject({ folder: 'scenes/deep-water', job: { part: 'deep-water', role: 'scene', threads: 4, renders: 3 } });
+    expect(call('deep-water')).toMatchObject({ folder: 'scenes/deep-water', job: { part: 'deep-water', role: 'scene', threads: 3, renders: 3 } });
     expect(call('deep-water').prompt).toContain('scenes/deep-water/scene.mp4: 1920x1080');
     expect(call('deep-water').prompt).toContain('- 0.5s: "It is dark."');
     expect(call('deep-water').prompt).not.toContain('There it is.');

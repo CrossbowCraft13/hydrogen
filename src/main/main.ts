@@ -24,6 +24,7 @@ import { Gateway } from './providers/gateway';
 import { Router } from './providers/router';
 import { FIRST, Registry } from './registry';
 import { findHardware } from './studio/hardware';
+import { isTight } from './studio/room';
 import { Tools } from './tools';
 import { Updater } from './updater';
 import { GOOGLE, parseClient, ReconnectError, YouTube, type GoogleClient, type Tokens } from './youtube';
@@ -123,7 +124,7 @@ function openSlot(id: string): Slot {
   const alreadyAsked = (type: string) => db.notices(10).some((n) => !n.read && n.action?.type === type);
   const kept = new KeptLibrary(join(dir, 'kept'), db);
   const engine = new Engine({
-    db, router, kept, cores: cpus().length, renders: renderRoom(cpus().length, memoryGb), team: (via) => teamSize(appDb.settings().agents, via, preset(via.id)?.kind ?? null, cpus().length, memoryGb), hermes: watchHermes(hermes, live, id), claude: watchClaude(claude, live, id), youtube, studio, videosDir: join(dir, 'videos'), kit: join(res, 'hydrogen_kit.py'),
+    db, router, kept, cores: cpus().length, renders: renderRoom(cpus().length, memoryGb), tight: isTight, team: (via) => teamSize(appDb.settings().agents, via, preset(via.id)?.kind ?? null, cpus().length, memoryGb), hermes: watchHermes(hermes, live, id), claude: watchClaude(claude, live, id), youtube, studio, videosDir: join(dir, 'videos'), kit: join(res, 'hydrogen_kit.py'),
     region: (app.getLocaleCountryCode() || 'US').toUpperCase(),
     channelName: () => db.get<Channel>('channel')?.title ?? 'the channel',
     blocked: () => !tools.claude() ? 'Claude Code is missing' : router.missing() ? router.missing()
