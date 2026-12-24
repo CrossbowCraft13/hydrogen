@@ -162,6 +162,8 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
 @keyframes shoot { 45% { transform: translateX(26px); opacity: 0; } 46% { transform: translateX(-20px); opacity: 0; } }
 .count { min-width: 19px; height: 19px; border-radius: 10px; padding: 0 5px; font-size: 12px; line-height: 19px; text-align: center; background: var(--grad); color: var(--on-accent); }
 @media (max-width: 1160px) { .button.posted span, .button.nudge span, .button.style span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .top-tools .button.posted, .top-tools .button.nudge, .top-tools .button.style { padding: 0 10px; } }
+/* Further tabs need the room earlier. */
+@media (max-width: 1340px) { .top:has(.channel-tab + .channel-tab) .button:is(.posted, .nudge, .style) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .top:has(.channel-tab + .channel-tab) .button:is(.posted, .nudge, .style) { padding: 0 10px; } }
 @media (max-width: 1180px) { .top { gap: 8px; margin-inline: 20px; } .top-tools .choices button { padding-inline: 9px; } }
 @media (max-width: 1000px) { .channel-tab:not([aria-selected='true']) .channel-name { display: none; } .channel-tab:not([aria-selected='true']) { padding-right: 6px; } .channel-tab { max-width: 130px; } .top-tools { gap: 2px; } }
 

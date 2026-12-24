@@ -225,7 +225,7 @@ export function Web({ live, channels, progress }: { live: Live; channels: Channe
           </div>
         )}
       </div>
-      {channels.length > 1 && <p className="hint">Shows all {channels.length} channels together.</p>}
+      {channels.length > 1 && <p className="hint">Shows the work of all {channels.length} tabs together.</p>}
     </section>
   );
 }
