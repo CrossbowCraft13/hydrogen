@@ -4,10 +4,11 @@ import { Connect, Connected, Model } from './Ai';
 import { h, useAction } from './bridge';
 import { ChannelTabs } from './Channels';
 import { ConnectYouTube, GoogleKey } from './GoogleKey';
-import { ACCENTS, GRADIENTS, LANGUAGES, THEMES } from './options';
+import { LANGUAGES } from './options';
 import { MessageKinds, messagesOn, MessagesReady, MessagesSetup } from './Messages';
 import { fit, fromSvg, readFile } from './pictures';
 import { Rhythm } from './Rhythm';
+import { ThemePicker, ThemeRows } from './Themes';
 import { Button, Choices, Icon, Mark, Problem, Row, Select, Switch } from './ui';
 
 interface StepProps { s: Snapshot; next: () => void }
@@ -30,7 +31,7 @@ export function Wizard({ s }: { s: Snapshot }) {
         <div className="progress" role="progressbar" aria-label="Setup" aria-valuemin={1} aria-valuemax={steps.length} aria-valuenow={at + 1}><i style={{ transform: `scaleX(${(at + 1) / steps.length})` }} /></div>
         <span />
       </div>
-      <div className="step" key={at} ref={heading} tabIndex={-1}><Step s={s} next={() => go(at + 1)} /></div>
+      <div className="step panel" key={at} ref={heading} tabIndex={-1}><Step s={s} next={() => go(at + 1)} /></div>
     </main>
     </>
   );
@@ -42,11 +43,9 @@ function Frame({ title, lead, children, action }: { title: string; lead?: ReactN
 
 function Look({ s, next }: StepProps) {
   return (
-    <Frame title="Pick your color" action={<Button kind="main" onClick={next}>Continue</Button>}>
-      <div className="swatches" role="radiogroup" aria-label="Color">
-        {[...ACCENTS, ...GRADIENTS].map((a) => <button key={a.value} type="button" role="radio" aria-checked={s.settings.accent === a.value} aria-label={a.label} data-accent={a.value} onClick={() => h.settings({ accent: a.value })}><i /></button>)}
-      </div>
-      <Choices label="Appearance" value={s.settings.theme} options={THEMES} onChange={(theme) => h.settings({ theme })} />
+    <Frame title="Pick your theme" action={<Button kind="main" onClick={next}>Continue</Button>}>
+      <ThemePicker s={s.settings} />
+      <div className="rows"><ThemeRows s={s.settings} short /></div>
     </Frame>
   );
 }

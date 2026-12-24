@@ -47,6 +47,8 @@ Hydrogen keeps working from the tray when the window is closed.
 - **Channels.** The + beside the channel's name adds another one. Each has its own videos, Hermes memory and settings, and they work at the same time. A removed channel keeps its files, and comes back when it is connected again.
 - **Nudge.** An idea or a style for the next video, the next 3, 10 or 25, or all of them. Name a channel, such as @somechannel, and Hydrogen looks at its newest preview pictures so that Hermes can follow its look and format. It never takes over characters, footage or titles. The video being made now does not change.
 - **Power.** See [Power control](#power-control).
+- **Themes.** Nine of them, for light and dark: Hydrogen, Aurora, Ocean, Sunset, Ember, Orchid, Neon, Cosmos and Graphite. Each has its own background, gradient and surfaces. The background is live: the graphics card moves it, in small steps while a video is being made, and not at all while another window is in front. You can turn that off. Without hardware acceleration it is a picture.
+- **Liquid glass.** Off at first. Panels let the background through and bend it at their edges, and a slider sets how see-through they are.
 - **Posted.** Everything on the channel, with its numbers when you point at it. The score is Hydrogen's own: it compares a post with the others of its kind on the same channel. All other numbers come from YouTube. You can delete a video there too. That deletes it from YouTube for good, so only you can do it, never Hermes or an automatic step.
 
 ## Which AI

@@ -1,8 +1,8 @@
 export type Mode = 'manual' | 'auto';
 export type Format = 'video' | 'short';
 export type FormatPref = 'auto' | 'video' | 'short' | 'both';
-export type Accent = 'blue' | 'violet' | 'teal' | 'rose' | 'amber' | 'graphite' | 'aurora' | 'sunset' | 'ocean' | 'orchid' | 'ember' | 'neon';
-export type Background = 'plain' | 'glow' | 'shapes' | 'dots' | 'neon' | 'aurora' | 'orbits' | 'stars';
+/** A theme: its background, its gradient and its surfaces. Whether it is light or dark is the setting `theme`. */
+export type Skin = 'hydrogen' | 'aurora' | 'ocean' | 'sunset' | 'ember' | 'orchid' | 'neon' | 'cosmos' | 'graphite';
 export type View = 'simple' | 'advanced';
 
 /** Who answers for Claude Code and Hermes. `claude` is the owner's own Claude plan; the others are listed in main/providers/presets.ts. */
@@ -13,7 +13,7 @@ export interface Settings {
   onboarded: boolean;
   /** Last wizard step reached, so closing the app mid-setup never loses progress. */
   wizardStep: number;
-  accent: Accent;
+  skin: Skin;
   theme: 'system' | 'light' | 'dark';
   language: 'en-US' | 'en-GB';
   mode: Mode;
@@ -31,7 +31,12 @@ export interface Settings {
   paused: boolean;
   autoSuggested: boolean;
   view: View;
-  background: Background;
+  /** Whether the theme's background moves. */
+  liveBackground: boolean;
+  /** Liquid glass: panels that let the background through and bend it at their edges. */
+  glass: boolean;
+  /** How see-through the glass is, from 0 to 100. */
+  glassClear: number;
   showcase: 'newest' | 'viral';
   autoUpdate: boolean;
   /** Which AI does Claude Code's work. */
@@ -55,13 +60,13 @@ export interface Settings {
 }
 
 /** Settings of the app itself. All the others belong to one channel. */
-export const APP_SETTINGS = ['accent', 'theme', 'launchAtLogin', 'hardwareAcceleration', 'view', 'background', 'showcase', 'autoUpdate',
+export const APP_SETTINGS = ['skin', 'theme', 'launchAtLogin', 'hardwareAcceleration', 'view', 'liveBackground', 'glass', 'glassClear', 'showcase', 'autoUpdate',
   'provider', 'hermesProvider', 'fallback', 'models', 'effort', 'agents', 'powerControl', 'backupKeepsAwake', 'tellPower', 'tellPosted', 'tellNeedsYou', 'tellProblems'] as const satisfies readonly (keyof Settings)[];
 
 export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
   wizardStep: 0,
-  accent: 'blue',
+  skin: 'hydrogen',
   theme: 'system',
   language: 'en-US',
   mode: 'manual',
@@ -77,7 +82,9 @@ export const DEFAULT_SETTINGS: Settings = {
   paused: false,
   autoSuggested: false,
   view: 'simple',
-  background: 'plain',
+  liveBackground: true,
+  glass: false,
+  glassClear: 50,
   showcase: 'newest',
   autoUpdate: true,
   provider: 'claude',
