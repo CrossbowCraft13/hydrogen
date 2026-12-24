@@ -5,7 +5,7 @@ import { cpus, freemem, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { Api, Link } from '../shared/api';
-import { APP_SETTINGS, DEFAULT_SETTINGS, NUDGE_LENGTHS, type Channel, type Hardware, type NodeId, type NoticeAction, type Settings, type Snapshot, type Video, type VideoWithMetrics } from '../shared/types';
+import { APP_SETTINGS, DEFAULT_SETTINGS, NUDGE_LENGTHS, type Channel, type Hardware, type NodeId, Role, type NoticeAction, type Settings, type Snapshot, type Video, type VideoWithMetrics } from '../shared/types';
 import { Claude, type ClaudeAccount } from './agents/claude';
 import { Hermes } from './agents/hermes';
 import { identityPrompt, IdentitySchema } from './agents/prompts';
@@ -13,7 +13,7 @@ import { Db } from './db';
 import { Engine } from './engine';
 import { KeptLibrary } from './keep';
 import { forgetPost, readLibrary, refreshLibrary } from './library';
-import { LiveLog, watchClaude, watchHermes, watchYouTube } from './live';
+import { crewNode, LiveLog, watchClaude, watchHermes, watchYouTube } from './live';
 import { renderRoom, teamSize } from './maker';
 import { CHAT_HELP, CHAT_NAMES, Messenger, parseCommand, type News, type Saved as SavedChat } from './messenger';
 import { Power, windowsPower } from './power';
@@ -106,7 +106,7 @@ async function studio() {
   return {
     blender: tools.blender(), filmcraft: tools.craftCli('filmcraft'), media: media(), encoders: found.encoders,
     // Eevee needs a graphics card even when Cycles finds none it supports, so only the switch decides here.
-    gpu: s.hardwareAcceleration, craft: (dir: string) => tools.craftServers(dir),
+    gpu: s.hardwareAcceleration, craft: (dir: string) => tools.craftServers(dir, media().ffmpeg),
   };
 }
 
@@ -119,7 +119,7 @@ function openSlot(id: string): Slot {
   mkdirSync(dir, { recursive: true });
   const db = id === FIRST ? appDb : new Db(join(dir, 'hydrogen.db'));
   const hermes = new Hermes(tools.hermes, join(dir, 'hermes'), tools.claude, test?.hermesEnv);
-  const youtube = watchYouTube(new YouTube({ client: googleClient, tokens: () => unseal<Tokens>(db, 'googleTokens'), save: (t) => seal(db, 'googleTokens', t) }, test?.google), live, id);
+  const youtube = watchYouTube(new YouTube({ client: googleClient, tokens: () => unseal<Tokens>(db, 'googleTokens'), save: (t) => seal(db, 'googleTokens', t) }, test?.google), live, id, () => ['learning', 'planning'].includes(engine.status().phase));
   const alreadyAsked = (type: string) => db.notices(10).some((n) => !n.read && n.action?.type === type);
   const kept = new KeptLibrary(join(dir, 'kept'), db);
   const engine = new Engine({
@@ -143,7 +143,7 @@ function openSlot(id: string): Slot {
       if (!alreadyAsked('connect-youtube')) db.addNotice('action', 'YouTube is disconnected', 'Google ended the connection. Connect again so videos can be published.', { type: 'connect-youtube', label: 'Connect' });
     },
   });
-  return { id, dir, db, hermes, kept, youtube, engine, meter: new ProgressMeter(db), connecting: null, hermesSetup: null, lastNotice: db.notices(1)[0]?.id ?? 0 };
+  return { id, dir, db, hermes, kept, youtube, engine, meter: new ProgressMeter(db, Date.now, appDb), connecting: null, hermesSetup: null, lastNotice: db.notices(1)[0]?.id ?? 0 };
 }
 
 let slots: Slot[] = [];
@@ -316,7 +316,7 @@ function showcase(db: Db, videos: VideoWithMetrics[]): Snapshot['showcase'] {
   return { newest: out.at(-1) ?? pool.at(-1) ?? null, viral };
 }
 
-function nodes(): { id: NodeId; name: string; ready: boolean }[] {
+function nodes(): { id: NodeId; name: string; ready: boolean; role?: Role }[] {
   return [
     { id: 'hydrogen', name: 'Hydrogen', ready: true }, { id: 'hermes', name: 'Hermes', ready: Boolean(tools.hermes()) }, { id: 'claude', name: 'Claude', ready: account.signedIn || router.missing() === null },
     ...(router.pick('hermes') && router.pick('hermes')!.id !== 'claude' ? [{ id: 'ai', name: router.pick('hermes')!.name, ready: true }] : []),
@@ -324,6 +324,8 @@ function nodes(): { id: NodeId; name: string; ready: boolean }[] {
     { id: 'github', name: 'Updates', ready: updater.status().phase !== 'off' }, { id: 'files', name: 'Project files', ready: true }, { id: 'ffmpeg', name: 'FFmpeg', ready: true },
     { id: 'blender', name: 'Blender', ready: Boolean(tools.blender()) },
     ...tools.craft.filter((c) => c.install || tools.craftCli(c.id)).map((c) => ({ id: c.id, name: c.name, ready: Boolean(tools.craftCli(c.id)) })),
+    // The specialists come and go with their work.
+    ...slots.flatMap((s) => s.db.videos('producing').flatMap((v) => (v.making?.pieces ?? []).filter((p) => p.state === 'working').map((p) => ({ id: crewNode(v.dir, p.id), name: p.name, ready: true, role: p.role })))),
   ];
 }
 

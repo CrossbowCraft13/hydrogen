@@ -89,10 +89,11 @@ export class Tools {
   });
 
   /** Every craft app found, ready for Claude to use inside one project folder. */
-  craftServers(dir: string): CraftServer[] {
+  craftServers(dir: string, ffmpeg: string): CraftServer[] {
     return this.craft.flatMap((c) => {
       const command = this.craftCli(c.id);
-      return command ? [{ id: c.id, command, args: c.args.map((a) => a.replaceAll('{dir}', dir)) }] : [];
+      // AniCraft writes video with ffmpeg, and only looks for it on the PATH, where Hydrogen's own copy is not.
+      return command ? [{ id: c.id, command, args: c.args.map((a) => a.replaceAll('{dir}', dir)), ...(c.id === 'anicraft' ? { env: { ANICRAFT_FFMPEG: ffmpeg } } : {}) }] : [];
     });
   }
 

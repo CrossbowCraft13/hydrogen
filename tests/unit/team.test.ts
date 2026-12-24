@@ -16,7 +16,7 @@ const [whole, scene, thumb, line, mix] = ['whole.mp4', 'scene.mp4', 'thumb.png',
 const NAMES = ['deep-water', 'the-light', 'the-end'];
 /** One model for two scenes and the thumbnail, two spoken lines. */
 const plan = (seconds = 4) => ({
-  scenes: NAMES.map((id, n) => ({ id, name: id.replace('-', ' '), seconds, task: 'Something moves slowly through the picture.', uses: n ? ['fish'] : [] })),
+  scenes: NAMES.map((id, n) => ({ id, name: id.replace('-', ' '), seconds, task: 'Something moves slowly through the picture.', uses: n ? ['fish'] : [], ...(n === 1 ? { app: 'effectcraft' } : {}) })),
   lines: [{ scene: 'the-light', at: 1, text: 'There it is.' }, { scene: 'deep-water', at: .5, text: 'It is dark.' }],
   models: [{ id: 'fish', name: 'Glass fish', task: 'A fish made of glass, half a meter long.' }],
   sound: 'Slow and deep, with a swell at the light.', thumbnail: { task: 'The fish in front of the light.', uses: ['fish'] },
@@ -133,6 +133,38 @@ describe('a supervisor with specialists', () => {
     expect(JSON.parse(readFileSync(join(v.dir, 'voice', 'lines.json'), 'utf8'))).toMatchObject([{ file: 'voice/01.wav', start: .5, scene: 'deep-water' }, { file: 'voice/02.wav', start: 5 }]);
     expect(call('join').prompt).toContain('sound/mix.wav is complete, with narration and music');
     expect(existsSync(join(v.dir, 'keep', 'fish', 'about.txt'))).toBe(true); // Offered to Hermes for later videos.
+  });
+
+  it('makes each scene in the program that was chosen for it', async () => {
+    await run();
+    expect(v.making!.pieces.filter((p) => p.role === 'scene').map((p) => p.app)).toEqual(['blender', 'effectcraft', 'blender']);
+    expect(call('plan').prompt).toContain('"app": "blender | effectcraft"');
+    expect(call('the-light').prompt).toContain('This scene is made in EffectCraft.');
+    expect(call('deep-water').prompt).toContain('Make the picture in Blender without words');
+    for (const id of NAMES) expect(call(id).craft.map((c) => c.id)).toEqual(['effectcraft']);
+    // Whoever has an app is told how to work with it, and nobody reads about the others.
+    expect(call('the-light').prompt).toContain('renderQueue.render');
+    expect(call('the-light').prompt).not.toContain('bounce_mix');
+    expect(call('sound').prompt).toContain('bounce_mix');
+    expect(call('voice').prompt).not.toContain('The ArtCraft apps');
+  });
+
+  it('asks once about a plan that makes everything in Blender, and takes the answer', async () => {
+    const blender = { ...plan(), scenes: plan().scenes.map((s) => ({ ...s, app: 'blender' })) };
+    act = (w, o, n) => { normal(w, o); if (w === 'plan') writeFileSync(join(o.job.dir, 'plan.json'), JSON.stringify(n === 1 ? blender : plan())); };
+    await run();
+    expect(names().slice(0, 3)).toEqual(['plan', 'plan', 'voice']);
+    expect(calls[1].o.prompt).toContain('every scene is planned in Blender');
+    expect(v.making!.pieces.find((p) => p.id === 'the-light')!.app).toBe('effectcraft');
+  });
+
+  it('keeps an all Blender plan when the supervisor stands by it', async () => {
+    const blender = { ...plan(), scenes: plan().scenes.map((s) => ({ ...s, app: 'blender' })) };
+    act = (w, o) => { normal(w, o); if (w === 'plan') writeFileSync(join(o.job.dir, 'plan.json'), JSON.stringify(blender)); };
+    await run();
+    expect(names().filter((n) => n === 'plan')).toHaveLength(2);
+    expect(v.making).toMatchObject({ step: 'done' });
+    expect(new Set(Object.values(states()))).toEqual(new Set(['done']));
   });
 
   it('never runs more at once than allowed, with the supervisor beside them', async () => {

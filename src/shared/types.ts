@@ -140,6 +140,8 @@ export interface Piece {
   id: string; role: Role; name: string; task: string;
   /** Length of a scene. 0 for everything else. */
   seconds: number;
+  /** What a scene is made in. Missing in videos begun before 1.4, which used Blender. */
+  app?: 'blender' | 'effectcraft' | 'anicraft';
   /** Pieces that have to be there before this one can start. */
   needs: string[];
   /** `ready` is finished or failed, and waits for the supervisor to look at it. */
@@ -170,6 +172,8 @@ export interface Making {
   begun?: boolean;
   /** Made with the revision and the inspection. Missing for videos begun before 1.2. */
   team?: boolean;
+  /** How many may work at the same time. */
+  size?: number;
   /** The supervisor has prepared the video. */
   led?: boolean;
 }
@@ -283,7 +287,14 @@ export interface VideoStep {
 /** Someone on the team, as the window shows them. The supervisor has no role of its own. */
 export interface CrewMember { id: string; role: Role | 'supervisor'; name: string; state: Piece['state']; text: string }
 /** How far the video in progress is. */
-export interface VideoProgress { /** Who is on it, the supervisor first. Empty when one Claude makes it alone. */ crew: CrewMember[]; videoId: string | null; title: string; percent: number; estimate: boolean; steps: VideoStep[]; /** Milliseconds of work left, once there is something to base it on. */ left: number | null }
+export interface VideoProgress { /** Who is on it, the supervisor first. Empty when one Claude makes it alone. */ crew: CrewMember[]; videoId: string | null; title: string; percent: number; estimate: boolean; steps: VideoStep[]; /** Milliseconds of work left. */ left: number | null;
+  /** Milliseconds worked on it so far, without pauses and limits, and if that clock is running. */
+  spent: number | null; running: boolean;
+  /** How many earlier videos the time left is based on. */
+  known: number;
+  /** The programs that were used for it, most used first. */
+  tools: { id: string; times: number }[];
+}
 
 export interface ChannelTab { id: string; title: string; avatar: string; onboarded: boolean; phase: EngineStatus['phase']; attention: boolean; percent: number | null }
 
@@ -292,7 +303,8 @@ export type NodeId = 'hydrogen' | 'claude' | 'hermes' | 'youtube' | 'analytics' 
 export interface LiveCall { id: number; at: number; from: NodeId; to: NodeId; text: string; channelId: string | null; ms: number | null; ok: boolean | null }
 export interface Live {
   startedAt: number;
-  nodes: { id: NodeId; name: string; ready: boolean; calls: number; failed: number; averageMs: number | null; last: { at: number; text: string } | null }[];
+  /** `role` is set for a specialist, who is only there while it works. */
+  nodes: { id: NodeId; name: string; ready: boolean; role?: Role; calls: number; failed: number; averageMs: number | null; last: { at: number; text: string } | null }[];
   /** Calls that have not ended yet. */
   active: LiveCall[];
   /** Newest first. */

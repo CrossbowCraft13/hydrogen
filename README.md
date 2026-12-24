@@ -31,6 +31,8 @@ On the last step Hydrogen downloads Blender, FilmCraft, EffectCraft, AniCraft, S
 
 **The team.** The specialists report to the supervisor, and the supervisor answers to Hermes. A piece starts as soon as what it needs is there: scenes wait for the models they show, and the mix waits for the voice. Each specialist can only write in its own folder. When one fails, the supervisor gives the job to someone new with better instructions, or does it itself. Hydrogen decides how many work at once from the computer's processor and memory, or you choose in Settings, up to 8. That is more than can render at once, because specialists mostly think and write. Whole scenes take turns to render, and small test pictures never wait. To work without a team, turn off "Claude team" in Settings: a single Claude then makes everything, from the next video on. An AI on your own computer also works alone, unless you choose a number.
 
+**Which program does what.** The supervisor chooses a program for every scene: Blender where depth, light or a moving camera matter, EffectCraft for words, numbers, charts and maps, AniCraft for drawn characters. EffectCraft also finishes the scenes that come from Blender. SoundCraft makes the music and the mix, PhotoCraft the thumbnail, and FilmCraft the narration and the edit. A plan that uses only Blender is questioned once.
+
 **Honest ratings.** Hermes has to name the fact behind every remark: something a frame shows, something Hydrogen measured, or a number from YouTube. Hydrogen throws away any remark without one.
 
 **What stays.** Claude offers characters, sets and music from each video. Hermes keeps the ones that turned out well, and later videos use them instead of building them again. Hermes also writes down the channel's look and holds every video to it. Both are in the settings.
@@ -39,8 +41,9 @@ Hydrogen keeps working from the tray when the window is closed.
 
 ## The window
 
-- **Simple and Advanced.** Simple shows the current video, the last 28 days and your videos. Advanced adds a live web of every program Hydrogen talks to, everyone on the team and what they are doing, a log of each call, the computer's load, and what Hermes has learned.
-- **Steps.** From Idea to Upload, each with its percent, and the time left beside the total. Rendered frames and uploaded bytes are counted. What cannot be counted is judged from the work so far and marked as estimated. The time gets better with every video.
+- **Simple and Advanced.** Simple shows the current video, the last 28 days and your videos. Advanced adds a live web of every program Hydrogen talks to, with the supervisor handing out work to its specialists and Hermes reading the analytics, everyone on the team and what they are doing, a log of each call, the computer's load, and what Hermes has learned.
+- **Steps.** From Idea to Upload, each with its percent. Beside the total are the time worked on the video so far, without pauses, and the time left. Rendered frames and uploaded bytes are counted. What cannot be counted is judged from the work so far and marked as estimated. The time left is worked out from how long each kind of work took in your earlier videos, so it gets better with every video.
+- **Programs used.** The advanced view counts how often Blender and each ArtCraft app worked on the current video.
 - **Channels.** The + beside the channel's name adds another one. Each has its own videos, Hermes memory and settings, and they work at the same time. A removed channel keeps its files, and comes back when it is connected again.
 - **Nudge.** An idea or a style for the next video, the next 3, 10 or 25, or all of them. Name a channel, such as @somechannel, and Hydrogen looks at its newest preview pictures so that Hermes can follow its look and format. It never takes over characters, footage or titles. The video being made now does not change.
 - **Power.** See [Power control](#power-control).
