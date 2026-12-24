@@ -33,6 +33,9 @@ const LONG = String(6 * 3_600_000);
 /** Automatic leaves the choice to Claude Code, which has a good default for every model. */
 const effortArgs = (via: Route) => (via.effort === 'auto' ? [] : ['--effort', via.effort]);
 
+/** The last line of Claude Code's output. */
+type Ending = { is_error?: boolean; result?: string; errors?: string[] };
+
 export class Claude {
   constructor(
     private readonly bin: () => string | null,
@@ -138,7 +141,7 @@ export class Claude {
       ...(o.sessionId ? ['--resume', o.sessionId] : []),
     ];
 
-    let result: { is_error?: boolean; result?: string } | null = null;
+    let result: Ending | null = null;
     let resetsAt: number | undefined;
     let session = o.sessionId;
     const r = await run(this.command(), args, {
@@ -161,9 +164,10 @@ export class Claude {
         }
       },
     });
-    const final = result as { is_error?: boolean; result?: string } | null;
+    const final = result as Ending | null;
     if (!final) throw classify(r.stderr || (r.timedOut ? 'Claude ran out of time.' : r.stdout.slice(-600)), Date.now(), resetsAt);
-    if (final.is_error) throw classify(String(final.result ?? ''), Date.now(), resetsAt);
+    // What went wrong before the first answer, such as a conversation that is gone, is only in `errors`.
+    if (final.is_error) throw classify(final.result || final.errors?.join('\n') || r.stderr, Date.now(), resetsAt);
     return String(final.result ?? '');
   }
 }

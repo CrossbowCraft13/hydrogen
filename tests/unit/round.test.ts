@@ -150,9 +150,9 @@ describe('the team in the live view', () => {
 
     let studying = true;
     const y = watchYouTube({ channelDays: async () => [] } as any, live, 'main', () => studying);
-    await y.channelDays('2026-01-01');
+    await y.channelDays(30);
     studying = false;
-    await y.channelDays('2026-01-01');
+    await y.channelDays(30);
     expect(live.view([]).recent.slice(0, 2).map((c) => `${c.from} > ${c.to}`)).toEqual(['hydrogen > analytics', 'hermes > analytics']);
   });
 
