@@ -29,7 +29,7 @@ On the last step Hydrogen downloads Blender, FilmCraft, EffectCraft, AniCraft, S
 | Rate | Hermes | Tells Claude what it did well and what not, after publishing, and again when YouTube has numbers |
 | Learn | Hermes | Studies the numbers after 2 days, 1 week and 4 weeks |
 
-**The team.** The specialists report to the supervisor, and the supervisor answers to Hermes. A piece starts as soon as what it needs is there: scenes wait for the models they show, and the mix waits for the voice. Each specialist can only write in its own folder. When one fails, the supervisor gives the job to someone new with better instructions, or does it itself. Hydrogen decides how many work at once from the computer's processor and memory, or you choose in Settings, up to 8. That is more than can render at once, because specialists mostly think and write. Whole scenes take turns to render, and small test pictures never wait. To work without a team, turn off "Claude team" in Settings: a single Claude then makes everything, from the next video on. An AI on your own computer also works alone, unless you choose a number.
+**The team.** The specialists report to the supervisor, and the supervisor answers to Hermes. A piece starts as soon as what it needs is there: scenes wait for the models they show, and the mix waits for the voice. Each specialist can only write in its own folder. When one fails, the supervisor gives the job to someone new with better instructions, or does it itself. Hydrogen decides how many work at once from the computer's processor and memory, or you choose in Settings, up to 8. That is more than can render at once, because specialists mostly think and write. At most two whole scenes render at once, and small test pictures do not wait for them. To work without a team, turn off "Claude team" in Settings: a single Claude then makes everything, from the next video on. An AI on your own computer also works alone, unless you choose a number.
 
 **Which program does what.** The supervisor chooses a program for every scene: Blender where depth, light or a moving camera matter, EffectCraft for words, numbers, charts and maps, AniCraft for drawn characters. EffectCraft also finishes the scenes that come from Blender. SoundCraft makes the music and the mix, PhotoCraft the thumbnail, and FilmCraft the narration and the edit. A plan that uses only Blender is questioned once.
 
@@ -99,6 +99,10 @@ Hydrogen looks for a new release every four hours, downloads it, and installs it
 ## Hardware acceleration
 
 On by default, with a switch in Settings. Blender renders on the graphics card (OptiX, CUDA, HIP or oneAPI). Video is encoded with NVENC, AMF or Quick Sync. Each is tried on a real clip first, and the processor takes over when one fails.
+
+## Using the computer meanwhile
+
+Blender, Claude Code, ffmpeg and the ArtCraft apps run with a lower priority in Windows, so your own programs go first. Hydrogen leaves you one or two processor threads, and keeps a quarter of the memory free: when less than that is left, the next Blender and the next specialist wait until another is done. The graphics card has no such priority, so a game and a render on the same card still slow each other down. Pause Hydrogen for that.
 
 ## What it can reach
 

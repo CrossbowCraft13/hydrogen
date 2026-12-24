@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { constants, setPriority } from 'node:os';
 
 export interface RunOptions {
   cwd?: string;
@@ -41,11 +42,19 @@ export function start(cmd: string, args: string[], opts: { cwd?: string; env?: N
   return child;
 }
 
+/**
+ * Lets everything the owner does go first. Whatever the process starts later inherits this, on Windows too,
+ * so it also reaches Blender and the apps that Claude Code starts by itself.
+ */
+export function stepBack(pid = 0) { try { setPriority(pid, constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* It has ended already. */ } }
+
+/** Runs a program in the background and waits for its end. */
 export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise<RunResult> {
   return new Promise((resolve, reject) => {
     if (opts.signal?.aborted) { reject(new Error('Stopped')); return; }
     const max = opts.maxOutput ?? 4_000_000;
     const child = start(cmd, args, opts);
+    if (child.pid) stepBack(child.pid);
     const buf = { out: '', err: '' };
     const partial = { out: '', err: '' };
     let timedOut = false;
