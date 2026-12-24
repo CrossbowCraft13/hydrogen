@@ -96,10 +96,10 @@ vec3 scene(vec2 p) {
   vec2 s = p - vec2(.34, .04 + .015 * sin(T * .05)); float d = length(s);
   col = lay(col, C, .55 * exp(-d * 2.6));
   col = lay(col, mix(C, A, smoothstep(.2, -.2, s.y)), smoothstep(.2, .194, d) * (D > .5 ? .8 : .95));
-  float cloud = fbm(vec2(p.x * 1.3 - T * .012, p.y * 7. + 3.)); col = lay(col, mix(A, B, .5), smoothstep(.5, .8, cloud) * .3 * smoothstep(-.2, .25, p.y));
+  float cloud = fbm(vec2(p.x * 1.3 - T * .035, p.y * 7. + 3.)); col = lay(col, mix(A, B, .5), smoothstep(.5, .8, cloud) * .3 * smoothstep(-.2, .25, p.y));
   for (int i = 0; i < 4; i++) {
     float n = float(i);
-    float top = .02 - n * .135 + (fbm(vec2(p.x * (1.1 + n * .35) + n * 7.3 + T * .006 * (n + 1.), n * 3.)) - .5) * (.3 - n * .025);
+    float top = .02 - n * .135 + (fbm(vec2(p.x * (1.1 + n * .35) + n * 7.3 + T * .016 * (n + 1.), n * 3.)) - .5) * (.3 - n * .025);
     vec3 far = mix(mix(col, D > .5 ? mix(G, B, .3) : mix(G, B, .45), .6), D > .5 ? G : mix(mix(A, B, .5), G, .42), n * .3);
     far = lay(far, C, .16 * smoothstep(.16, 0., top - p.y) * (1. - n * .2));
     col = mix(col, far, smoothstep(-.0015, .0015, top - p.y));
@@ -129,7 +129,7 @@ vec3 scene(vec2 p) {
   orchid: `
 vec3 scene(vec2 p) {
   vec2 q = turn(-.5) * p * vec2(1.5, 2.1) + vec2(1.3, .4);
-  for (int i = 1; i < 6; i++) { float n = float(i); q.x += .5 / n * cos(n * 1.7 * q.y + T * .08 + n); q.y += .4 / n * cos(n * 1.4 * q.x - T * .06 + n * 2.); }
+  for (int i = 1; i < 6; i++) { float n = float(i); q.x += .5 / n * cos(n * 1.7 * q.y + T * .13 + n); q.y += .4 / n * cos(n * 1.4 * q.x - T * .1 + n * 2.); }
   float fold = sin(q.y * 4.2 + q.x * 1.5), e = .5 + .5 * fold;
   vec3 tint = mix(A, B, .5 + .5 * sin(q.y * 1.3 + q.x + 1.));
   vec3 col = lay(G, mix(tint, C, .3), .1 + .34 * e * e);
