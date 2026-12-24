@@ -77,6 +77,7 @@ export class LiveLog {
 const HERMES: [RegExp, string][] = [
   [/^Decide the next video/, 'Choosing the next video'], [/^The video is finished/, 'Writing the title and description'],
   [/is published\. It cannot/, 'Rating the video'], [/^Take a quick look/, 'Inspecting the video'], [/^Study the results/, 'Studying the results'],
+  [/^The owner writes to you/, 'Talking with you'],
 ];
 
 /** What Hermes passes on to Claude once it has decided. */

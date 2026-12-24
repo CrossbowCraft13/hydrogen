@@ -20,7 +20,7 @@ export function MessagesSetup({ s }: { s: Snapshot }) {
   const name = NAMES[m.platform ?? on];
   if (m.phase === 'on' || (m.to !== null && m.phase === 'starting')) return (
     <div className="rows">
-      <Row title={name} note={m.phase === 'on' ? `Writes to ${m.to || 'you'}. Reply there to approve a video or ask for a change.` : 'Connecting'}>
+      <Row title={name} note={m.phase === 'on' ? `Writes to ${m.to || 'you'}. Write back as you would to a person: ask what is going on, or say what should change.` : 'Connecting'}>
         <div className="connect-actions"><Button kind="quiet" busy={a.busy} onClick={() => a.run(h.messagingTest)}>Send a test</Button><Button kind="quiet" onClick={() => a.run(h.messagingDisconnect)}>Disconnect</Button></div>
       </Row>
       <Problem text={a.error} />

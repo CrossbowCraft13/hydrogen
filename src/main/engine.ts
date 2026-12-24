@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import type { z } from 'zod';
-import type { Brief, Details, EngineStatus, Metrics, Mode, Nudge, Point, Settings, Strategy, Video } from '../shared/types';
+import { NUDGE_LENGTHS, type Brief, type Details, type EngineStatus, type Metrics, type Mode, type Nudge, type Point, type Settings, type Strategy, type Video } from '../shared/types';
 import type { Claude } from './agents/claude';
 import { KeyError, LimitError, SignedOutError } from './agents/errors';
 import { frameFacts, measureFacts, numberFacts, proven, type Fact } from './agents/evidence';
@@ -155,6 +155,35 @@ export class Engine {
     void this.kick();
   }
 
+  /** A new title or description for a video that waits. It goes on waiting. */
+  edit(id: string, edits: Partial<Pick<Details, 'title' | 'description'>>) {
+    const v = this.waiting(id);
+    if (!v.details) throw new Error('This video has no title yet.');
+    v.details = { ...v.details, title: edits.title?.trim() || v.details.title, description: edits.description?.trim() || v.details.description };
+    v.title = v.details.title;
+    this.d.db.saveVideo(v);
+    this.d.changed();
+  }
+
+  /** Gives up the video in the making, so that Hermes plans another one. Its idea is not used again. */
+  drop(id: string) {
+    const v = this.d.db.video(id);
+    if (!v || !['planned', 'producing', 'describing', 'publishing'].includes(v.status) || v.youtubeId) throw new Error('This video is not in the making any more.');
+    this.d.db.set('dropped', id);
+    // Whoever works on it stops first, and could still save it until then. The next step puts it away.
+    this.stop();
+    void this.kick();
+  }
+
+  nudge(text: string, videos: number | null) {
+    const t = text.trim().slice(0, 600);
+    if (t.length < 3) throw new Error('Write a few words about your idea.');
+    if (this.d.db.nudges().length >= 8) throw new Error('Eight nudges are active already. Remove one first.');
+    if (!NUDGE_LENGTHS.includes(videos)) throw new Error('Choose how long it lasts.');
+    this.d.db.addNudge(t, videos);
+    this.d.changed();
+  }
+
   /**
    * Starts the next video without waiting for the results of the last one, once. A usage limit, a pause and a video that is
    * not out yet still come first. Returns why it cannot start now, or null.
@@ -185,6 +214,7 @@ export class Engine {
 
   private async step(): Promise<boolean> {
     const { db } = this.d;
+    this.putAway();
     const s = db.settings();
     if (!s.onboarded) { this.set('setup', 'Finish setup to begin'); return false; }
     if (s.paused) { this.set('paused', 'Paused'); return false; }
@@ -222,6 +252,19 @@ export class Engine {
     } catch (e) {
       return await this.recover(e as Error, active);
     } finally { this.abort = null; }
+  }
+
+  /** Discards the video that the owner gave up on while it was being made. */
+  private putAway() {
+    const id = this.d.db.get<string>('dropped');
+    if (!id) return;
+    this.d.db.set('dropped', null);
+    const v = this.d.db.video(id);
+    // The upload may have been faster.
+    if (!v || v.youtubeId || !['planned', 'producing', 'describing', 'awaiting_approval', 'publishing'].includes(v.status)) return;
+    this.move(v, 'discarded');
+    this.tidy(v);
+    this.d.db.addActivity('hydrogen', `Gave up "${v.title}" because you asked for it`, v.id);
   }
 
   /** The video that went out last. */

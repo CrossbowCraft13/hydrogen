@@ -87,7 +87,19 @@ In Settings you choose whether a backup AI keeps the computer awake at your Clau
 
 ## On your phone
 
-Hermes can write to you on Telegram, Discord or Slack through a bot of your own: when a video is out, when it needs your word, when something is wrong, or when the computer sleeps and wakes. You choose which. Answer with `approve`, `change: ...`, `discard`, `status`, `pause` or `resume`. The bot only listens to you. It knows you by a code from the setup.
+Hermes can write to you on Telegram, Discord or Slack through a bot of your own: when a video is out, when it needs your word, when something is wrong, or when the computer sleeps and wakes. You choose which. The bot only listens to you. It knows you by a code from the setup.
+
+Write back as you would to a person. Hermes knows what is being made and by whom, every video with its numbers and its rating, what it has learned, your settings, and how the computer is doing. Some examples:
+
+- "How far is the video, and what is taking so long?"
+- "Why did the last one do worse than the one before?"
+- "Shorter titles from now on, and post daily."
+- "Call it The glass squid and make the ending faster."
+- "Send me the thumbnail." "Stop this one, I don't like the idea." "Start the next one now."
+
+Under its answer, Hydrogen writes what was really done. Publishing, discarding or giving up a video, and switching to automatic, wait for your "yes". Deleting a published video, and everything about accounts and keys, only works in the window.
+
+`status`, `pause`, `resume`, `approve`, `change: ...` and `discard` are carried out at once, without an AI, so they also work while your plan is at its limit. Conversations use a little of the same plan.
 
 ## Updates
 
@@ -111,7 +123,7 @@ Blender, Claude Code, ffmpeg and the ArtCraft apps run with a lower priority in 
 
 - Claude Code gets the video's own folder, Blender, ffmpeg and the ArtCraft apps. It has no shell and no web access. The ffmpeg tool refuses paths outside the folder.
 - The scripts Claude writes for Blender are ordinary Python programs. Blender does not sandbox them, so they run with your user's rights.
-- Hermes gets its memory and skills only, in its own folder, separate from any other Hermes on the computer. For messages it has a second folder without any AI, so nothing that arrives there is ever read by a model.
+- Hermes gets its memory and skills only, in its own folder, separate from any other Hermes on the computer. Messages arrive in a second folder without any AI. Hydrogen passes on only what you wrote yourself. In a conversation Hermes can only name what should be done, from a fixed list, and Hydrogen checks it and does it.
 - Google's tokens, AI keys and the bot's token are encrypted with your Windows account.
 - Everything is stored in `%APPDATA%\Hydrogen`.
 
