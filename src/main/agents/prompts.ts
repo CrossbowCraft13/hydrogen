@@ -92,7 +92,7 @@ export type Identity = z.infer<typeof IdentitySchema>;
 
 const rhythm = (s: Settings) => [
   `Format: ${{ auto: 'your choice of videos and Shorts', video: 'videos only', short: 'Shorts only', both: 'both videos and Shorts' }[s.format]}.`,
-  `Posting: ${s.postsPerWeek ? `${s.postsPerWeek} a week` : 'your choice'}.`,
+  `Posting: ${s.postsPerWeek ? `${s.postsPerWeek} a week` : 'your choice, up to 3 a week. The next video is only begun once the last one has two days of results'}.`,
   `Video length: ${s.videoMinutes ? `about ${s.videoMinutes} minutes` : 'your choice, 1 to 10 minutes'}. Short length: ${s.shortSeconds ? `about ${s.shortSeconds} seconds` : 'your choice, 15 to 60 seconds'}.`,
   `Made for kids: ${s.madeForKids ? 'yes' : 'no'}. Language: ${s.language === 'en-GB' ? 'British English' : 'American English'}.`,
 ].join('\n');

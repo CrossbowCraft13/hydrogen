@@ -97,10 +97,16 @@ export class Router {
 
   private limits(): Record<string, number> { return this.d.get<Record<string, number>>('aiLimits') ?? {}; }
   limitedUntil(id: ProviderId): number | null { const t = this.limits()[id] ?? 0; return t > this.now() ? t : null; }
-  /** Remembers that an AI is at its limit. Every channel shares it. */
-  limited(id: ProviderId, until: number) { this.d.set('aiLimits', { ...this.limits(), [id]: until }); this.d.changed(); }
-  /** Something was fixed, such as a sign-in, so everything may be tried again. */
-  clearLimits(id?: ProviderId) { this.d.set('aiLimits', id ? { ...this.limits(), [id]: 0 } : {}); }
+  /** Remembers that an AI is at its limit, or cannot be used for another reason until then. Every channel shares it. */
+  limited(id: ProviderId, until: number, why: 'limit' | 'access' = 'limit') {
+    this.d.set('aiLimits', { ...this.limits(), [id]: until });
+    if (why === 'limit') this.d.set('aiSpent', { ...this.d.get<Record<string, number>>('aiSpent'), [id]: until });
+    this.d.changed();
+  }
+  /** It can be used again, as after a sign-in. A usage limit stays, because signing in again does not refill it. */
+  accessible(id: ProviderId) { this.d.set('aiLimits', { ...this.limits(), [id]: this.d.get<Record<string, number>>('aiSpent')?.[id] ?? 0 }); }
+  /** There is room again. */
+  clearLimits(id: ProviderId) { for (const k of ['aiLimits', 'aiSpent']) this.d.set(k, { ...this.d.get<Record<string, number>>(k), [id]: 0 }); }
 
   private backup(): ProviderId | null {
     const s = this.d.settings();

@@ -210,7 +210,7 @@ describe.skipIf(!real.claude)('the real Claude Code', () => {
   });
   it('sees that nobody is signed in', async () => {
     const c = new Claude(() => real.claude, { command: '', args: [], env: {} }, { CLAUDE_CONFIG_DIR: join(work, 'empty') });
-    expect((await c.account()).signedIn).toBe(false);
+    expect((await c.account())?.signedIn).toBe(false);
   });
   it('starts the browser sign-in and hands over the address', async () => {
     const c = new Claude(() => real.claude, { command: '', args: [], env: {} }, { CLAUDE_CONFIG_DIR: join(work, 'login'), BROWSER: 'true' });

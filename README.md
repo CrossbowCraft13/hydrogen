@@ -29,6 +29,8 @@ On the last step Hydrogen downloads Blender, FilmCraft, EffectCraft, AniCraft, S
 | Rate | Hermes | Tells Claude what it did well and what not, after publishing, and again when YouTube has numbers |
 | Learn | Hermes | Studies the numbers after 2 days, 1 week and 4 weeks |
 
+**The wait between videos.** The next video is planned when the last one has been out for 2 days and Hermes has learned from its numbers. That makes about 3 videos a week at most. Only when you choose to post daily does the next one start right away.
+
 **The team.** The specialists report to the supervisor, and the supervisor answers to Hermes. A piece starts as soon as what it needs is there: scenes wait for the models they show, and the mix waits for the voice. Each specialist can only write in its own folder. When one fails, the supervisor gives the job to someone new with better instructions, or does it itself. Hydrogen decides how many work at once from the computer's processor and memory, or you choose in Settings, up to 8. That is more than can render at once, because specialists mostly think and write. At most two whole scenes render at once, and small test pictures do not wait for them. To work without a team, turn off "Claude team" in Settings: a single Claude then makes everything, from the next video on. An AI on your own computer also works alone, unless you choose a number.
 
 **Which program does what.** The supervisor chooses a program for every scene: Blender where depth, light or a moving camera matter, EffectCraft for words, numbers, charts and maps, AniCraft for drawn characters. EffectCraft also finishes the scenes that come from Blender. SoundCraft makes the music and the mix, PhotoCraft the thumbnail, and FilmCraft the narration and the edit. A plan that uses only Blender is questioned once.
@@ -62,6 +64,7 @@ Claude Code makes the videos, and Hermes runs the channel. The AI behind each of
 | Your own key | Claude API, OpenAI, OpenRouter, DeepSeek, Z.ai, Kimi, Grok, Groq, Mistral, or any other address | You pay the maker for what you use |
 
 - **Backup.** A second AI that takes over while the first is at its limit, and steps back when the limit ends.
+- **At the limit of your Claude plan** nothing is begun until it refreshes. Before it starts something, Hydrogen asks Claude Code how full the plan is, so it also notices what you used yourself. It never goes on with extra usage, which costs money. A finished video still goes out.
 - **Model.** Hydrogen tries the models out with one small question and picks one that can use tools and see pictures. You can pick another.
 - **Effort.** How long the AI thinks, or automatic.
 - Keys are encrypted with your Windows account. Claude Code and Hermes never get them: they talk to Hydrogen on your computer, and Hydrogen adds the key.
