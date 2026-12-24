@@ -14,7 +14,8 @@ export function startGoogle(port = 0) {
   };
   const server = createServer(async (req, res) => {
     const u = new URL(req.url, 'http://x');
-    const chunks = []; for await (const c of req) chunks.push(c);
+    const chunks = [];
+    try { for await (const c of req) chunks.push(c); } catch { return; } // Whoever asked was stopped in the middle of it. There is nobody to answer.
     const body = Buffer.concat(chunks);
     const json = (o, code = 200) => { res.statusCode = code; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); };
     const error = (code, reason, message = reason) => json({ error: { code, message, errors: [{ reason }] } }, code);
