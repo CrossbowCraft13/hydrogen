@@ -429,6 +429,16 @@ describe('channels to feel like', () => {
     expect(db.references()[0].feel?.looks).toContain('squid');
   });
 
+  it('does not look at any on a used up plan', async () => {
+    add();
+    planUntil = now + 5 * HOUR;
+    await start();
+    expect(asked).toHaveLength(0);
+    expect(engine.status()).toMatchObject({ phase: 'waiting', until: planUntil });
+    await advanceTo(planUntil);
+    expect(db.references()[0].feel).toBeDefined();
+  });
+
   it('leaves a video alone that was planned before', async () => {
     await start();
     expect(db.videos()[0].status).toBe('awaiting_approval');

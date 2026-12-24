@@ -158,11 +158,11 @@ export class Tools {
     rmSync(join(this.dir, 'install-hermes.ps1'), { force: true });
   }
 
-  /** Installs Blender and the craft apps that are missing. Downloads run side by side. */
-  async installStudio(): Promise<{ failed: string[] }> {
+  /** Installs Blender and the craft apps that are missing, except the ones named. Downloads run side by side. */
+  async installStudio(except: string[] = []): Promise<{ failed: string[] }> {
     const jobs: Promise<void>[] = [];
-    if (!this.blender()) jobs.push(this.track('blender', 'Blender', (p) => this.installBlender(p)));
-    for (const c of this.craft) if (c.install && !this.craftCli(c.id)) jobs.push(this.track(c.id, c.name, (p) => this.installCraft(c, p)));
+    if (!this.blender() && !except.includes('blender')) jobs.push(this.track('blender', 'Blender', (p) => this.installBlender(p)));
+    for (const c of this.craft) if (c.install && !this.craftCli(c.id) && !except.includes(c.id)) jobs.push(this.track(c.id, c.name, (p) => this.installCraft(c, p)));
     const results = await Promise.allSettled(jobs);
     if (this.craftCli('filmcraft')) await this.installVoices().catch(() => {}); // The built-in voice still works without them.
     return { failed: results.flatMap((r) => (r.status === 'rejected' ? [(r.reason as Error).message] : [])) };

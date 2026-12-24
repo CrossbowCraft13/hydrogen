@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { ChannelDay, EngineStatus, Kept, Metrics, Settings, Video, VideoProgress } from '../../shared/types';
+import type { ChannelDay, EngineStatus, Kept, Metrics, Order, Settings, Video, VideoProgress } from '../../shared/types';
 import { nudgeLength, pointText } from '../../shared/types';
 import type { Db } from '../db';
 
@@ -34,7 +34,7 @@ export type Talk = z.infer<typeof TalkSchema>;
 export interface Said { who: 'owner' | 'hermes' | 'hydrogen'; text: string; at: number; asks?: boolean }
 
 /** One channel, as the conversation sees it. */
-export interface Subject { name: string; db: Db; status: EngineStatus; next: number | null; progress: VideoProgress | null; kept: Kept[] }
+export interface Subject { name: string; single?: boolean; db: Db; status: EngineStatus; next: number | null; progress: VideoProgress | null; kept: Kept[] }
 
 /** The labels Hermes uses, so it never has to copy a long id. */
 export interface Labels { videos: Map<string, { channel: number; id: string }>; nudges: Map<string, { channel: number; id: string }> }
@@ -100,32 +100,36 @@ export function subject(s: Subject, i: number, labels: Labels, now: number): str
   const making = by('planned', 'producing', 'describing', 'publishing');
   const over = by('failed', 'discarded').slice(-4).reverse();
   const strategy = db.strategy();
+  const order = s.single ? db.get<Order>('order') : null;
   const notices = db.notices(20).filter((n) => !n.read && n.kind !== 'info').slice(0, 6);
   const parts: [string, string][] = [
     ['Right now', [
-      `${s.status.text}${s.status.until ? ` (${clock(s.status.until)})` : ''}.${set.paused ? ' The owner or Hydrogen has paused this channel.' : ''}`,
+      `${s.status.text}${s.status.until ? ` (${clock(s.status.until)})` : ''}.${set.paused ? ` The owner or Hydrogen has paused this ${s.single ? 'video' : 'channel'}.` : ''}`,
       s.next && s.next > now ? `Next piece of work without the owner: ${clock(s.next)}.` : '',
       p?.videoId ? `Whole video: ${p.percent}%${p.estimate ? ' (estimated)' : ''}.${p.spent ? ` Worked on for ${span(p.spent)}.` : ''}${p.left ? ` About ${span(p.left)} of work left.` : ''}` : '',
       p?.videoId ? `Steps: ${p.steps.map((x) => `${x.name} ${x.state === 'done' ? 'done' : `${Math.round(x.percent)}%${x.detail ? ` (${x.detail})` : ''}`}`).join(', ')}.` : '',
       p?.crew.length ? `The team:\n${p.crew.map((c) => `- ${c.name}: ${c.text}`).join('\n')}` : '',
       p?.tools.length ? `Programs used for it: ${p.tools.map((t) => `${t.id} ${t.times} times`).join(', ')}.` : '',
     ].filter(Boolean).join('\n')],
+    ['What the owner ordered', order ? `${cut(order.about, 1500)}${order.media.length ? ` With ${order.media.length} of the owner's own files.${order.use ? ` ${cut(order.use, 400)}` : ''}` : ''}` : ''],
     ['In the making', list(making, (v) => `${v.status}. ${cut(v.brief.premise, 300)}${v.feedback ? ` The owner asked for: ${cut(v.feedback, 300)}` : ''}${v.error ? ` Last problem: ${cut(v.error, 200)}` : ''}`)],
     ['Finished, waiting for the owner\'s yes', list(by('awaiting_approval'), (v) => `${cut(v.brief.premise, 200)} Description: ${cut(v.details?.description ?? '', 400)}`)],
+    ['With the owner already, and can still be changed', list(by('finished'), (v) => cut(v.brief.premise, 200))],
     ['Uploaded, goes public on its own', list(by('scheduled'), (v) => (v.publishAt ? clock(v.publishAt) : 'soon'))],
     ['Published, newest first', list(by('published').slice(-12).reverse(), (v) => `${v.publishedAt ? `${span(now - v.publishedAt)} ago` : ''}, ${numbers(db.latestMetrics(v.id))}${v.critique ? `. You rated it ${v.critique.score}/10` : ''}. https://youtu.be/${v.youtubeId}`)],
     ['Given up or discarded', list(over, (v) => (v.status === 'failed' ? `failed: ${cut(v.error ?? '', 200)}` : 'discarded'))],
-    ['The channel', `${channel ? `${channel.subscribers} subscribers, ${channel.views} views, ${channel.videoCount} videos.` : 'YouTube is not connected.'}\nLast 28 days: ${total(days.slice(-28))}.\nThe 28 days before: ${total(days.slice(0, -28))}.`],
+    ['The channel', s.single ? '' : `${channel ? `${channel.subscribers} subscribers, ${channel.views} views, ${channel.videoCount} videos.` : 'YouTube is not connected.'}\nLast 28 days: ${total(days.slice(-28))}.\nThe 28 days before: ${total(days.slice(0, -28))}.`],
     ['Your strategy', strategy ? `${strategy.focus} ${strategy.formatMix} ${strategy.postsPerWeek} posts a week, best around ${strategy.bestHour}:00.` : ''],
     ['What you learned', db.lessons(10).map((l) => `- ${cut(l.text, 200)}`).join('\n')],
     ['The owner\'s nudges', db.nudges().map((n) => { const l = `N${labels.nudges.size + 1}`; labels.nudges.set(l, { channel: i, id: n.id }); const last = nudgeLength(n); return `- ${l} (${last === null ? 'every video' : `used for ${n.videoIds.length} of ${last}`}): ${cut(n.text, 300)}`; }).join('\n')],
+    ['The channels every video should feel like', db.references().map((r) => `- ${r.title}${r.feel ? '' : r.problem ? `: could not be looked at. ${cut(r.problem.text, 150)}` : ': not looked at yet'}`).join('\n')],
     ['The look every video keeps', cut(db.get<string>('look') ?? '', 1500)],
     ['Kept for later videos', s.kept.map((k) => k.name).join(', ')],
-    ['Settings of this channel', settingLines(set, false)],
+    ['Settings of this channel', s.single ? '' : settingLines(set, false)],
     ['Waiting for the owner in the window', notices.map((n) => `- ${n.title}: ${cut(n.body, 200)}`).join('\n')],
     ['What happened, newest first', db.activity(25).map((a) => `- ${clock(a.at)}, ${a.actor}: ${cut(a.text, 160)}`).join('\n')],
   ];
-  return `# Channel C${i + 1}: "${s.name}"\n${parts.filter(([, t]) => t.trim()).map(([h, t]) => `## ${h}\n${t}`).join('\n')}`;
+  return `# ${s.single ? 'Single video' : 'Channel'} C${i + 1}: "${s.name}"\n${parts.filter(([, t]) => t.trim()).map(([h, t]) => `## ${h}\n${t}`).join('\n')}`;
 }
 
 /** Everything about one video, for a closer question. */
@@ -163,8 +167,10 @@ const WHO: Record<Said['who'], string> = { owner: 'Owner', hermes: 'You', hydrog
 export function talkPrompt(i: TalkInput): { prompt: string; labels: Labels } {
   const labels: Labels = { videos: new Map(), nudges: new Map() };
   const channels = i.subjects.map((s, n) => subject(s, n, labels, i.now)).join('\n\n');
-  const many = i.subjects.length > 1;
-  const prompt = `The owner writes to you on their phone. Answer like a capable colleague who runs the channel${many ? 's' : ''} for them, and do what they ask.
+  const real = i.subjects.filter((s) => !s.single).length;
+  const singles = real < i.subjects.length;
+  const me = i.subjects[i.me];
+  const prompt = `The owner writes to you on their phone. Answer like a capable colleague who ${real ? `runs the channel${real > 1 ? 's' : ''}` : 'looks after the videos they ordered'} for them, and do what they ask.
 
 # How to answer
 - Answer what was asked, first and directly, in the owner's language. One to four sentences for most questions. More only when they ask for detail.
@@ -186,8 +192,8 @@ Put these in "actions". Hydrogen carries them out and adds a line about each one
 - forget_nudge: takes back the nudge named in "nudge".
 - look: replaces the look every video keeps. "text" is the complete new look.
 - set: changes one of the settings listed below. "setting" is its key, "value" the new value.
-- picture: sends the thumbnail of "video", or an overview of its frames when there is none.
-Only possible in Hydrogen's window: deleting a published video, connecting or removing a channel, an AI or an account, keys, "made for kids", and watching a video before it is published. Say so when they ask for it.
+${singles ? '- A single video belongs to no channel, and the owner downloads it in Hydrogen. Of all this, only pause, resume, approve (the owner is happy with it), change, edit and picture work for it. Change also works after they have it.\n' : ''}- picture: sends the thumbnail of "video", or an overview of its frames when there is none.
+Only possible in Hydrogen's window: deleting a published video, connecting or removing a channel, the channels that the videos should feel like (the Style button), ordering, downloading or deleting a single video, an AI or an account, keys, "made for kids", and watching a video before it is published. Say so when they ask for it.
 "lookUp" gets you more before you answer: the label of a video for its brief, description, rating and history, or "numbers" for fresh numbers from YouTube. Then you are asked again.
 
 # How Hydrogen works
@@ -207,7 +213,8 @@ ${i.history.length ? i.history.map((h) => `${WHO[h.who]} (${clock(h.at)}): ${h.t
 ${i.open.length ? `\nHydrogen asked the owner to confirm this and has no answer yet: ${i.open.join('; ')}. If the new message clearly says yes to it, set "confirmed" to true and do not list it again under "actions". If they want something else, leave it false. The question is then withdrawn.\n` : ''}
 # The new message from the owner, ${clock(i.now)}
 ${i.text}
+${me.single ? '' : `
 
-If it holds a lasting preference about ${many ? `"${i.subjects[i.me].name}", the only channel your memory is about` : 'the channel'}, also save it with your memory tool.`;
+If it holds a lasting preference about ${i.subjects.length > 1 ? `"${me.name}", the only channel your memory is about` : 'the channel'}, also save it with your memory tool.`}`;
   return { prompt, labels };
 }

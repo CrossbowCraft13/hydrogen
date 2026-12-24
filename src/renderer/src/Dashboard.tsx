@@ -12,6 +12,7 @@ import { StyleButton } from './References';
 import { SettingsSheet, VideoSheet } from './sheets';
 import { Overall, Steps } from './Steps';
 import { Showcase } from './Showcase';
+import { SingleMain } from './Single';
 import { Button, Choices, Icon, Mark, Problem, usePopover } from './ui';
 import { Web } from './Web';
 
@@ -32,16 +33,16 @@ export function Dashboard({ s }: { s: Snapshot }) {
         <div className="top-tools">
           {s.update.phase === 'ready' && <button type="button" className="button update" onClick={() => h.updateInstall()} title={`Hydrogen ${s.update.next} is ready`}><Icon name="refresh" />Update</button>}
           <Choices label="View" value={view} options={[{ value: 'simple', label: 'Simple' }, { value: 'advanced', label: 'Advanced' }]} onChange={(v) => { setLibrary(false); void h.settings({ view: v }); }} />
-          <button type="button" className={`button posted ${library ? 'on' : ''}`} aria-pressed={library} onClick={() => setLibrary(!library)}><Icon name="grid" /><span>Posted</span></button>
+          {!s.single && <><button type="button" className={`button posted ${library ? 'on' : ''}`} aria-pressed={library} onClick={() => setLibrary(!library)}><Icon name="grid" /><span>Posted</span></button>
           <NudgeButton key={s.channelId} nudges={s.nudges} />
           <StyleButton key={`style-${s.channelId}`} s={s} />
-          <Choices label="Mode" value={s.settings.mode} options={[{ value: 'manual', label: 'Manual' }, { value: 'auto', label: 'Automatic' }]} onChange={(m) => h.mode(m)} />
+          <Choices label="Mode" value={s.settings.mode} options={[{ value: 'manual', label: 'Manual' }, { value: 'auto', label: 'Automatic' }]} onChange={(m) => h.mode(m)} /></>}
           <PowerButton s={s} />
-          <Bell notices={s.notices} onReview={setOpen} onSettings={() => setSettings(true)} />
+          <Bell notices={s.notices} onReview={s.single ? () => {} : setOpen} onSettings={() => setSettings(true)} />
           <button type="button" className="icon-button gear" aria-label="Settings" onClick={() => setSettings(true)}><Icon name="gear" /></button>
         </div>
       </header>
-      {library ? <Library key={s.channelId} s={s} onOpen={setOpen} onClose={() => setLibrary(false)} /> : <main className={`dash ${view}`} key={`${s.channelId}-${view}`}>
+      {s.single ? <SingleMain key={s.channelId} s={s} order={s.single} now={<Now s={s} waiting={null} onReview={setOpen} />} /> : library ? <Library key={s.channelId} s={s} onOpen={setOpen} onClose={() => setLibrary(false)} /> : <main className={`dash ${view}`} key={`${s.channelId}-${view}`}>
         <div className="dash-main">
           <Now s={s} waiting={waiting ?? null} onReview={setOpen} />
           {view === 'advanced' && <><Web live={s.live} channels={s.channels} progress={s.progress} /><div className="pair"><CallLog s={s} /><Services s={s} /></div></>}
@@ -120,7 +121,7 @@ function Now({ s, waiting, onReview }: { s: Snapshot; waiting: Video | null; onR
       <div className="now-text">
         <h1>{s.engine.text || 'Starting'}{s.engine.until ? ` ${when(s.engine.until)}` : ''}</h1>
         {stand && working && <p className="stand-in">{stand} stands in until the limit ends.</p>}
-        <p aria-live="polite">{working && current ? <><b>{current.title}</b>{latest && <span>{latest.text}, {ago(latest.at)}</span>}</> : s.engine.phase === 'paused' ? 'Nothing is made or published until you resume. Uploads that are already scheduled still go out.' : s.activity[0]?.text}</p>
+        <p aria-live="polite">{working && current ? <><b>{current.title}</b>{latest && <span>{latest.text}, {ago(latest.at)}</span>}</> : s.engine.phase === 'paused' ? s.single ? 'Your video goes on from here when you resume.' : 'Nothing is made or published until you resume. Uploads that are already scheduled still go out.' : s.activity[0]?.text}</p>
       </div>
       {s.progress && working && <Overall progress={s.progress} />}
       <Button onClick={() => h.pause(!s.settings.paused)}><Icon name={s.settings.paused ? 'play' : 'pause'} />{s.settings.paused ? 'Resume' : 'Pause'}</Button>

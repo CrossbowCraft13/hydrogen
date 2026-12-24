@@ -41,12 +41,22 @@ On the last step Hydrogen downloads Blender, FilmCraft, EffectCraft, AniCraft, S
 
 Hydrogen keeps working from the tray when the window is closed.
 
+### One video without a channel
+
+The + at the top also makes a single video that belongs to no channel. No YouTube account or Google key is needed for it, and nothing is uploaded.
+
+1. **Questions.** What it is about, your own pictures, clips or sound and how to use them, the shape, the length, a narrator or none, and which programs may work on it. A program that is turned off is not connected for this video. Blender, EffectCraft or AniCraft has to stay on, because one of them makes the pictures.
+2. **Making.** The same steps and the same team as for a channel, up to the title.
+3. **Your review.** Watch it and press **Download**, or say what should change, as often as you like. That also works after the download, and from your phone with `change: ...`.
+
+It has its own tab and works next to your channels. Hydrogen uses copies of your files. The video and those copies stay until you press **Delete this video**.
+
 ## The window
 
 - **Simple and Advanced.** Simple shows the current video, the last 28 days and your videos. Advanced adds a live web of every program Hydrogen talks to, with the supervisor handing out work to its specialists and Hermes reading the analytics, everyone on the team and what they are doing, a log of each call, the computer's load, and what Hermes has learned.
 - **Steps.** From Idea to Upload, each with its percent. Beside the total are the time worked on the video so far, without pauses, and the time left. Rendered frames and uploaded bytes are counted. What cannot be counted is judged from the work so far and marked as estimated. The time left is worked out from how long each kind of work took in your earlier videos, so it gets better with every video.
 - **Programs used.** The advanced view counts how often Blender and each ArtCraft app worked on the current video.
-- **Channels.** The + beside the channel's name adds another one. Each has its own videos, Hermes memory and settings, and they work at the same time. A removed channel keeps its files, and comes back when it is connected again.
+- **Channels.** The + beside the channel's name adds another one, or [a single video](#one-video-without-a-channel). Each has its own videos, Hermes memory and settings, and they work at the same time. A removed channel keeps its files, and comes back when it is connected again.
 - **Nudge.** An idea or a style for the next video, the next 3, 10 or 25, or all of them. Name a channel, such as @somechannel, and Hydrogen looks at its newest preview pictures so that Hermes can follow its look and format. It never takes over characters, footage or titles. The video being made now does not change.
 - **Style.** Paste up to six other channels, as links or @names, and every video from the next plan on is made to feel like them. A link to one of their videos works too. Hydrogen looks at their most watched recent videos, at the preview pictures and at moments from inside them, and at their titles and usual length. Hermes plans with that, Claude gets it for the pictures, and the channel's own look moves toward it. Under **What Hydrogen saw** you can read what it goes by. It never takes over characters, footage, titles or ideas, and it cannot hear them. A nudge still comes first.
 - **Power.** See [Power control](#power-control).

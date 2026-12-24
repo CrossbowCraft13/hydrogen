@@ -35,11 +35,11 @@ const video = (title: string, status: VideoStatus, more: Partial<Video> = {}): V
     details: { title, description: `About ${title}`, tags: ['sea'], categoryId: '27', realisticSyntheticContent: false }, ...more,
   };
 };
-function channel(name: string): Channel {
+function channel(name: string, single = false): Channel {
   const db = new Db(join(mkdtempSync(join(root, 'db-')), 'h.db'), () => now);
   db.updateSettings({ onboarded: true, about: 'The deep sea' });
   return {
-    id: name, name, db, ready: true, progress: () => null, kept: () => [],
+    id: name, name, single, db, ready: true, progress: () => null, kept: () => [],
     engine: {
       status: () => ({ phase: 'waiting', text: 'A video is waiting for your approval', until: null }), nextWork: () => null, pause: vi.fn(), approve: vi.fn(), requestChanges: vi.fn(), discard: vi.fn(), edit: vi.fn(), drop: vi.fn(),
       nudge: vi.fn((t: string, n: number | null) => { db.addNudge(t, n); }), setMode: vi.fn(), refresh: vi.fn(async () => {}), startNext: vi.fn(() => null),
@@ -263,4 +263,66 @@ describe('a plain yes', () => {
     expect(engine.approve).not.toHaveBeenCalled();
     expect(engine.drop).not.toHaveBeenCalled();
   });
+});
+
+describe('a single video', () => {
+  beforeEach(() => {
+    channels.push(channel('Rocket birthday', true));
+    channels[1].db.set('order', { about: 'A birthday video for my sister, who loves space.', use: '', media: [], format: 'video', seconds: null, narration: true, without: [] });
+    channels[1].db.saveVideo(video('Rocket birthday', 'awaiting_approval'));
+  });
+
+  it('is told apart from a channel, which goes on being the one that is meant', async () => {
+    replies = [{ reply: 'Sure.', actions: [{ do: 'nudge', text: 'More jellyfish' }, { do: 'start' }] }];
+    expect(await say('more jellyfish please, and start')).toContain('More jellyfish');
+    expect(prompts[0]).toContain('# Single video C2: "Rocket birthday"');
+    expect(prompts[0]).toContain('A birthday video for my sister');
+    expect(prompts[0]).toContain('who runs the channel for them');
+    expect(channels[0].engine.nudge).toHaveBeenCalledOnce();
+    expect(channels[0].engine.startNext).toHaveBeenCalledOnce();
+  });
+
+  it('can be changed and accepted, but not published, steered or thrown away', async () => {
+    const { engine } = channels[1];
+    replies = [
+      (p) => ({ actions: [{ do: 'change', video: label(p, 'Rocket birthday'), text: 'A longer ending' }] }),
+      (p) => ({ actions: [{ do: 'discard', video: label(p, 'Rocket birthday') }, { do: 'nudge', channel: 'C2', text: 'More planets' }, { do: 'pause', channel: 'C2' }] }),
+      (p) => ({ actions: [{ do: 'approve', video: label(p, 'Rocket birthday') }] }),
+    ];
+    await say('make the ending longer');
+    expect(engine.requestChanges).toHaveBeenCalledWith('id-Rocket birthday', 'A longer ending');
+    const answer = await say('throw it away, more planets, and pause it');
+    expect(answer).toContain('can only be deleted in Hydrogen\'s window');
+    expect(answer).toContain('That only works for a channel.');
+    expect(engine.discard).not.toHaveBeenCalled();
+    expect(engine.nudge).not.toHaveBeenCalled();
+    expect(engine.pause).toHaveBeenCalledWith(true);
+    expect(channels[0].engine.pause).not.toHaveBeenCalled();
+    expect(await say('I like it')).toContain('"Rocket birthday" is ready to download in Hydrogen.');
+    expect(engine.approve).toHaveBeenCalledOnce();
+  });
+
+  it('answers the exact words too', async () => {
+    const { engine } = channels[1];
+    expect(await say('discard')).toContain('can only be deleted in Hydrogen\'s window');
+    expect(await say('approve')).toContain('ready to download');
+    expect(engine.discard).not.toHaveBeenCalled();
+    expect(engine.approve).toHaveBeenCalledOnce();
+  });
+
+  it('can still be changed once the owner has it, and is enough to talk about without a channel', async () => {
+    channels.shift();
+    channels[0].db.saveVideo(video('Rocket birthday', 'finished'));
+    replies = [(p) => ({ actions: [{ do: 'change', video: label(p, 'Rocket birthday'), text: 'Softer music' }] })];
+    await say('softer music');
+    expect(channels[0].engine.requestChanges).toHaveBeenCalledWith('id-Rocket birthday', 'Softer music');
+    expect(prompts[0]).toContain('looks after the videos they ordered');
+    expect(prompts[0]).not.toContain('memory tool');
+  });
+});
+
+it('knows which channels the videos should feel like', async () => {
+  channels[0].db.addReference({ id: 'UCtiny', title: 'Tiny Worlds', avatar: '' });
+  await say('which channels do you follow?');
+  expect(prompts[0]).toContain('- Tiny Worlds: not looked at yet');
 });

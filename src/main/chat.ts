@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { EngineStatus, Kept, Settings, Video, VideoProgress } from '../shared/types';
 import { KeyError, LimitError, SignedOutError } from './agents/errors';
 import type { Hermes } from './agents/hermes';
-import { soul } from './agents/prompts';
+import { orderSoul, soul } from './agents/prompts';
 import { clock, closeUp, plainValue, TALK_SETTINGS, TalkSchema, talkPrompt, type Deed, type Labels, type Said, type Talk } from './agents/talk';
 import type { Db } from './db';
 import type { Engine } from './engine';
@@ -13,6 +13,8 @@ import type { Router } from './providers/router';
 /** A channel that can be talked about. */
 export interface Channel {
   id: string; name: string; db: Db;
+  /** One video that belongs to no channel. It follows its own order and is downloaded, not published. */
+  single?: boolean;
   engine: Pick<Engine, 'status' | 'nextWork' | 'pause' | 'approve' | 'requestChanges' | 'discard' | 'edit' | 'drop' | 'nudge' | 'setMode' | 'refresh' | 'startNext'>;
   hermes: Pick<Hermes, 'ask' | 'writeSoul'>;
   /** Its Hermes is set up. */
@@ -52,6 +54,8 @@ const KEEP = 24;
 const OPEN = 60 * MIN;
 const YES = /^(?:yes|yep|yeah|yes please|sure|ok|okay|do it|go ahead|confirm|confirmed)[.!]*$/i;
 const NO = /^(?:no|nope|no thanks|cancel|stop|don'?t|never ?mind)[.!]*$/i;
+const KEEPS_SINGLE = 'A single video can only be deleted in Hydrogen\'s window. You can still say what should change.';
+const taken = (title: string) => `Good. "${title}" is ready to download in Hydrogen.`;
 const upper = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 /** A chat is not the place for a long text, and the services cut long messages into pieces. */
 const LONGEST = 3500;
@@ -124,7 +128,8 @@ export class Chat {
     const w = waiting[(c.n ?? 1) - 1];
     if (!w) return 'There is no video with that number.';
     if (c.type === 'change') { w.s.engine.requestChanges(w.v.id, c.text); return `Claude makes that change to "${w.v.title}".`; }
-    if (c.type === 'approve') { w.s.engine.approve(w.v.id); return `Approved. "${w.v.title}" goes to YouTube.`; }
+    if (w.s.single && c.type === 'discard') return KEEPS_SINGLE;
+    if (c.type === 'approve') { w.s.engine.approve(w.v.id); return w.s.single ? taken(w.v.title) : `Approved. "${w.v.title}" goes to YouTube.`; }
     w.s.engine.discard(w.v.id);
     return `Discarded "${w.v.title}".`;
   }
@@ -138,7 +143,7 @@ export class Chat {
     return this.d.channels().map((s) => {
       const e: EngineStatus = s.engine.status();
       const p = ['planning', 'producing', 'describing', 'publishing', 'learning'].includes(e.phase) ? s.progress() : null;
-      return `${s.name}: ${e.text}${e.until ? ` (${clock(e.until)})` : ''}${p ? `. ${p.title}, about ${p.percent}%` : ''}`;
+      return `${s.name}: ${e.text}${e.until ? ` (${clock(e.until)})` : ''}${p ? `. ${s.single ? 'A' : `${p.title}, a`}bout ${p.percent}%` : ''}`;
     }).join('\n') || 'No channel is set up yet.';
   }
 
@@ -181,7 +186,9 @@ export class Chat {
 
   private async answer(text: string, history: Said[]): Promise<string> {
     const channels = this.d.channels();
-    const me = channels.find((c) => c.id === this.d.open() && c.ready) ?? channels.find((c) => c.ready);
+    // The memory of a channel is worth more here than that of a single video.
+    const able = channels.filter((c) => c.ready).sort((a, b) => Number(Boolean(a.single)) - Number(Boolean(b.single)));
+    const me = able.find((c) => c.id === this.d.open() && !c.single) ?? able[0];
     if (!me) throw new Error('it is not set up yet.');
     const open = this.open && this.now() - this.open.at < OPEN ? this.open : null;
     this.open = null; // A question that is not answered now is withdrawn.
@@ -191,7 +198,7 @@ export class Chat {
     for (let round = 0; ; round++) {
       const t = talkPrompt({
         text, history, app: this.d.app(), settings: this.d.settings(), found, me: channels.indexOf(me), now: this.now(), open: open?.steps.map((s) => s.ask!) ?? [],
-        subjects: channels.map((c) => ({ name: c.name, db: c.db, status: c.engine.status(), next: c.engine.nextWork(), progress: c.progress(), kept: c.kept() })),
+        subjects: channels.map((c) => ({ name: c.name, single: c.single, db: c.db, status: c.engine.status(), next: c.engine.nextWork(), progress: c.progress(), kept: c.kept() })),
       });
       labels = t.labels;
       r = await this.ask(me, t.prompt);
@@ -215,7 +222,7 @@ export class Chat {
     if (this.d.router.pick('hermes')?.id === 'claude') await this.d.checkPlan();
     const via = this.d.router.pick('hermes');
     if (!via) throw new LimitError(this.d.router.nextFree('hermes'));
-    c.hermes.writeSoul(soul(c.db.settings(), c.name));
+    c.hermes.writeSoul(c.single ? orderSoul(c.db.settings()) : soul(c.db.settings(), c.name));
     // A chat should not take minutes, so without a wish of the owner Hermes thinks briefly.
     try { return await c.hermes.ask(prompt, TalkSchema, { via: { ...via, effort: via.effort === 'auto' ? 'low' : via.effort }, timeoutMs: 5 * MIN }); } catch (e) {
       const why = this.d.router.explain(via, e as Error);
@@ -254,10 +261,16 @@ export class Chat {
     const many = channels.length > 1;
     const where = (c: Channel) => (many ? `${c.name}: ` : '');
     const now = (run: Step['run']): Step => ({ ask: null, run });
-    const channel = (): Channel => {
+    const subject = (): Channel => {
       const n = /^C(\d+)$/i.exec(a.channel?.trim() ?? '');
-      const c = n ? channels[Number(n[1]) - 1] : many ? null : channels[0];
+      const real = channels.filter((c) => !c.single);
+      const c = n ? channels[Number(n[1]) - 1] : real.length === 1 ? real[0] : null;
       if (!c) throw new Error('it was not clear which channel is meant.');
+      return c;
+    };
+    const channel = (): Channel => {
+      const c = subject();
+      if (c.single) throw new Error(`"${c.name}" is a single video. That only works for a channel.`);
       return c;
     };
     const video = (...status: Video['status'][]): { c: Channel; v: Video } => {
@@ -273,19 +286,19 @@ export class Chat {
     switch (a.do) {
       case 'pause': case 'resume': {
         const stop = a.do === 'pause';
-        const which = a.channel ? [channel()] : channels;
+        const which = a.channel ? [subject()] : channels;
         return now(() => { this.pause(which, stop); return `${stop ? 'Paused' : 'Working again'}${many ? `: ${which.map((c) => c.name).join(', ')}` : ''}.`; });
       }
       case 'start': {
         const c = channel();
         return now(() => { const why = c.engine.startNext(); if (why) throw new Error(`${where(c)}${why}`); return `${where(c)}The next video is started now.`; });
       }
-      case 'approve': { const { c, v } = video('awaiting_approval'); return { ask: `publish "${v.title}" on YouTube`, run: () => { const title = c.db.video(v.id)?.title ?? v.title; c.engine.approve(v.id); return `Approved. "${title}" goes to YouTube.`; } }; }
-      case 'discard': { const { c, v } = video('awaiting_approval'); return { ask: `discard "${v.title}" for good`, run: () => { c.engine.discard(v.id); return `Discarded "${v.title}".`; } }; }
-      case 'drop': { const { c, v } = video('planned', 'producing', 'describing', 'publishing'); return { ask: `give up "${v.title}"`, run: () => { c.engine.drop(v.id); return `Gave up "${v.title}".`; } }; }
-      case 'change': { const { c, v } = video('awaiting_approval'); const t = text('What should be different'); return now(() => { c.engine.requestChanges(v.id, t); return `Sent back to Claude: "${v.title}". ${t}`; }); }
+      case 'approve': { const { c, v } = video('awaiting_approval'); if (c.single) return now(() => { c.engine.approve(v.id); return taken(v.title); }); return { ask: `publish "${v.title}" on YouTube`, run: () => { const title = c.db.video(v.id)?.title ?? v.title; c.engine.approve(v.id); return `Approved. "${title}" goes to YouTube.`; } }; }
+      case 'discard': { const { c, v } = video('awaiting_approval', 'finished'); if (c.single) throw new Error('a single video can only be deleted in Hydrogen\'s window.'); return { ask: `discard "${v.title}" for good`, run: () => { c.engine.discard(v.id); return `Discarded "${v.title}".`; } }; }
+      case 'drop': { const { c, v } = video('planned', 'producing', 'describing', 'publishing'); if (c.single) throw new Error('a single video can only be deleted in Hydrogen\'s window.'); return { ask: `give up "${v.title}"`, run: () => { c.engine.drop(v.id); return `Gave up "${v.title}".`; } }; }
+      case 'change': { const { c, v } = video('awaiting_approval', 'finished'); const t = text('What should be different'); return now(() => { c.engine.requestChanges(v.id, t); return `Sent back to Claude: "${v.title}". ${t}`; }); }
       case 'edit': {
-        const { c, v } = video('awaiting_approval');
+        const { c, v } = video('awaiting_approval', 'finished');
         const [title, description] = [a.title?.trim() || undefined, a.text?.trim() || undefined];
         if (!title && !description) throw new Error('the new title or description was missing.');
         return now(() => { c.engine.edit(v.id, { title, description }); return [title && `New title: "${title}".`, description && `New description: ${description}`].filter(Boolean).join('\n'); });

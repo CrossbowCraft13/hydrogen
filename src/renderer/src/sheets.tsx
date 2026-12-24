@@ -99,12 +99,12 @@ export function SettingsSheet({ s, onClose }: { s: Snapshot; onClose: () => void
   const lost = s.youtube.needsReconnect || !s.youtube.connected;
   return (
     <Sheet title="Settings" onClose={onClose}>
-      <h3>{s.channels.length > 1 ? `Channel: ${s.youtube.channel?.title ?? 'not connected'}` : 'Channel'}</h3>
+      {!s.single && <><h3>{s.channels.length > 1 ? `Channel: ${s.youtube.channel?.title ?? 'not connected'}` : 'Channel'}</h3>
       <label className="field"><span>What it is about</span><textarea rows={4} value={about} onChange={(e) => setAbout(e.target.value)} /></label>
       <Rhythm s={s.settings} />
-      {s.channels.length > 1 && <div className="rows"><Row title="Remove this channel" note={sure ? 'It stops here and is signed out. Nothing on YouTube changes. Connect it again later and Hermes still remembers it.' : undefined}>
+      {s.channels.filter((c) => !c.single).length > 1 && <div className="rows"><Row title="Remove this channel" note={sure ? 'It stops here and is signed out. Nothing on YouTube changes. Connect it again later and Hermes still remembers it.' : undefined}>
         {sure ? <Button kind="danger" busy={remove.busy} onClick={async () => { if (await remove.run(() => h.channelRemove(s.channelId))) onClose(); }}>Remove</Button> : <Button kind="quiet" onClick={() => setSure(true)}>Remove</Button>}
-      </Row><Problem text={remove.error} /></div>}
+      </Row><Problem text={remove.error} /></div>}</>}
       <h3>AI</h3>
       <AiSettings s={s} claude={<>
         <Row title="Claude plan" note={s.claude.signedIn ? `Signed in${s.claude.email ? ` as ${s.claude.email}` : ''}` : 'Signed out'}>
@@ -126,14 +126,14 @@ export function SettingsSheet({ s, onClose }: { s: Snapshot; onClose: () => void
           <Switch label="Stay awake for the backup" on={s.settings.backupKeepsAwake} onChange={(backupKeepsAwake) => set({ backupKeepsAwake })} />
         </Row>}
       </div>
-      <h3>Connections</h3>
+      {!s.single && <><h3>Connections</h3>
       <div className="rows">
         <Row title="YouTube" note={lost ? 'Not connected' : s.youtube.channel?.title}>
           {!lost && <Button kind="quiet" busy={yt.busy} onClick={() => yt.run(h.youtubeDisconnect)}>Disconnect</Button>}
         </Row>
         {lost && (s.youtube.hasClient ? <ConnectYouTube /> : <GoogleKey />)}
         <Problem text={yt.error} />
-      </div>
+      </div></>}
       <h3>Studio</h3>
       <div className="rows">
         <Row title="Hardware acceleration" note={!s.settings.hardwareAcceleration ? 'Off. Everything runs on the processor. The app window changes after a restart.' : s.hardware ? `Rendering: ${s.hardware.renderer}. Encoding: ${s.hardware.encoderName}.` : 'Checking your graphics card'}>

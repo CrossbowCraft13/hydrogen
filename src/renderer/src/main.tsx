@@ -6,6 +6,7 @@ import { useSnapshot } from './bridge';
 import { Dashboard } from './Dashboard';
 import { Glass } from './Glass';
 import { Splash } from './Splash';
+import { SingleWizard } from './Single';
 import './styles.css';
 import { themeOf, useMode, wear } from './themes/themes';
 import { Wizard } from './Wizard';
@@ -29,7 +30,7 @@ function App() {
       {s && !splash && <Backdrop skin={skin} mode={mode} live={s.settings.liveBackground && s.settings.hardwareAcceleration} busy={s.channels.some((c) => c.percent !== null)} />}
       {glass && s?.settings.hardwareAcceleration && <Glass />}
       <div className="titlebar" />
-      {splash || !s ? <Splash onDone={done} /> : <div className="page">{s.settings.onboarded ? <Dashboard s={s} /> : <Wizard key={s.channelId} s={s} />}</div>}
+      {splash || !s ? <Splash onDone={done} /> : <div className="page">{s.settings.onboarded ? <Dashboard s={s} /> : s.single ? <SingleWizard key={s.channelId} s={s} order={s.single} /> : <Wizard key={s.channelId} s={s} />}</div>}
     </>
   );
 }
