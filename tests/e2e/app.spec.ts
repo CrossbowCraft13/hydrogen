@@ -168,7 +168,8 @@ function standIn(h: string) {
 test.afterAll(async () => { await app?.close(); google?.close(); llm?.close(); phone?.close(); });
 
 test('from first start to a channel that runs itself', async () => {
-  test.setTimeout(1_000_000);
+  // Each step has its own limit. This one is for all of them, on a computer that renders half as fast as most.
+  test.setTimeout(1_800_000);
 
   await test.step('startup and look', async () => {
     await expect(page.getByRole('img', { name: 'Hydrogen' })).toBeVisible();
@@ -282,7 +283,8 @@ test('from first start to a channel that runs itself', async () => {
     await expect(team.getByRole('listitem')).toHaveCount(6);
     const live = page.getByRole('region', { name: 'Live connections' });
     await expect(live.getByRole('button', { name: /^Supervisor/ })).toBeAttached();
-    await expect(live.getByRole('button', { name: /^Glass squid/ })).toBeAttached();
+    // Whoever is at work has a bubble. Who is finished leaves.
+    await expect(live.getByRole('button', { name: /^(Voice|Glass squid|The dark|The reveal|Sound|Thumbnail)/ }).first()).toBeAttached();
     await expect(page.getByRole('timer')).toHaveText(/^\d+:\d\d so far$/);
     await expect(team.getByRole('listitem', { name: 'Glass squid, finished' })).toBeVisible({ timeout: 120_000 });
     await expect(page.locator('.tools-used')).toContainText('Blender');

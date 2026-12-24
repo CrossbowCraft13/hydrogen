@@ -184,7 +184,8 @@ describe('a supervisor with specialists', () => {
   it('lets the supervisor send a piece back once, while the others go on', async () => {
     const back: string[] = [];
     act = async (w, o, n) => {
-      if (w === 'the-end' && n === 1) await wait(300);
+      // At work until the other scene was looked at, however slow this computer is.
+      if (w === 'the-end' && n === 1) for (let i = 0; i < 1000 && !back.length; i++) await wait(20);
       normal(w, o);
       if (w === 'look' && o.prompt.includes('scenes/deep-water/scene.mp4')) { review(o, { 'deep-water': 'The water is green, and should be blue.', nobody: 'There is no such piece.' }); back.push(states()['the-end']); }
     };
