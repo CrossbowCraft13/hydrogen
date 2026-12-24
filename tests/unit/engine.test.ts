@@ -408,6 +408,7 @@ describe('channels to feel like', () => {
     looks = 'F1: Soft paper cut-outs in warm light.\nF2: A squid in the dark.';
     rating.look = 'Paper in warm light.';
     await start({ mode: 'auto' });
+    await second();
     const plans = prompts.hermes.filter((p) => p.startsWith('Decide'));
     expect(plans).toHaveLength(2);
     for (const p of plans) { expect(p).toContain('- tinyworlds: F1: Soft paper cut-outs in warm light. F2: A squid in the dark. Usual length: 31 seconds.'); expect(p).toContain('"Rain, but slow", "A castle in a cup"'); }

@@ -352,7 +352,7 @@ test('from first start to a channel that runs itself', async () => {
     google.state.known.set('@tinyworlds', ['How ants sleep', 'A castle in a cup', 'Rain, but slow']);
     await page.getByRole('button', { name: /^Style/ }).click();
     await page.getByRole('textbox', { name: 'Make my videos feel like these channels' }).fill('https://www.youtube.com/@tinyworlds @nobodyhere');
-    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await page.getByRole('region', { name: 'Style' }).getByRole('button', { name: 'Add', exact: true }).click();
     await expect(page.getByRole('alert')).toHaveText('Not found on YouTube: @nobodyhere');
     await expect(page.getByText('Guides every video from the next plan on')).toBeVisible({ timeout: 60_000 });
     await shot('style');
@@ -586,7 +586,7 @@ test('one video for someone without a channel', async () => {
   }, [photo, saved]);
 
   await test.step('setup up to the channel, and a way around it', async () => {
-    await expect(page.getByRole('heading', { name: 'Pick your color' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: 'Pick your theme' })).toBeVisible({ timeout: 15_000 });
     await next(); await next();
     const signIn = page.getByRole('button', { name: /Sign in with Claude|Set up Hermes/ });
     await expect(signIn.or(page.getByText('Hermes is ready.'))).toBeVisible();
