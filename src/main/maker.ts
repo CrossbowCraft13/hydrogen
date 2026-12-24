@@ -28,6 +28,8 @@ export interface MakerDeps {
   /** How many whole scenes may render side by side on this computer. */
   renders: number;
   cores: number;
+  /** The computer is short of memory. */
+  tight?: () => boolean;
   /** What Hermes said about the last videos, and what the channel keeps. */
   background: (v: Video) => { well: Point[]; badly: Point[]; look: string | null; kept: Kept[] };
   say: (text: string) => void;
@@ -146,7 +148,7 @@ export class Maker {
       job: {
         dir: v.dir, format: v.format, targetSeconds: v.brief.targetSeconds, blender: studio.blender, filmcraft: studio.filmcraft, media: studio.media, encoders: studio.encoders, gpu: studio.gpu, sees: via.sees, renders: this.d.renders,
         ...(piece ? { part: piece.id, role: piece.role } : {}),
-        ...(crew && this.d.renders > 1 ? { threads: Math.max(2, Math.floor(this.d.cores / this.d.renders)) } : {}),
+        threads: threadsFor(this.d.cores, crew ? this.d.renders : 1),
       },
       // Reading out a given text needs no big model.
       prompt: text, via: piece?.role === 'voice' ? { ...via, model: via.quick } : via, folder: piece && folderOf(piece), sessionId: holder.sessionId, craft: piece ? craftFor(piece, craft) : craft, signal: w.signal,
@@ -244,7 +246,7 @@ export class Maker {
 
     for (;;) {
       if (!stop && !signal.aborted) {
-        const free = pieces.filter((p) => isOpen(p) && !active.has(p.id) && p.needs.every(there)).sort(sooner).slice(0, team - active.size);
+        const free = pieces.filter((p) => isOpen(p) && !active.has(p.id) && p.needs.every(there)).sort(sooner).slice(0, Math.max(0, (this.d.tight?.() ? 1 : team) - active.size));
         for (const p of free) {
           active.add(p.id);
           begin(this.specialist(v, p, i, studio, signal).finally(() => active.delete(p.id)));
@@ -412,8 +414,17 @@ export class Maker {
   }
 }
 
-/** How many whole scenes this computer can render at the same time. */
-export const renderRoom = (cores: number, memoryGb: number) => (cores >= 12 && memoryGb >= 30 ? 4 : cores >= 8 && memoryGb >= 15 ? 3 : cores >= 4 && memoryGb >= 7 ? 2 : 1);
+/** From 1 for a small computer to 4 for a big one. */
+const sizeOf = (cores: number, memoryGb: number) => (cores >= 12 && memoryGb >= 30 ? 4 : cores >= 8 && memoryGb >= 15 ? 3 : cores >= 4 && memoryGb >= 7 ? 2 : 1);
+
+/**
+ * How many whole scenes render at the same time. Never more than two: one render already uses all the cores or the whole
+ * graphics card it is given, so more of them are not done sooner, and each holds its scene in memory.
+ */
+export const renderRoom = (cores: number, memoryGb: number) => Math.min(2, sizeOf(cores, memoryGb));
+
+/** Processor threads for one of `renders` that run side by side. One or two are left for the owner. */
+export const threadsFor = (cores: number, renders: number) => Math.max(1, Math.floor((cores - (cores >= 8 ? 2 : cores >= 4 ? 1 : 0)) / renders));
 
 /**
  * How many specialists work at the same time when the owner leaves it to Hydrogen. More than can render at once:
@@ -422,7 +433,7 @@ export const renderRoom = (cores: number, memoryGb: number) => (cores >= 12 && m
 export function teamSize(chosen: number | null, via: Pick<Route, 'id'>, kind: string | null, cores: number, memoryGb: number): number {
   if (chosen) return Math.min(8, Math.max(1, chosen));
   if (kind === 'local') return 1; // The same graphics card thinks and renders.
-  const room = renderRoom(cores, memoryGb);
-  if (kind === 'free') return Math.min(2, room); // Free accounts only take a few requests a minute.
-  return [1, 3, 5, 6][room - 1];
+  const size = sizeOf(cores, memoryGb);
+  if (kind === 'free') return Math.min(2, size); // Free accounts only take a few requests a minute.
+  return [1, 3, 5, 6][size - 1];
 }

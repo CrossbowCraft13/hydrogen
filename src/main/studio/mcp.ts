@@ -7,11 +7,12 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { killAll, run } from '../proc';
+import { killAll, run, stepBack } from '../proc';
 import { FrameCounter, Notes } from './notes';
 import { withEncoder } from './hardware';
 import { checkVideo, probe, type MediaTools } from './media';
 import { folderOf } from './pieces';
+import { makeRoom } from './room';
 import type { Format, Role } from '../../shared/types';
 
 export interface Job {
@@ -29,7 +30,7 @@ export interface Job {
   role?: Role;
   /** How many whole scenes may render at the same time on this computer. hydrogen_kit.py waits for its turn. */
   renders?: number;
-  /** Processor threads for each render, when several Claudes render at the same time. */
+  /** Processor threads for each render, so that several fit side by side and the owner keeps some. */
   threads?: number;
   /** False for a model that cannot see. It gets measurements instead of pictures. */
   sees?: boolean;
@@ -136,6 +137,7 @@ export function makeTools(job: Job): Tool[] {
       run: async (a, progress) => {
         const script = inside(dir, a.script);
         if (!existsSync(script)) throw new Error(`${a.script} does not exist.`);
+        const leave = await makeRoom(TURN_MINUTES * 60_000, () => progress('Waiting for free memory'));
         const before = files();
         let last = 0;
         const frames = new FrameCounter(notes, String(a.script));
@@ -151,7 +153,7 @@ export function makeTools(job: Job): Tool[] {
             const m = /^Fra:\s*(\d+)/.exec(line) ?? /frame[ :]+(\d+)/i.exec(line);
             if (m && Date.now() - last > 5000) { last = Date.now(); progress(`Rendering frame ${m[1]}`); }
           },
-        });
+        }).finally(leave);
         frames.end();
         const changed = [...files()].filter(([f, t]) => before.get(f) !== t && mine(f)).map(([f]) => f);
         const shown = changed.length > 30 ? [...changed.slice(0, 30), `and ${changed.length - 30} more`] : changed;
@@ -285,4 +287,7 @@ export function serve(job: Job, input: NodeJS.ReadableStream, output: NodeJS.Wri
   lines.on('close', () => { killAll(); process.exit(0); });
 }
 
-if (process.env.HYDROGEN_JOB) serve(JSON.parse(readFileSync(process.env.HYDROGEN_JOB, 'utf8')), process.stdin, process.stdout);
+if (process.env.HYDROGEN_JOB) {
+  stepBack();
+  serve(JSON.parse(readFileSync(process.env.HYDROGEN_JOB, 'utf8')), process.stdin, process.stdout);
+}
