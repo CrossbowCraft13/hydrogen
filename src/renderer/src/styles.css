@@ -400,3 +400,6 @@ h4 { margin: 14px 0 6px; font-size: 14px; font-weight: 600; } .rating h3 { margi
 .icon-button.delete { width: 32px; height: 32px; margin-left: auto; } .icon-button.delete:hover { color: var(--bad); } .doomed { margin-bottom: 20px; max-width: 56ch; overflow-wrap: anywhere; }
 .nudge-length { display: flex; align-items: center; gap: 10px; margin-top: 12px; } .nudge-length > span { font-weight: 550; font-size: 14px; } .nudge-length .choices button { padding: 4px 10px; }
 .overall .eta { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.overall .stopwatch { display: block; margin-top: 6px; font-size: 17px; font-weight: 550; font-variant-numeric: tabular-nums; } .overall .stopwatch small { font-size: 13px; font-weight: 400; color: var(--ink-2); }
+.tools-used { margin-top: 18px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; font-size: 14px; } .tools-used b { font-weight: 600; } .tools-used .node-dot { margin-right: 6px; } .tools-used small { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.node[data-crew] { animation: crew-in .5s var(--ease); } .node[data-crew] .node-name { max-width: 130px; overflow: hidden; text-overflow: ellipsis; } @keyframes crew-in { from { opacity: 0; } }

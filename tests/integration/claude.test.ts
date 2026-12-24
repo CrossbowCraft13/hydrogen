@@ -61,6 +61,14 @@ hk.music('audio/bed.wav', ${sceneSeconds})
 print('hello from blender')
 `;
 
+it.skipIf(!real.claude)('says when a saved conversation is gone, so that the work can start again', async () => {
+  const dir = mkdtempSync(join(realpathSync.native(tmpdir()), 'hydrogen-gone-'));
+  await expect(claude.produce({
+    job: { dir, format: 'video', targetSeconds: 6, blender: 'b', filmcraft: 'f', media: { ffmpeg: 'x', ffprobe: 'x' }, encoders: [], gpu: false }, prompt: 'Go on.', via: CLAUDE_ROUTE, craft: [],
+    sessionId: '11111111-2222-4333-8444-555555555555', signal: new AbortController().signal, onSession: () => {}, onActivity: () => {},
+  })).rejects.toThrow(/no conversation found/i); // The maker starts a new conversation on exactly this.
+});
+
 describe.skipIf(!real.claude || !real.blender || !real.ffmpeg || !real.filmcraft)('the real Claude Code with the studio tools', () => {
   it('makes a video with Blender, narration and ffmpeg, and cannot leave its folder', async () => {
     const dir = mkdtempSync(join(realpathSync.native(tmpdir()), 'hydrogen-job-'));

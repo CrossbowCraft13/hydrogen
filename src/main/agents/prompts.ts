@@ -3,6 +3,7 @@ import type { Brief, ChannelDay, Format, Kept, Lesson, Line, Metrics, Nudge, Pie
 import { nudgeLength } from '../../shared/types';
 import type { TrendItem } from '../youtube';
 import { fileOf, folderOf, spoken, timeline } from '../studio/pieces';
+import { appList, appsOf, sceneApps } from './apps';
 import { factList, type Fact } from './evidence';
 
 // What the agents must return. Limits here are kept loose; YouTube's own are applied before upload.
@@ -52,7 +53,7 @@ export const InspectionSchema = z.object({
 const Id = z.string().regex(/^[a-z0-9-]{1,24}$/);
 /** How the supervisor shares a video out between the specialists. */
 export const TeamPlanSchema = z.object({
-  scenes: z.array(z.object({ id: Id, name: z.string().min(1).max(60), seconds: z.number().positive().max(600), task: z.string().min(20), uses: z.array(z.string()).default([]) })).min(1).max(16),
+  scenes: z.array(z.object({ id: Id, name: z.string().min(1).max(60), seconds: z.number().positive().max(600), task: z.string().min(20), uses: z.array(z.string()).default([]), app: z.enum(['blender', 'effectcraft', 'anicraft']).default('blender') })).min(1).max(16),
   lines: z.array(z.object({ scene: z.string(), at: z.number().min(0), text: z.string().min(1) })).max(200).default([]),
   models: z.array(z.object({ id: Id, name: z.string().min(1).max(60), task: z.string().min(20) })).max(8).default([]),
   sound: z.string().min(10),
@@ -332,12 +333,8 @@ function toolList({ video: v, craft, sees }: ProduceInput, role?: Role): string 
   return `# Your tools
 - blender runs a Python script in Blender. hydrogen_kit.py in this folder has helpers for setup, motion, text, cameras, light, music and sound effects. Read it first. It is a starting point: write your own bpy for anything special.${role === 'sound' ? '' : ' Render whole scenes with hk.render: it waits for its turn when the computer is busy. Stills never wait.'}
 - ${role ? '' : 'narrate records speech. '}ffmpeg joins, mixes and encodes ("-c:v auto" picks the fastest good encoder). ${role === 'sound' ? '' : `look ${sees ? 'shows you frames' : 'describes frames in numbers, because you cannot see pictures. Place things by calculation, keep compositions simple, and check colors and detail with it'}. `}${last}
-${craft.length ? `- The ArtCraft apps are connected: ${craft.join(', ')}. Use them where they suit the job: ${USES.filter(([n]) => craft.includes(n)).map(([n, use]) => `${n} for ${use}`).join(', ')}. Give them full paths inside this folder: ${v.dir}\n` : ''}`;
+${appList(craft, v.dir)}`;
 }
-const USES: [string, string][] = [
-  ['EffectCraft', 'motion graphics and compositing'], ['AniCraft', '2D animation'], ['FilmCraft', 'editing'], ['SoundCraft', 'sound'], ['PhotoCraft', 'the thumbnail'],
-  ['VectorCraft', 'shapes and lettering'], ['MaterialCraft', 'materials'], ['TextureCraft', 'textures'],
-];
 
 function delivery({ video: v }: ProduceInput): string {
   const short = v.format === 'short';
@@ -361,9 +358,9 @@ ${delivery(i)}
 ${toolList(i)}
 # How to work
 1. Write the script, record the narration line by line, and time every shot to it.
-2. Build one scene per script file. Render a still at low scale, look at it, fix it, then render the scene. Check framing, readable text, nothing cut off, nothing floating or intersecting.
+2. ${appChoice(i.craft)}Build one scene per script file. Render a still at low scale, look at it, fix it, then render the scene. Check framing, readable text, nothing cut off, nothing floating or intersecting.${i.craft.includes('EffectCraft') ? ' Words, labels and light effects on top of a rendered scene come from EffectCraft.' : ''}
 3. Give each shot a purpose and a different composition. Keep something moving at all times. Change the picture at least every 4 to 6 seconds${short ? ', faster in a Short' : ''}.
-4. Mix narration clearly over quiet music (about -16 LUFS overall), with sound effects on the important movements.
+4. ${i.craft.includes('SoundCraft') ? 'Compose and mix in SoundCraft. ' : ''}Mix narration clearly over quiet music (about -16 LUFS overall), with sound effects on the important movements.${i.craft.includes('FilmCraft') ? ' Put the video together in FilmCraft.' : ''}${!short && i.craft.includes('PhotoCraft') ? ' Finish the thumbnail in PhotoCraft.' : ''}
 5. Watch the whole result with look, at several times in every scene, and fix what is weak. Then run check_final until it passes.
 ${rules}
 Long renders are fine. Choose settings that finish: a few seconds a frame at most, and test one frame's time before starting hundreds.
@@ -375,6 +372,12 @@ function feedbackList({ well, badly, lessons }: ProduceInput): string {
   return `# From earlier videos
 ${well.length ? `Hermes on what you did well. Do it again:\n${points(well)}\n` : ''}${badly.length ? `Hermes on what you did not do well. Do it differently now:\n${points(badly)}\n` : ''}${lessons.length ? `What the channel has learned:\n${lessons.slice(0, 12).map((l) => `- ${l.text}`).join('\n')}` : ''}`;
 }
+
+/** Blender is one of several programs. Which one fits is decided scene by scene. */
+const appChoice = (craft: string[]) => {
+  const apps = sceneApps(craft);
+  return apps.length < 2 ? '' : `Choose the program for every scene by what it shows: Blender where depth, a camera that moves through space or real light matter${apps.includes('effectcraft') ? '; EffectCraft for words, numbers, charts, maps, diagrams, icons and everything flat that moves' : ''}${apps.includes('anicraft') ? '; AniCraft for drawn characters and cartoons' : ''}. `;
+};
 
 /** The supervisor's first job: decide everything, and hand it out. The others wait for it, so it builds as little as possible. */
 export function teamPrompt(i: ProduceInput, team: number): string {
@@ -390,7 +393,7 @@ Everyone waits until you are done, so decide quickly and leave the making to the
 1. Write the script and decide the timing of every scene and every line.
 2. Write style.py: a short Python module next to hydrogen_kit.py that every specialist imports. It holds the palette, materials, light, world, camera habits and text style as functions, so that everything looks as if one person made it. No characters or sets in it. Test it once in Blender with a small still.
 3. Write plan.json in exactly this form:
-{"scenes": [{"id": "lower-case-name", "name": "A few words", "seconds": 7.5, "uses": ["ids of the models it shows"], "task": "What happens second by second, camera, composition, mood, how it starts and ends so that it joins the next scene, and what to take from style.py."}],
+{"scenes": [{"id": "lower-case-name", "name": "A few words", "seconds": 7.5, "uses": ["ids of the models it shows"], ${sceneApps(i.craft).length > 1 ? `"app": "${sceneApps(i.craft).join(' | ')}", ` : ''}"task": "What happens second by second, camera, composition, mood, how it starts and ends so that it joins the next scene, and what to take from style.py."}],
  "lines": [{"scene": "scene id", "at": 0.4, "text": "One spoken sentence. at is in seconds from the start of its scene."}],
  "models": [{"id": "lower-case-name", "name": "A few words", "task": "What it looks like from every side, its size in meters, which way it faces, which parts have to move and what they are called."}],
  "sound": "The music: mood, tempo, instruments, where it changes. Which moments need an accent.",
@@ -399,7 +402,8 @@ Everyone waits until you are done, so decide quickly and leave the making to the
 What makes the team fast:
 - Scenes run at the same time. ${short ? '2 to 5' : '4 to 10'} scenes of about equal work are usual. Split a long one.
 - "models" are only for characters, props and sets that more than one piece shows. A scene waits for the models it uses, so name only those. An animator builds everything else. Nothing that is in the folder kept needs a model.
-- Lines are spoken at about 2.3 words a second. Leave room between them: a line has to end before the next one starts.
+${sceneApps(i.craft).length > 1 ? `- "app" is where the scene is made. ${appChoice(i.craft)}The owner wants the ArtCraft apps used as much as Blender, and flat scenes are also done sooner there. So give scenes to Blender only when they need depth, and mix the programs within the video. style.py is for Blender: put the same palette as hex colors, and the font, into the task of every other scene.${i.craft.includes('EffectCraft') ? ' Words, numbers and arrows over a Blender scene are added in EffectCraft by the same animator, so describe them in the task.' : ''}
+` : ''}- Lines are spoken at about 2.3 words a second. Leave room between them: a line has to end before the next one starts.
 The seconds of all scenes together are the length of the video, about ${i.video.brief.targetSeconds}.
 ${rules}
 Finish when plan.json and style.py are ready.`;
@@ -407,18 +411,22 @@ Finish when plan.json and style.py are ready.`;
 
 export function planProblem(why: string): string { return `plan.json cannot be used yet: ${why}\nCorrect it and finish.`; }
 
+/** How a scene comes about in the program the supervisor chose for it. */
+function sceneSteps(p: Piece, craft: string[]): string {
+  const base = `scenes/${p.id}/picture.mp4`;
+  if (p.app === 'anicraft' && craft.includes('AniCraft')) return `This scene is made in AniCraft. Draw it, look at a few frames, fix them, export it to scenes/${p.id}/drawn.webm, and make scene.mp4 from that with ffmpeg.${craft.includes('EffectCraft') ? ` When it needs words, light or effects on top, make ${base} from it instead, and add those in EffectCraft.` : ''} `;
+  if (p.app === 'effectcraft' && craft.includes('EffectCraft')) return `This scene is made in EffectCraft. Build it from text, shapes, and pictures. If one thing in it needs depth, render only that in Blender with a transparent background and import it. Look at a few frames, fix them, then render. `;
+  return craft.includes('EffectCraft')
+    ? `Make the picture in Blender without words: render a still at low scale, look at it, fix it, then render the scene to ${base}. Then finish it in EffectCraft: import ${base}, add the words, numbers, labels and arrows, and the last touch of glow and color, and render scene.mp4 from there. Words that stand in the 3D space stay in Blender. `
+    : 'Render a still at low scale, look at it, fix it, then render the scene. ';
+}
+
+export const ALL_BLENDER = 'every scene is planned in Blender. The owner wants the ArtCraft apps used as much. Look at each scene again: which ones are mainly words, numbers, a chart, a map, a diagram, or a drawing? Give those another "app" and describe them for it. If every scene really needs depth, leave the plan as it is.';
+
 const size = (f: Format) => (f === 'short' ? '1080x1920' : '1920x1080');
 const stamp = (seconds: number) => `${seconds.toFixed(1)}s`;
 
-const JOB: Record<Role, { who: string; craft: string[] }> = {
-  voice: { who: 'the voice', craft: [] },
-  model: { who: 'a model builder', craft: ['MaterialCraft', 'TextureCraft', 'VectorCraft'] },
-  scene: { who: 'an animator', craft: ['EffectCraft', 'AniCraft', 'VectorCraft'] },
-  sound: { who: 'the sound designer', craft: ['SoundCraft'] },
-  thumbnail: { who: 'the thumbnail artist', craft: ['PhotoCraft', 'VectorCraft'] },
-};
-/** Only the apps that a specialist needs. Every other one would cost time to start and to read about. */
-export const craftFor = <T extends { id: string }>(role: Role, craft: T[]) => craft.filter((c) => JOB[role].craft.some((n) => n.toLowerCase() === c.id));
+const WHO: Record<Role, string> = { voice: 'the voice', model: 'a model builder', scene: 'an animator', sound: 'the sound designer', thumbnail: 'the thumbnail artist' };
 
 /** What one specialist gets to do. */
 export function piecePrompt(i: ProduceInput, p: Piece, pieces: Piece[], lines: Line[]): string {
@@ -426,11 +434,11 @@ export function piecePrompt(i: ProduceInput, p: Piece, pieces: Piece[], lines: L
   const all = spoken({ pieces, lines });
   const scenes = pieces.filter((x) => x.role === 'scene');
   const voiced = pieces.some((x) => x.role === 'voice' && x.state === 'done');
-  const mine = { ...i, craft: i.craft.filter((c) => JOB[p.role].craft.includes(c)) };
+  const mine = { ...i, craft: i.craft.filter((c) => appsOf(p).includes(c)) };
   const said = (list: typeof all, from = 0) => list.map((l) => `- ${stamp(l.start - from)}: "${l.text}"`).join('\n');
   const models = p.needs.flatMap((id) => pieces.find((x) => x.id === id && x.role === 'model') ?? []);
   const used = models.length ? `\nReady for you, by the model builders:\n${models.map((m) => (m.state === 'missing' ? `- ${m.name} is missing. Build a simple one yourself: ${m.task}` : `- models/${m.id}: ${m.name}. ${m.report?.slice(0, 400) ?? m.task.slice(0, 200)}`)).join('\n')}\nhk.use('name', at=...) brings one into your scene.\n` : '';
-  const intro = `You are ${JOB[p.role].who} in a team that makes a video for a YouTube channel. The others work at the same time, each on their own piece. You do only yours. Nobody will answer questions, so decide everything about it yourself.`;
+  const intro = `You are ${WHO[p.role]} in a team that makes a video for a YouTube channel. The others work at the same time, each on their own piece. You do only yours. Nobody will answer questions, so decide everything about it yourself.`;
   const look = 'Read style.py and hydrogen_kit.py. Everything has to look as if one person made the whole video, so take colors, materials, light and text style from style.py and do not invent your own.';
   const end = `Write only inside ${folderOf(p)}. Everything else belongs to the others.
 ${rules}
@@ -464,7 +472,7 @@ sound/mix.wav: exactly ${total.toFixed(1)} seconds, 48 kHz stereo, about -16 LUF
 Also save sound/music.wav, the music alone.
 
 # How to work
-hydrogen_kit.py makes music, notes and effects in Python, run through the blender tool. hk.music is only a simple bed: compose something that follows the scenes. Mix with ffmpeg, and measure the result with its loudnorm or volumedetect.
+${mine.craft.includes('SoundCraft') ? 'Compose, place and mix everything in SoundCraft: at least a pad or bass, a melody and light drums on their own tracks, following the scenes. Save the session as sound/mix.scraft. For the music alone, mute the other tracks and bounce again. hydrogen_kit.py has hits, whooshes and tones in Python, run through the blender tool: make those first and import them.' : 'hydrogen_kit.py makes music, notes and effects in Python, run through the blender tool. hk.music is only a simple bed: compose something that follows the scenes. Mix with ffmpeg, and measure the result with its loudnorm or volumedetect.'}
 ${end}`;
 
   if (p.role === 'model') return `${intro}
@@ -494,7 +502,7 @@ thumbnail/thumbnail.png: 1280x720. One clear subject, strong contrast, at most 4
 
 # How to work
 1. ${look} A thumbnail may be brighter and bolder than the video.
-2. Render the subject large, add the words, and look at it scaled down to 160 pixels wide. If it is not clear at once, make it simpler.
+2. Render the subject large${mine.craft.includes('PhotoCraft') ? ' and without words to thumbnail/subject.png. Then finish it in PhotoCraft: the words with outline and shadow, color and contrast. Export thumbnail/thumbnail.png' : ', add the words'} and look at it scaled down to 160 pixels wide. If it is not clear at once, make it simpler.
 ${end}`;
 
   const n = scenes.findIndex((s) => s.id === p.id);
@@ -513,7 +521,7 @@ scenes/${p.id}/scene.mp4: ${size(i.video.format)}, 30 fps, exactly ${p.seconds} 
 
 # How to work
 1. ${look}
-2. Render a still at low scale, look at it, fix it, then render the scene. Check framing, readable text, nothing cut off, nothing floating or intersecting. Keep something moving at all times.
+2. ${sceneSteps(p, mine.craft)}Check framing, readable text, nothing cut off, nothing floating or intersecting. Keep something moving at all times.
 3. Look at the result at several times and fix what is weak.
 The computer is shared, so choose settings that finish: a few seconds a frame at most, and test one frame's time before starting hundreds.
 If you make something that the channel could use again, save it with hk.keep.
@@ -564,7 +572,7 @@ ${i.video.format === 'short' ? '' : `The thumbnail: ${one('thumbnail') ? 'thumbn
 ${delivery(i)}
 
 1. Look at the pieces you have not seen yet. If one does not fit or has a fault, correct it yourself: its script is next to it.
-2. Join the scenes with clean cuts, or transitions that do not change the times, because the sound is made for them. Lay the scenes' own sound effects quietly under the mix. One run of ffmpeg can do all of it.
+2. Join the scenes with clean cuts, or transitions that do not change the times, because the sound is made for them. Lay the scenes' own sound effects quietly under the mix. ${i.craft.includes('FilmCraft') ? 'Do this in FilmCraft, and add titles or color there if they help. Only if that fails, use ffmpeg.' : 'One run of ffmpeg can do all of it.'}
 3. Watch the whole result with look, then run check_final until it passes.
 ${rules}
 Finish only when check_final passes.`;

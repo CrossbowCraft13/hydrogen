@@ -86,13 +86,13 @@ describe('time left', () => {
   });
   const status = (phase: EngineStatus['phase'], text = ''): EngineStatus => ({ phase, text, until: null });
 
-  it('says nothing at first, then counts down, and stands still while nothing happens', () => {
+  it('starts with a guess, then counts down, and stands still while nothing happens', () => {
     let t = 1_000_000;
     const db = new Db(join(fresh(), 'a.db'), () => t);
     const m = new ProgressMeter(db, () => t);
     const v = video({ making: { step: 'scenes', team: true, inspection: null, pieces: ['a', 'b', 'c', 'd'].map((id) => ({ id, role: 'scene' as const, needs: [], name: id, seconds: 15, task: '', state: 'waiting' as const, sessionId: null, via: null })) } });
     db.saveVideo(v);
-    expect(m.read(status('producing'), 'auto')!.left).toBeNull();
+    expect(m.read(status('producing'), 'auto')).toMatchObject({ left: expect.any(Number), known: 0, spent: 0, running: true });
     const seen: number[] = [];
     for (const s of v.making!.pieces) {
       for (let i = 0; i < 20; i++) { t += MIN; m.read(status('producing'), 'auto'); }

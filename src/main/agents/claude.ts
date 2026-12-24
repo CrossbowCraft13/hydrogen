@@ -5,12 +5,13 @@ import { z } from 'zod';
 import { agentEnv, killTree, run, start } from '../proc';
 import { CLAUDE_ROUTE, type Route } from '../providers/router';
 import type { Job } from '../studio/mcp';
+import { nameOf } from './apps';
 import { classify } from './errors';
 
 export interface ClaudeAccount { signedIn: boolean; email: string | null; plan: string | null }
 
 /** A craft app Claude can drive: its command-line tool speaks MCP. */
-export interface CraftServer { id: string; command: string; args: string[] }
+export interface CraftServer { id: string; command: string; args: string[]; env?: Record<string, string> }
 
 export interface ProduceOptions {
   job: Job;
@@ -31,6 +32,9 @@ const LONG = String(6 * 3_600_000);
 
 /** Automatic leaves the choice to Claude Code, which has a good default for every model. */
 const effortArgs = (via: Route) => (via.effort === 'auto' ? [] : ['--effort', via.effort]);
+
+/** The last line of Claude Code's output. */
+type Ending = { is_error?: boolean; result?: string; errors?: string[] };
 
 export class Claude {
   constructor(
@@ -123,7 +127,7 @@ export class Claude {
     writeFileSync(mcp, JSON.stringify({
       mcpServers: {
         hydrogen: { command: this.studio.command, args: this.studio.args, env: { ...this.studio.env, HYDROGEN_JOB: jobFile } },
-        ...Object.fromEntries(o.craft.map((c) => [c.id, { command: c.command, args: c.args }])),
+        ...Object.fromEntries(o.craft.map((c) => [c.id, { command: c.command, args: c.args, ...(c.env ? { env: c.env } : {}) }])),
       },
     }));
 
@@ -137,7 +141,7 @@ export class Claude {
       ...(o.sessionId ? ['--resume', o.sessionId] : []),
     ];
 
-    let result: { is_error?: boolean; result?: string } | null = null;
+    let result: Ending | null = null;
     let resetsAt: number | undefined;
     let session = o.sessionId;
     const r = await run(this.command(), args, {
@@ -151,6 +155,8 @@ export class Claude {
         let e: any;
         try { e = JSON.parse(line); } catch { return; }
         if (e.session_id && e.session_id !== session) { session = e.session_id; o.onSession(e.session_id); }
+        // Claude works on without an app that did not start, and would never mention it.
+        if (e.type === 'system' && e.subtype === 'init') for (const s of e.mcp_servers ?? []) if (s.status === 'failed' && o.craft.some((c) => c.id === s.name)) o.onActivity(`${nameOf(s.name)} did not start`);
         if (e.type === 'result') result = e;
         if (e.type === 'rate_limit_event' && e.rate_limit_info?.status === 'rejected') resetsAt = Number(e.rate_limit_info.resetsAt) * 1000 || undefined;
         if (e.type === 'assistant' && !e.parent_tool_use_id) {
@@ -158,9 +164,10 @@ export class Claude {
         }
       },
     });
-    const final = result as { is_error?: boolean; result?: string } | null;
+    const final = result as Ending | null;
     if (!final) throw classify(r.stderr || (r.timedOut ? 'Claude ran out of time.' : r.stdout.slice(-600)), Date.now(), resetsAt);
-    if (final.is_error) throw classify(String(final.result ?? ''), Date.now(), resetsAt);
+    // What went wrong before the first answer, such as a conversation that is gone, is only in `errors`.
+    if (final.is_error) throw classify(final.result || final.errors?.join('\n') || r.stderr, Date.now(), resetsAt);
     return String(final.result ?? '');
   }
 }
@@ -178,5 +185,5 @@ export function describeTool(name: string, input: Record<string, any>): string |
     case 'mcp__hydrogen__check_final': return 'Checking the finished video';
   }
   const craft = /^mcp__(\w+?)craft__/.exec(name);
-  return craft ? `Working in ${craft[1][0].toUpperCase()}${craft[1].slice(1)}Craft` : null;
+  return craft ? `Working in ${nameOf(`${craft[1]}craft`)}` : null;
 }

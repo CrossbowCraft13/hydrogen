@@ -5,6 +5,7 @@ import type { Kept, Piece, Point, ProviderId, Settings, Video } from '../shared/
 import type { Claude, CraftServer } from './agents/claude';
 import { KeyError, LimitError, SignedOutError } from './agents/errors';
 import { frameFacts, measureFacts, type Fact } from './agents/evidence';
+import { craftFor, nameOf, sceneApps } from './agents/apps';
 import * as P from './agents/prompts';
 import type { Db } from './db';
 import type { Route, Router } from './providers/router';
@@ -121,7 +122,7 @@ export class Maker {
 
   private input(v: Video, studio: Studio): P.ProduceInput {
     const s: Settings = this.d.db.settings();
-    const craft = studio.craft(v.dir).map((c) => c.id.replace(/^./, (x) => x.toUpperCase()).replace('craft', 'Craft'));
+    const craft = studio.craft(v.dir).map((c) => nameOf(c.id));
     return { video: v, settings: s, lessons: this.d.db.lessons(), craft, sees: this.route().sees, ...this.d.background(v) };
   }
 
@@ -148,7 +149,7 @@ export class Maker {
         ...(crew && this.d.renders > 1 ? { threads: Math.max(2, Math.floor(this.d.cores / this.d.renders)) } : {}),
       },
       // Reading out a given text needs no big model.
-      prompt: text, via: piece?.role === 'voice' ? { ...via, model: via.quick } : via, folder: piece && folderOf(piece), sessionId: holder.sessionId, craft: piece ? P.craftFor(piece.role, craft) : craft, signal: w.signal,
+      prompt: text, via: piece?.role === 'voice' ? { ...via, model: via.quick } : via, folder: piece && folderOf(piece), sessionId: holder.sessionId, craft: piece ? craftFor(piece, craft) : craft, signal: w.signal,
       onSession: (id) => { holder.sessionId = id; db.saveVideo(v); },
       onActivity: (t) => { db.addActivity('claude', name ? `${name}: ${t}` : t, v.id); this.d.changed(); },
     });
@@ -169,6 +170,7 @@ export class Maker {
     const m = v.making!;
     const team = this.d.team(this.route());
     m.team = true;
+    m.size = team;
     if (team < 2) return false;
     this.d.say('Claude is planning the work');
     const start = P.teamPrompt(this.input(v, studio), team);
@@ -179,11 +181,18 @@ export class Maker {
     db.saveVideo(v);
     let why = existsSync(join(v.dir, 'plan.json')) ? read() : NOT_THERE;
     // It may have been finished just before an interruption.
-    if (why) { await this.work({ v, holder: v, signal, start, begun }); why = read(); }
+    if (why) { await this.work({ v, holder: v, signal, start, begun }); why = read() || this.oneProgram(v, studio); }
     if (why) { await this.work({ v, holder: v, signal, start: `${start}\n\n${P.planProblem(why)}`, next: P.planProblem(why), begun: false }); why = read(); }
     if (why) { db.addActivity('hydrogen', 'The work could not be shared out, so one Claude does all of it', v.id); return false; }
     db.addActivity('claude', `${SUPERVISOR}: Handed out ${m.pieces.length} pieces of work`, v.id);
     return true;
+  }
+
+  /** The owner wants the ArtCraft apps used as much as Blender. A plan that ignores them is questioned once, and the answer counts. */
+  private oneProgram(v: Video, studio: Studio): string {
+    const scenes = v.making!.pieces.filter((p) => p.role === 'scene');
+    const others = sceneApps(studio.craft(v.dir).map((c) => nameOf(c.id))).slice(1);
+    return scenes.length < 3 || !others.length || scenes.some((p) => p.app !== 'blender') ? '' : P.ALL_BLENDER;
   }
 
   /** Reads the supervisor's plan into the video. Returns what is wrong with it, or an empty text. */
@@ -204,13 +213,14 @@ export class Maker {
     if (!existsSync(join(v.dir, 'style.py'))) return 'It is fine, but style.py is not there.';
 
     const lines = studio.filmcraft ? plan.lines : [];
+    const apps = sceneApps(studio.craft(v.dir).map((c) => nameOf(c.id)));
     const piece = (id: string, role: Piece['role'], name: string, task: string, needs: string[] = [], seconds = 0): Piece => ({ id, role, name: name.replace(/:\s*/g, ' ').trim(), task, needs, seconds, state: 'waiting', sessionId: null, via: null });
     v.making!.lines = lines;
     v.making!.pieces = [
       ...(lines.length ? [piece('voice', 'voice', 'Voice', 'The narration')] : []),
       // A model that nobody uses would only cost time.
       ...plan.models.filter((x) => uses.includes(x.id)).map((x) => piece(x.id, 'model', x.name, x.task)),
-      ...plan.scenes.map((x) => piece(x.id, 'scene', x.name, x.task, x.uses, x.seconds)),
+      ...plan.scenes.map((x) => ({ ...piece(x.id, 'scene', x.name, x.task, x.uses, x.seconds), app: apps.includes(x.app) ? x.app : 'blender' as const })),
       piece('sound', 'sound', 'Sound', plan.sound, lines.length ? ['voice'] : []),
       ...(v.format === 'video' ? [piece('thumbnail', 'thumbnail', 'Thumbnail', plan.thumbnail?.task ?? 'The strongest moment of the video.', plan.thumbnail?.uses)] : []),
     ];
@@ -221,7 +231,7 @@ export class Maker {
   private async crew(v: Video, studio: Studio, signal: AbortSignal) {
     const { db } = this.d;
     const { pieces, step } = v.making!;
-    const team = Math.max(1, this.d.team(this.route()));
+    const team = v.making!.size = Math.max(1, this.d.team(this.route()));
     const i = this.input(v, studio);
     const active = new Set<string>();
     const running = new Set<Promise<void>>();

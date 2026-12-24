@@ -1,14 +1,16 @@
 import type { CrewMember, EngineStatus, Mode, Piece, StepId, Video, VideoProgress, VideoStep } from '../shared/types';
+import { toolNode } from './live';
 import { readAllNotes, type StudioNotes } from './studio/notes';
 import type { Db } from './db';
+import { Eta } from './eta';
 
 const FPS = 30;
-/** `weight` is a step's part of the percentage, `time` its usual part of the hours. */
-const STEPS: { id: StepId; name: string; who: VideoStep['who']; weight: number; time: number }[] = [
-  { id: 'idea', name: 'Idea', who: 'hermes', weight: 4, time: 1 }, { id: 'scenes', name: 'Plan', who: 'claude', weight: 10, time: 8 }, { id: 'animation', name: 'Animation', who: 'claude', weight: 38, time: 58 },
-  { id: 'sound', name: 'Sound', who: 'claude', weight: 8, time: 4 }, { id: 'edit', name: 'Edit', who: 'claude', weight: 12, time: 11 }, { id: 'revision', name: 'Revision', who: 'claude', weight: 9, time: 11 },
-  { id: 'inspection', name: 'Inspection', who: 'hermes', weight: 4, time: 2 }, { id: 'title', name: 'Title', who: 'hermes', weight: 5, time: 2 },
-  { id: 'approval', name: 'Approval', who: 'you', weight: 0, time: 0 }, { id: 'upload', name: 'Upload', who: 'hydrogen', weight: 10, time: 3 },
+/** `weight` is a step's part of the percentage. */
+const STEPS: { id: StepId; name: string; who: VideoStep['who']; weight: number }[] = [
+  { id: 'idea', name: 'Idea', who: 'hermes', weight: 4 }, { id: 'scenes', name: 'Plan', who: 'claude', weight: 10 }, { id: 'animation', name: 'Animation', who: 'claude', weight: 38 },
+  { id: 'sound', name: 'Sound', who: 'claude', weight: 8 }, { id: 'edit', name: 'Edit', who: 'claude', weight: 12 }, { id: 'revision', name: 'Revision', who: 'claude', weight: 9 },
+  { id: 'inspection', name: 'Inspection', who: 'hermes', weight: 4 }, { id: 'title', name: 'Title', who: 'hermes', weight: 5 },
+  { id: 'approval', name: 'Approval', who: 'you', weight: 0 }, { id: 'upload', name: 'Upload', who: 'hydrogen', weight: 10 },
 ];
 const MAKING: StepId[] = ['scenes', 'animation', 'sound', 'edit'];
 const indexOf = (id: StepId) => STEPS.findIndex((s) => s.id === id);
@@ -128,6 +130,13 @@ export function crewOf(v: Video, lines: Line[]): CrewMember[] {
   ];
 }
 
+/** Which programs worked on a video, and how often. Counted from its own activity, so a restart of Hydrogen forgets nothing. */
+export function usedIn(lines: Line[]): { id: string; times: number }[] {
+  const times = new Map<string, number>();
+  for (const l of lines) { const id = toolNode(plainLine(l.text)); if (id && id !== 'files' && !/did not start$/.test(l.text)) times.set(id, (times.get(id) ?? 0) + 1); }
+  return [...times].map(([id, n]) => ({ id, times: n })).sort((a, b) => b.times - a.times);
+}
+
 /** Follows one channel's work. Percentages only ever go up within a video. */
 export class ProgressMeter {
   private phase = '';
@@ -136,7 +145,11 @@ export class ProgressMeter {
   private last: { at: number; id: string } | null = null;
   private readonly spent = new Map<string, number>();
 
-  constructor(private readonly db: Db, private readonly now: () => number = Date.now) {}
+  private readonly eta: Eta;
+  /** The video at the last look. */
+  private seen: string | null = null;
+
+  constructor(private readonly db: Db, private readonly now: () => number = Date.now, shared: Db = db) { this.eta = new Eta(db, shared); this.eta.lookBack(); }
 
   /** How long Hermes usually takes, learned from earlier times. */
   private usual(what: string, fallback: number) { return this.db.get<number>(`usual:${what}`) ?? fallback; }
@@ -167,34 +180,19 @@ export class ProgressMeter {
     return ms;
   }
 
-  /**
-   * How much work is left. At first it goes by how long earlier videos took, and the further this one is,
-   * the more by its own pace. null while there is nothing to go by.
-   */
-  private left(v: Video, done: number, spent: number): number | null {
-    const key = `usual:video:${v.format}`;
-    const size = (seconds: number) => Math.max(15, seconds) ** .7;
-    if (['awaiting_approval', 'publishing'].includes(v.status) && !this.db.get(`timed:${v.id}`)) {
-      this.db.set(`timed:${v.id}`, true);
-      if (spent > 60_000) { const old = this.db.get<number>(key); const mine = spent / .9 / size(v.brief.targetSeconds); this.db.set(key, old ? (old * 2 + mine) / 3 : mine); }
-    }
-    const usual = this.db.get<number>(key);
-    const habit = usual ? usual * size(v.brief.targetSeconds) * (1 - done) : null;
-    const pace = done >= .06 && spent > 3 * 60_000 ? (spent / done) * (1 - done) : null;
-    if (habit === null || pace === null) return pace ?? habit;
-    return pace * done + habit * (1 - done);
-  }
-
   private timed(fallback: number) { return nearing(this.now() - this.since, this.usual(this.phase, fallback)); }
 
   read(e: EngineStatus, mode: Mode): VideoProgress | null {
     this.follow(e);
+    const v = this.db.videos('planned', 'producing', 'describing', 'publishing')[0] ?? this.db.videos('awaiting_approval')[0] ?? null;
+    // The upload ends with the video out of sight, so its clock is stopped with one more look.
+    if (this.seen && this.seen !== v?.id) { const past = this.db.video(this.seen); if (past) this.eta.follow(past, this.spent.get(past.id) ?? 0); }
+    this.seen = v?.id ?? null;
     if (e.phase === 'learning') {
       const text = /rating/.test(e.text) ? 'Rating the video' : 'Studying the results';
       const percent = Math.round(this.timed(90_000));
-      return { videoId: null, title: text, percent, estimate: true, left: null, crew: [], steps: [{ id: 'learn', name: 'Learn', who: 'hermes', state: 'active', percent, estimate: true, detail: text, log: [] }] };
+      return { videoId: null, title: text, percent, estimate: true, left: null, spent: null, running: false, known: 0, tools: [], crew: [], steps: [{ id: 'learn', name: 'Learn', who: 'hermes', state: 'active', percent, estimate: true, detail: text, log: [] }] };
     }
-    const v = this.db.videos('planned', 'producing', 'describing', 'publishing')[0] ?? this.db.videos('awaiting_approval')[0] ?? null;
     if (!v && e.phase !== 'planning') return null;
     const reached = v ? reachedBy(v) : 0;
     const lines = v ? this.db.activityOf(v.id) : [];
@@ -202,6 +200,7 @@ export class ProgressMeter {
     const round = `${v?.id ?? 'plan'}:${lines.filter((l) => l.text === 'Finished the video').length}`;
     const working = ['planning', 'producing', 'describing', 'publishing'].includes(e.phase);
     const spent = this.clock(v, working);
+    if (v) this.eta.follow(v, spent);
 
     const steps = STEPS.filter((s) => (v && !v.making?.team && v.making?.step !== 'plan' ? s.id !== 'revision' && s.id !== 'inspection' : true) && (s.id !== 'approval' || mode === 'manual' || v?.status === 'awaiting_approval')).map((s): VideoStep => {
       const place = STEPS.indexOf(s);
@@ -217,14 +216,12 @@ export class ProgressMeter {
       const p = this.current(s.id, e);
       return { ...base, state: working || s.id === 'approval' ? 'active' : 'waiting', ...p, percent: this.up(`${round}:${s.id}`, p.percent) };
     });
-    const share = (by: 'weight' | 'time') => {
-      const of = (s: VideoStep) => STEPS.find((x) => x.id === s.id)![by];
-      const all = steps.reduce((n, s) => n + of(s), 0);
-      return steps.reduce((n, s) => n + (of(s) * s.percent) / all, 0);
-    };
+    const weight = (s: VideoStep) => STEPS.find((x) => x.id === s.id)!.weight;
+    const share = steps.reduce((n, s) => n + weight(s) * s.percent, 0) / steps.reduce((n, s) => n + weight(s), 0);
     return {
       videoId: v?.id ?? null, title: v?.title ?? 'Choosing an idea', crew: v ? crewOf(v, lines) : [], steps, estimate: steps.some((s) => s.estimate) || reached < indexOf('upload'),
-      percent: Math.min(99, Math.round(share('weight'))), left: v && v.status !== 'awaiting_approval' ? this.left(v, share('time') / 100, spent) : null,
+      percent: Math.min(99, Math.round(share)), left: v && v.status !== 'awaiting_approval' ? this.eta.left(v, spent) : null,
+      spent: v ? spent : null, running: Boolean(v) && working, known: this.eta.known(), tools: usedIn(lines),
     };
   }
 

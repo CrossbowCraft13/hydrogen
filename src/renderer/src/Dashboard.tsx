@@ -5,7 +5,7 @@ import { lessMotion } from './Backdrop';
 import { h, useAction } from './bridge';
 import { TrendChart } from './chart';
 import { ChannelTabs, NudgeButton } from './Channels';
-import { ago, count, when } from './format';
+import { ago, count, took, when } from './format';
 import { Library } from './Library';
 import { MEASURES, type Key } from './measures';
 import { SettingsSheet, VideoSheet } from './sheets';
@@ -103,7 +103,7 @@ function Now({ s, waiting, onReview }: { s: Snapshot; waiting: Video | null; onR
     <section className="panel now attention">
       <div className="now-row">
       <img src={`media://${waiting.id}/${waiting.format === 'video' ? 'thumbnail.png' : 'sheet.jpg'}?${waiting.updatedAt}`} alt="" />
-      <div className="now-text"><h1>{waiting.title}</h1><p>Finished and waiting for you.</p></div>
+      <div className="now-text"><h1>{waiting.title}</h1><p>Finished and waiting for you.{s.progress?.spent ? ` It took ${took(s.progress.spent)} to make.` : ''}</p></div>
       <Button kind="main" onClick={() => onReview(waiting.id)}>Review</Button>
       </div>
       {s.progress && <Steps progress={s.progress} deep={s.settings.view === 'advanced'} />}

@@ -32,7 +32,7 @@ export function Services({ s }: { s: Snapshot }) {
       <h2>Services</h2>
       <table>
         <thead><tr><th scope="col">Name</th><th scope="col">Calls</th><th scope="col">Failed</th><th scope="col">Average</th></tr></thead>
-        <tbody>{s.live.nodes.filter((n) => n.id !== 'hydrogen').map((n) => (
+        <tbody>{s.live.nodes.filter((n) => n.id !== 'hydrogen' && !n.role).map((n) => (
           <tr key={n.id} data-off={!n.ready}><td><NodeDot id={n.id} />{n.name}</td>
             {n.ready || n.calls ? <><td>{n.calls}</td><td>{n.failed}</td><td>{n.averageMs === null ? '' : took(n.averageMs)}</td></> : <td colSpan={3}>{n.id === 'github' ? 'Off in this copy' : 'Not connected'}</td>}</tr>
         ))}</tbody>

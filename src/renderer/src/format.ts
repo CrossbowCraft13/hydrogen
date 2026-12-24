@@ -35,5 +35,11 @@ export function left(ms: number): string {
   const [hours, rest] = [Math.floor(q / 60), q % 60];
   return m >= 60 * 10 ? `${Math.round(m / 60)} h` : rest ? `${hours} h ${rest} min` : `${hours} h`;
 }
+/** A running clock, such as "4:09" or "1:12:45". */
+export function stopwatch(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return s < 3600 ? `${Math.floor(s / 60)}:${two(s % 60)}` : `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
+}
 export const clock = (t: number) => new Date(t).toLocaleTimeString('en-GB');
 export const size = (bytes: number) => bytes >= 1e12 ? `${(bytes / 1e12).toFixed(1)} TB` : `${Math.round(bytes / 1e9)} GB`;

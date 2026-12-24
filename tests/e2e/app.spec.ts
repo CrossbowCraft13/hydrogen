@@ -168,7 +168,8 @@ function standIn(h: string) {
 test.afterAll(async () => { await app?.close(); google?.close(); llm?.close(); phone?.close(); });
 
 test('from first start to a channel that runs itself', async () => {
-  test.setTimeout(1_000_000);
+  // Each step has its own limit. This one is for all of them, on a computer that renders half as fast as most.
+  test.setTimeout(1_800_000);
 
   await test.step('startup and look', async () => {
     await expect(page.getByRole('img', { name: 'Hydrogen' })).toBeVisible();
@@ -280,7 +281,13 @@ test('from first start to a channel that runs itself', async () => {
     const team = page.getByRole('region', { name: 'Team' });
     await expect(team.getByText('Reports to Hermes')).toBeVisible();
     await expect(team.getByRole('listitem')).toHaveCount(6);
+    const live = page.getByRole('region', { name: 'Live connections' });
+    await expect(live.getByRole('button', { name: /^Supervisor/ })).toBeAttached();
+    // Whoever is at work has a bubble. Who is finished leaves.
+    await expect(live.getByRole('button', { name: /^(Voice|Glass squid|The dark|The reveal|Sound|Thumbnail)/ }).first()).toBeAttached();
+    await expect(page.getByRole('timer')).toHaveText(/^\d+:\d\d so far$/);
     await expect(team.getByRole('listitem', { name: 'Glass squid, finished' })).toBeVisible({ timeout: 120_000 });
+    await expect(page.locator('.tools-used')).toContainText('Blender');
     await expect(team.getByRole('listitem', { name: /^The (dark|reveal), working/ }).first()).toBeVisible({ timeout: 60_000 });
     await shot('team');
     await page.getByRole('radio', { name: 'Simple' }).click();
@@ -379,7 +386,7 @@ test('from first start to a channel that runs itself', async () => {
     await web.getByRole('button', { name: /^Blender/ }).click();
     await expect(web.getByRole('button', { name: /^Blender/ })).toHaveAttribute('aria-pressed', 'true');
     await expect(web.getByText(/\d+ calls?/)).toBeVisible();
-    await expect(page.getByText(/Claude to Blender/).first()).toBeAttached();
+    await expect(page.getByText(/(Glass squid|The dark|The reveal|Sound|Thumbnail) to Blender/).first()).toBeAttached();
     await expect(page.getByRole('meter', { name: 'Memory' })).toBeAttached();
     await shot('advanced');
     await page.getByRole('radio', { name: 'Simple' }).click();

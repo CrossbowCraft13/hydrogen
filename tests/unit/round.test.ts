@@ -8,7 +8,7 @@ import { compare, readLibrary, refreshLibrary, velocity } from '../../src/main/l
 import { LiveLog, toolNode, watchClaude, watchHermes, watchYouTube } from '../../src/main/live';
 import { describeTool } from '../../src/main/agents/claude';
 import * as P from '../../src/main/agents/prompts';
-import { making, ProgressMeter, stepOf } from '../../src/main/progress';
+import { making, ProgressMeter, stepOf, usedIn } from '../../src/main/progress';
 import { FIRST, Registry } from '../../src/main/registry';
 import { FrameCounter, Notes, readNotes } from '../../src/main/studio/notes';
 import { Updater, type UpdateSource } from '../../src/main/updater';
@@ -118,6 +118,48 @@ describe('the live view', () => {
     expect(v.nodes[0]).toMatchObject({ calls: 3, failed: 1 });
     expect(v.nodes[1]).toMatchObject({ calls: 1, failed: 0, averageMs: 500 });
     expect(v.recent[0]).toMatchObject({ from: 'hermes', to: 'claude', text: 'Choosing the next video', ok: true });
+  });
+});
+
+describe('the team in the live view', () => {
+  it('shows the supervisor handing out work, who uses which program, and the report', async () => {
+    let t = 0;
+    const live = new LiveLog(() => {}, () => ++t);
+    const during: string[] = [];
+    const claude = watchClaude({ produce: async (o: any) => {
+      o.onActivity('EffectCraft did not start');
+      o.onActivity('Working in EffectCraft');
+      during.push(...live.view([]).active.map((c) => `${c.from} > ${c.to}`));
+      return 'The scene is ready. It has three parts.';
+    } } as any, live, 'main');
+    await claude.produce({ onActivity: () => {}, folder: 'scenes/the-light', job: { dir: '/videos/one', part: 'the-light', role: 'scene' } } as any);
+    expect(during).toEqual(['claude > crew:one:the-light', 'crew:one:the-light > effectcraft']);
+    const v = live.view([{ id: 'effectcraft', name: 'EffectCraft', ready: true }]);
+    expect(v.active).toEqual([]);
+    expect(v.nodes[0]).toMatchObject({ calls: 2, failed: 1 });
+    expect(v.recent[0]).toMatchObject({ from: 'crew:one:the-light', to: 'claude', text: 'Report: The scene is ready.' });
+  });
+
+  it('shows Hermes with the analytics while it studies them, and what it passes on', async () => {
+    const live = new LiveLog(() => {});
+    let during: string[] = [];
+    const hermes = watchHermes({ ask: async () => { during = live.view([]).active.map((c) => `${c.from} > ${c.to}`); return { lessons: [{ text: 'Start with a light.' }] }; }, writeSoul: () => {} } as any, live, 'main');
+    await hermes.ask('Study the results of', null as any);
+    expect(during).toEqual(['hydrogen > hermes', 'hermes > analytics', 'hermes > claude']);
+    expect(live.view([]).recent[0]).toMatchObject({ from: 'hermes', to: 'claude', text: 'Learned: Start with a light.' });
+
+    let studying = true;
+    const y = watchYouTube({ channelDays: async () => [] } as any, live, 'main', () => studying);
+    await y.channelDays(30);
+    studying = false;
+    await y.channelDays(30);
+    expect(live.view([]).recent.slice(0, 2).map((c) => `${c.from} > ${c.to}`)).toEqual(['hydrogen > analytics', 'hermes > analytics']);
+  });
+
+  it('counts the programs of a video from its own activity', () => {
+    const at = (text: string) => ({ at: 0, text });
+    expect(usedIn(['The light: Working in EffectCraft', 'Glass fish: Running fish.py in Blender', 'The end: Working in EffectCraft', 'Sound: SoundCraft did not start', 'Supervisor: Writing plan.json'].map(at)))
+      .toEqual([{ id: 'effectcraft', times: 2 }, { id: 'blender', times: 1 }]);
   });
 });
 

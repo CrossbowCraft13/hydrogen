@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ChannelTab, Live, LiveCall, VideoProgress } from '../../shared/types';
+import type { ChannelTab, Live, LiveCall, Role, VideoProgress } from '../../shared/types';
 import { lessMotion } from './Backdrop';
 import { ago, took } from './format';
 
@@ -24,23 +24,37 @@ const LOOK: Record<string, { color: string; icon: string }> = {
   materialcraft: { color: '#c98a5a', icon: 'M12 4a8 8 0 1 0 .01 0ZM8 9c2-2 5-2 7 0' },
   texturecraft: { color: '#8fae5d', icon: 'M4 4h7v7H4ZM13 13h7v7h-7ZM13 4h7v7h-7ZM4 13h7v7H4Z' },
 };
-const look = (id: string) => LOOK[id] ?? { color: '#8494a7', icon: 'M12 5v14M5 12h14' };
+/** A specialist is a Claude too, so it has Claude's color. The drawing says what its job is. */
+const JOBS: Record<Role, string> = {
+  voice: 'M12 4a2.500 2.500 0 0 1 2.500 2.500v5a2.500 2.500 0 0 1-5 0v-5A2.500 2.500 0 0 1 12 4ZM6.500 11.500a5.500 5.500 0 0 0 11 0M12 17v3', model: 'M12 3.500l7 4v9l-7 4-7-4v-9ZM5 7.500l7 4 7-4M12 11.500v9', scene: 'M4 6h16v12H4ZM10 9.500v5l4-2.500Z',
+  sound: 'M9 17.500a2.500 2 0 1 1-.01-.5V6l9-2v11.500a2.500 2 0 1 1-.01-.5', thumbnail: 'M4 5h16v14H4ZM4 16l5-5 4 4 2.500-2.500L20 17',
+};
+const isCrew = (id: string) => id.startsWith('crew:');
+const look = (id: string) => LOOK[isCrew(id) ? 'claude' : id] ?? { color: '#8494a7', icon: 'M12 5v14M5 12h14' };
 
 /** Where things hang, from -1 to 1 in both directions. Claude's own tools fan out around Claude. */
 const FIXED: Record<string, [number, number]> = { hydrogen: [-.2, 0], hermes: [-.34, -.74], claude: [.34, 0], ai: [.12, -.62], youtube: [-.84, -.3], analytics: [-.8, .5], github: [-.1, .86] };
+/** With a team, everything moves over to make room between Claude and the tools. */
+const WITH_TEAM: Record<string, [number, number]> = { ...FIXED, hydrogen: [-.42, .06], hermes: [-.5, -.76], claude: [-.08, 0], ai: [-.14, -.7], youtube: [-.92, -.34], analytics: [-.88, .46], github: [-.38, .86] };
+/** From top to bottom in two columns, so that names have room. */
+const columns = (ids: string[], x: number, wide: number) => Object.fromEntries(ids.map((id, i) => [id, [x + (i % 2 ? wide : 0), ids.length === 1 ? 0 : -.88 + (1.76 * i) / (ids.length - 1)] as [number, number]]));
 function place(ids: string[]): Record<string, [number, number]> {
-  const tools = ids.filter((id) => !FIXED[id]);
+  const crew = ids.filter(isCrew);
+  const tools = ids.filter((id) => !FIXED[id] && !isCrew(id));
+  if (crew.length) return { ...WITH_TEAM, ...columns(crew, .22, .17), ...columns(tools, .72, .2) };
   return { ...FIXED, ...Object.fromEntries(tools.map((id, i) => {
     const a = (-112 + (i * 224) / Math.max(1, tools.length - 1)) * Math.PI / 180;
     return [id, [.34 + .56 * Math.cos(a), .9 * Math.sin(a)] as [number, number]];
   })) };
 }
-const HOME_LINKS: [string, string][] = [['hydrogen', 'claude'], ['hydrogen', 'hermes'], ['hydrogen', 'youtube'], ['hydrogen', 'analytics'], ['hydrogen', 'github'], ['hermes', 'claude']];
+const HOME_LINKS: [string, string][] = [['hydrogen', 'claude'], ['hydrogen', 'hermes'], ['hydrogen', 'youtube'], ['hydrogen', 'analytics'], ['hermes', 'analytics'], ['hydrogen', 'github'], ['hermes', 'claude']];
 
-interface Body { x: number; y: number; dx: number; dy: number; vx: number; vy: number; held: boolean; clock: number; calm: number }
+interface Body { x: number; y: number; /** Where it hangs, on the way to its place. */ hx: number; hy: number; dx: number; dy: number; vx: number; vy: number; held: boolean; clock: number; calm: number }
 interface Spark { from: string; to: string; t: number; speed: number; size: number; color: string; back: boolean }
 
-export const sentence = (c: LiveCall, names: Map<string, string>) => `${names.get(c.from) ?? c.from} to ${names.get(c.to) ?? c.to}`;
+/** Specialists that are done are not in the list any more, but their calls are still in the log. */
+const plain = (id: string) => (isCrew(id) ? id.split(':').pop()!.replace(/-/g, ' ').replace(/^./, (x) => x.toUpperCase()) : id);
+export const sentence = (c: LiveCall, names: Map<string, string>) => `${names.get(c.from) ?? plain(c.from)} to ${names.get(c.to) ?? plain(c.to)}`;
 
 /** Everything Hydrogen talks to, as a web. Light runs along a thread while two of them are talking. */
 export function Web({ live, channels, progress }: { live: Live; channels: ChannelTab[]; progress: VideoProgress | null }) {
@@ -60,6 +74,11 @@ export function Web({ live, channels, progress }: { live: Live; channels: Channe
   const names = useMemo(() => new Map(live.nodes.map((n) => [n.id, n.name])), [ids]);
   const talking = new Set(live.active.flatMap((c) => [c.from, c.to]));
   const shown = live.nodes.find((n) => n.id === (over ?? picked));
+  // What someone is doing says more than who asked for it.
+  const doing = shown && live.active.findLast((c) => c.from === shown.id && c.from !== 'hydrogen');
+  const team = live.nodes.some((n) => n.role);
+  const everyone = useRef(new Map<string, Body>());
+  const seenCall = useRef<number | null>(null);
   const latest = live.active.at(-1);
   const step = progress?.steps.find((x) => x.state === 'active');
 
@@ -67,13 +86,17 @@ export function Web({ live, channels, progress }: { live: Live; channels: Channe
     const c = canvas.current!, el = box.current!, g = c.getContext('2d')!;
     const list = ids.split(',');
     const at = place(list);
-    const links = [...HOME_LINKS, ...list.filter((id) => !FIXED[id]).map((id) => ['claude', id] as [string, string])];
-    const rim = list.filter((id) => id !== 'hydrogen' && id !== 'claude')
+    const crew = list.filter(isCrew);
+    const links = [...HOME_LINKS, ...list.filter((id) => (crew.length ? isCrew(id) : !FIXED[id])).map((id) => ['claude', id] as [string, string])];
+    const rim = list.filter((id) => id !== 'hydrogen' && id !== 'claude' && !isCrew(id))
       .sort((a, b) => Math.atan2(at[a][1], at[a][0]) - Math.atan2(at[b][1], at[b][0]));
-    const bodies = new Map<string, Body>(list.map((id) => [id, { x: 0, y: 0, dx: 0, dy: 0, vx: 0, vy: 0, held: false, clock: 0, calm: 0 }]));
     const still = lessMotion();
+    // Who stays, stays where it is. A new specialist comes out of Claude.
+    const bodies = everyone.current;
+    for (const id of [...bodies.keys()]) if (!list.includes(id)) bodies.delete(id);
+    for (const id of list) if (!bodies.has(id)) { const from = isCrew(id) && bodies.get('claude'); bodies.set(id, { x: 0, y: 0, hx: from ? from.hx : at[id][0], hy: from ? from.hy : at[id][1], dx: 0, dy: 0, vx: 0, vy: 0, held: false, clock: 0, calm: 0 }); }
     let sparks: Spark[] = [];
-    let seen = now.current.recent[0]?.id ?? 0;
+    let seen = seenCall.current ?? now.current.recent[0]?.id ?? 0;
     let w = 0, H = 0, frame = 0, last = performance.now(), feed = 0;
     let colors: Record<string, string> = {}, ink = '';
 
@@ -105,18 +128,20 @@ export function Web({ live, channels, progress }: { live: Live; channels: Channe
           b.vx += (-b.dx * 90 - b.vx * 9) * dt; b.vy += (-b.dy * 90 - b.vy * 9) * dt;
           b.dx += b.vx * dt; b.dy += b.vy * dt;
         }
+        const ease = still ? 1 : Math.min(1, dt * 3.5);
+        b.hx += (at[id][0] - b.hx) * ease; b.hy += (at[id][1] - b.hy) * ease;
         // A bubble holds still under the pointer, so it is easy to click.
         b.calm += ((pointed.current === id ? 1 : 0) - b.calm) * Math.min(1, dt * 9);
         b.clock += still ? 0 : dt * 1000 * (1 - b.calm);
         const bob = still ? 0 : id === 'hydrogen' ? 2 : 5;
-        b.x = w / 2 + at[id][0] * (w / 2 - 54) + Math.sin(b.clock / 1700 + i * 1.7) * bob + b.dx;
-        b.y = H / 2 - 8 + at[id][1] * (H / 2 - 52) + Math.cos(b.clock / 1900 + i * 2.3) * bob + b.dy;
+        b.x = w / 2 + b.hx * (w / 2 - 54) + Math.sin(b.clock / 1700 + i * 1.7) * bob + b.dx;
+        b.y = H / 2 - 8 + b.hy * (H / 2 - 52) + Math.cos(b.clock / 1900 + i * 2.3) * bob + b.dy;
         const btn = buttons.current.get(id);
         if (btn) btn.style.transform = `translate(${b.x.toFixed(1)}px, ${b.y.toFixed(1)}px)`;
       });
       if (!still) {
-        for (const call of recent) if (call.id > seen) for (let n = 0; n < 7; n++) sparks.push({ from: call.from, to: call.to, t: -n * .06, speed: .95, size: 3.2 - n * .28, color: colors[call.to], back: false });
-        seen = Math.max(seen, recent[0]?.id ?? 0);
+        for (const call of recent) if (call.id > seen && bodies.has(call.from) && bodies.has(call.to)) for (let n = 0; n < 7; n++) sparks.push({ from: call.from, to: call.to, t: -n * .06, speed: .95, size: 3.2 - n * .28, color: colors[call.to], back: false });
+        seen = seenCall.current = Math.max(seen, recent[0]?.id ?? 0);
         feed += dt;
         if (feed > .19) { feed = 0; for (const call of active) { const back = Math.random() < .35; sparks.push({ from: call.from, to: call.to, t: 0, speed: .5 + Math.random() * .25, size: 1.6 + Math.random() * 1.3, color: colors[back ? call.from : call.to], back }); } }
         sparks = sparks.filter((s) => (s.t += s.speed * dt) < 1 && bodies.has(s.from) && bodies.has(s.to)).slice(-400);
@@ -139,7 +164,8 @@ export function Web({ live, channels, progress }: { live: Live; channels: Channe
         });
         g.stroke();
       }
-      for (const [a, b] of links) {
+      const used = active.map((x) => [x.from, x.to] as [string, string]).filter(([a, b]) => !links.some(([c, d]) => (c === a && d === b) || (c === b && d === a)));
+      for (const [a, b] of [...links, ...used]) {
         const A = bodies.get(a), B = bodies.get(b);
         if (!A || !B) continue;
         const on = active.some((x) => (x.from === a && x.to === b) || (x.from === b && x.to === a));
@@ -198,18 +224,19 @@ export function Web({ live, channels, progress }: { live: Live; channels: Channe
         {live.nodes.map((n) => (
           <button key={n.id} type="button" data-node={n.id} ref={(b) => { if (b) buttons.current.set(n.id, b); else buttons.current.delete(n.id); }}
             className={`node ${talking.has(n.id) ? 'talking' : ''} ${n.ready ? '' : 'absent'} ${n.id === 'hydrogen' ? 'middle' : ''}`} style={{ '--node': look(n.id).color } as React.CSSProperties}
-            aria-pressed={picked === n.id} onClick={() => setPicked(picked === n.id ? null : n.id)} onPointerEnter={() => setOver(n.id)} onPointerLeave={() => setOver(null)} onFocus={() => setOver(n.id)} onBlur={() => setOver(null)}>
+            data-crew={n.role ? '' : undefined} aria-pressed={picked === n.id} onClick={() => setPicked(picked === n.id ? null : n.id)} onPointerEnter={() => setOver(n.id)} onPointerLeave={() => setOver(null)} onFocus={() => setOver(n.id)} onBlur={() => setOver(null)}>
             <span className="bubble">{n.id === 'hydrogen'
               ? <svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="15" fill="currentColor" /><circle cx="50" cy="50" r="38" fill="none" stroke="currentColor" strokeWidth="4" opacity=".5" /><g className="electron"><circle cx="50" cy="12" r="8" style={{ fill: 'currentColor' }} /></g></svg>
-              : <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={look(n.id).icon} /></svg>}</span>
-            <span className="node-name">{n.name}{step?.who === n.id && <b> {step.percent}%</b>}</span>
+              : <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={n.role ? JOBS[n.role] : look(n.id).icon} /></svg>}</span>
+            <span className="node-name">{n.id === 'claude' && team ? 'Supervisor' : n.name}{step?.who === n.id && <b> {step.percent}%</b>}</span>
           </button>
         ))}
         {shown && (
           <div className="web-card" role="status">
             <b>{shown.name}</b>
             <span>{!shown.ready ? 'Not connected' : talking.has(shown.id) ? 'Working now' : 'Resting'}</span>
-            {shown.last && <span>{shown.last.text}, {ago(shown.last.at)}</span>}
+            {doing && <span>{doing.text}</span>}
+            {shown.last && !doing && <span>{shown.last.text}, {ago(shown.last.at)}</span>}
             {shown.id !== 'hydrogen' && <span>{shown.calls} {shown.calls === 1 ? 'call' : 'calls'}{shown.averageMs !== null ? `, ${took(shown.averageMs)} on average` : ''}{shown.failed ? `, ${shown.failed} failed` : ''}</span>}
           </div>
         )}
