@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import type {
-  Activity, ChannelDay, Lesson, Metrics, Notice, NoticeAction, Nudge, Settings, Strategy, Video, VideoStatus,
+  Activity, ChannelDay, Lesson, Metrics, Notice, NoticeAction, Nudge, Reference, Settings, Strategy, Video, VideoStatus,
 } from '../shared/types';
 import { DEFAULT_SETTINGS, nudgeLength } from '../shared/types';
 
@@ -64,6 +64,17 @@ export class Db {
   useNudges(ids: string[], videoId: string) {
     this.set('nudges', this.nudges().map((n) => (ids.includes(n.id) ? { ...n, videoIds: [...n.videoIds, videoId] } : n)).filter((n) => n.videoIds.length < (nudgeLength(n) ?? Infinity)));
   }
+
+  // References: other channels whose feel the owner wants
+
+  references(): Reference[] { return this.get<Reference[]>('references') ?? []; }
+
+  addReference(c: Pick<Reference, 'id' | 'title' | 'avatar'>) { this.set('references', [...this.references(), { id: c.id, title: c.title, avatar: c.avatar, at: this.now() }]); }
+
+  /** Does nothing when the owner has removed it in the meantime. */
+  updateReference(id: string, patch: Partial<Reference>) { this.set('references', this.references().map((r) => (r.id === id ? { ...r, ...patch } : r))); }
+
+  removeReference(id: string) { this.set('references', this.references().filter((r) => r.id !== id)); }
 
   // Videos
 

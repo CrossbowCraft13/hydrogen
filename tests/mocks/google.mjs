@@ -9,7 +9,7 @@ export function startGoogle(port = 0) {
     refreshes: 0, revoked: false, scopes: null, failChunks: 0, monetized: false, views: () => 1000, dropAfterLastChunk: false, quota: false, now: () => Date.now(),
     /** With `multi`, each sign-in stays with the channel that was chosen for it. */
     /** Other people's channels, by handle, for nudges that name one. */
-    known: new Map(), deleted: [],
+    known: new Map(), deleted: [], /** YouTube has no pictures from inside the videos. */ noFrames: false,
     multi: false, signedIn: new Map(), others: [], revokes: 0,
   };
   const server = createServer(async (req, res) => {
@@ -33,14 +33,15 @@ export function startGoogle(port = 0) {
       }
       return json({ access_token: 'first', refresh_token: 'r1', expires_in: 3600, scope: s.scopes });
     }
-    if (p === '/picture.png') { res.setHeader('content-type', 'image/png'); res.end(PICTURE); return; }
+    if (p.startsWith('/vi/') && s.noFrames && /hq\d/.test(p)) { res.statusCode = 404; res.end(PICTURE); return; }
+    if (p === '/picture.png' || p.startsWith('/vi/')) { res.setHeader('content-type', 'image/png'); res.end(PICTURE); return; }
     if (p === '/revoke') s.revokes++;
     if (p === '/revoke') return json({});
     if (!req.headers.authorization?.startsWith('Bearer ')) return error(401, 'authError');
     if (p === '/api/channels' && req.method === 'PUT') { s.branding = JSON.parse(body); s.channel.description = s.branding.brandingSettings.channel.description; return json({}); }
     if (p === '/api/channels' && (u.searchParams.has('forHandle') || s.known.has(u.searchParams.get('id')))) {
       const who = u.searchParams.get('forHandle') ?? u.searchParams.get('id');
-      return json({ items: s.known.has(who) ? [{ id: who, contentDetails: { relatedPlaylists: { uploads: `known:${who}` } } }] : [] });
+      return json({ items: s.known.has(who) ? [{ id: who, snippet: { title: who.replace('@', ''), thumbnails: {} }, contentDetails: { relatedPlaylists: { uploads: `known:${who}` } } }] : [] });
     }
     const mine = s.signedIn.get(req.headers.authorization.slice(7)) ?? s.channel;
     if (p === '/api/channels') return json({ items: mine ? [{ id: mine.id, contentDetails: { relatedPlaylists: { uploads: `UU${mine.id}` } }, snippet: { title: mine.title, description: mine.description, thumbnails: {} }, statistics: { subscriberCount: '12', viewCount: '3400', videoCount: String(s.videos.size) }, brandingSettings: { channel: { title: mine.title, country: 'US' } } }] : [] });
@@ -83,7 +84,7 @@ export function startGoogle(port = 0) {
       s.deleted.push(id);
       res.statusCode = 204; res.end(); return;
     }
-    if (p === '/api/videos' && u.searchParams.get('id').startsWith('known')) return json({ items: u.searchParams.get('id').split(',').map((id, i) => ({ id, snippet: { title: [...s.known.values()][0][i], thumbnails: { high: { url: `http://127.0.0.1:${server.address().port}/picture.png` } } }, contentDetails: { duration: `PT${30 + i}S` } })) });
+    if (p === '/api/videos' && u.searchParams.get('id').startsWith('known')) return json({ items: u.searchParams.get('id').split(',').map((id, i) => ({ id, snippet: { title: [...s.known.values()][0][i], channelId: [...s.known.keys()][0], thumbnails: { high: { url: `http://127.0.0.1:${server.address().port}/vi/${id}/hqdefault.jpg` } } }, statistics: { viewCount: String(1000 + i) }, contentDetails: { duration: `PT${30 + i}S` } })) });
     if (p === '/api/videos') {
       const items = u.searchParams.get('id').split(',').filter((id) => s.videos.has(id) || s.others.some((o) => o.id === id) || id.startsWith('trend')).map((id) => {
         const other = s.others.find((o) => o.id === id);

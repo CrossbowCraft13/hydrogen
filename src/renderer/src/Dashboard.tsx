@@ -8,6 +8,7 @@ import { ChannelTabs, NudgeButton } from './Channels';
 import { ago, count, took, when } from './format';
 import { Library } from './Library';
 import { MEASURES, type Key } from './measures';
+import { StyleButton } from './References';
 import { SettingsSheet, VideoSheet } from './sheets';
 import { Overall, Steps } from './Steps';
 import { Showcase } from './Showcase';
@@ -33,6 +34,7 @@ export function Dashboard({ s }: { s: Snapshot }) {
           <Choices label="View" value={view} options={[{ value: 'simple', label: 'Simple' }, { value: 'advanced', label: 'Advanced' }]} onChange={(v) => { setLibrary(false); void h.settings({ view: v }); }} />
           <button type="button" className={`button posted ${library ? 'on' : ''}`} aria-pressed={library} onClick={() => setLibrary(!library)}><Icon name="grid" /><span>Posted</span></button>
           <NudgeButton key={s.channelId} nudges={s.nudges} />
+          <StyleButton key={`style-${s.channelId}`} s={s} />
           <Choices label="Mode" value={s.settings.mode} options={[{ value: 'manual', label: 'Manual' }, { value: 'auto', label: 'Automatic' }]} onChange={(m) => h.mode(m)} />
           <PowerButton s={s} />
           <Bell notices={s.notices} onReview={setOpen} onSettings={() => setSettings(true)} />

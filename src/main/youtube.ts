@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, openAsBlob, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, openAsBlob, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -92,6 +92,67 @@ export function channelIn(text: string): string | null {
   const link = /youtube\.com\/(?:channel\/(UC[\w-]{20,24})|(?:c\/|user\/)?(@?[\w.-]{3,40}))/i.exec(text);
   if (link) { const name = link[1] ?? link[2]; return link[1] ? name : /^(watch|shorts|playlist|feed|results|channel)$/i.test(name) ? null : `@${name.replace(/^@/, '')}`; }
   return /(?:^|[\s("'])(@[\w.-]{3,30})/.exec(text)?.[1].replace(/[.-]+$/, '') ?? null;
+}
+
+/**
+ * Every channel in a pasted list of links and @names, ready for `find`, and the parts that are neither.
+ * A link to a video stands for the channel that made it.
+ */
+export function channelsIn(text: string): { found: string[]; unclear: string[] } {
+  const found = new Set<string>();
+  const unclear: string[] = [];
+  for (const raw of text.split(/[\s,;]+/)) {
+    const part = raw.replace(/^[("'<\[]+|[)"'>\].]+$/g, '');
+    if (!part) continue;
+    let plain = part;
+    try { plain = decodeURIComponent(part); } catch { /* Not encoded. */ }
+    const video = /(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:[^#]*&)?v=|shorts\/|live\/|embed\/))([\w-]{11})(?![\w-])/i.exec(plain);
+    const page = /^(?:https?:\/\/)?(?:\w+\.)?youtube\.com\/(channel\/|c\/|user\/|@)([^/?#]+)/i.exec(plain);
+    const kind = page?.[1].toLowerCase();
+    const id = kind === 'channel/' ? page![2] : plain;
+    if (video) found.add(`video:${video[1]}`);
+    else if (/^UC[\w-]{22}$/.test(id)) found.add(id);
+    else if (page && kind !== 'channel/') found.add(kind === 'user/' ? `user:${page[2]}` : `@${page[2].replace(/^@/, '')}`);
+    else if (/^@[\p{L}\p{M}\p{N}_.·-]{3,30}$/u.test(plain)) found.add(plain);
+    else unclear.push(part);
+  }
+  return { found: [...found], unclear };
+}
+
+/** What can be learned about another channel from outside. The pictures are files that belong to the caller. */
+export interface Feel {
+  length: string;
+  /** The titles that got the most views lately. */
+  titles: string[];
+  pictures: string[];
+  /** True when the pictures are rows of four: a video's preview picture, then three moments from inside it. */
+  inside: boolean;
+}
+
+/** The usual length in words. A channel with both Shorts and long videos has two. */
+export function usualLength(seconds: number[]): string {
+  const middle = (list: number[]) => { const n = [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)]; return n < 120 ? `${n} seconds` : `${Math.round(n / 60)} minutes`; };
+  const short = seconds.filter((s) => s <= 180);
+  const long = seconds.filter((s) => s > 180);
+  if (!seconds.length) return 'unknown';
+  const mixed = Math.min(short.length, long.length) >= seconds.length * .2;
+  return mixed ? `${middle(short)} for its short ones, ${middle(long)} for the others` : middle(seconds);
+}
+
+/** Saves pictures into a new folder. Those that do not load are null. */
+async function download(urls: string[]): Promise<(string | null)[]> {
+  const dir = mkdtempSync(join(tmpdir(), 'hydrogen-study-'));
+  const files = await Promise.all(urls.map(async (url, n) => {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+      if (!r.ok) return null;
+      const file = join(dir, `${n}.jpg`);
+      writeFileSync(file, Buffer.from(await r.arrayBuffer()));
+      return file;
+    } catch { return null; }
+  }));
+  if (files.every((f) => f === null)) rmSync(dir, { recursive: true, force: true });
+  return files;
 }
 
 export class YouTube {
@@ -379,17 +440,47 @@ export class YouTube {
     if (!ids.length) return null;
     const items = ((await this.get('videos', { part: 'snippet,contentDetails', id: ids.join(',') })).items ?? []) as any[];
     const lengths = items.map((i) => isoSeconds(i.contentDetails.duration)).sort((a, b) => a - b);
-    const dir = mkdtempSync(join(tmpdir(), 'hydrogen-study-'));
-    const pictures: string[] = [];
-    for (const [n, i] of items.entries()) {
-      const url = i.snippet.thumbnails?.high?.url ?? i.snippet.thumbnails?.medium?.url;
-      const r = url ? await fetch(url).catch(() => null) : null;
-      if (!r?.ok) continue;
-      const file = join(dir, `${n}.jpg`);
-      writeFileSync(file, Buffer.from(await r.arrayBuffer()));
-      pictures.push(file);
-    }
+    const pictures = (await download(items.flatMap((i) => i.snippet.thumbnails?.high?.url ?? i.snippet.thumbnails?.medium?.url ?? []))).filter((f) => f !== null);
     return pictures.length ? { titles: items.map((i) => String(i.snippet.title).slice(0, 100)), seconds: lengths[Math.floor(lengths.length / 2)] ?? 0, pictures } : null;
+  }
+
+  /** The channel behind one entry of `channelsIn`, or null when there is none. */
+  async find(who: string): Promise<{ id: string; title: string; avatar: string } | null> {
+    const [, kind, name] = /^(video|user):(.+)$/.exec(who) ?? [];
+    const by = async (filter: Record<string, string>) => (await this.get('channels', { part: 'snippet', ...filter })).items?.[0];
+    let c;
+    if (kind === 'video') {
+      const id = (await this.get('videos', { part: 'snippet', id: name })).items?.[0]?.snippet?.channelId;
+      c = id && await by({ id });
+    } else if (kind === 'user') c = await by({ forUsername: name }) ?? await by({ forHandle: `@${name}` });
+    else c = await by(who.startsWith('@') ? { forHandle: who } : { id: who });
+    return c ? { id: c.id, title: String(c.snippet.title), avatar: c.snippet.thumbnails?.default?.url ?? '' } : null;
+  }
+
+  /** What a channel is like, from its last 50 videos. The ones people watched most say most about it. For learning a style, never for copying content. */
+  async feel(id: string): Promise<Feel | null> {
+    const list = (await this.get('channels', { part: 'contentDetails', id })).items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+    if (!list) return null;
+    let ids: string[];
+    try { ids = ((await this.get('playlistItems', { part: 'contentDetails', playlistId: list, maxResults: '50' })).items ?? []).map((i: any) => i.contentDetails.videoId as string); } catch (e) {
+      if (e instanceof YouTubeError && e.status === 404) return null; // A channel without videos has no such list.
+      throw e;
+    }
+    if (!ids.length) return null;
+    const all = ((await this.get('videos', { part: 'snippet,contentDetails,statistics', id: ids.join(',') })).items ?? []) as any[];
+    // A stream that has not happened yet has no length.
+    const lengths = all.map((v) => isoSeconds(v.contentDetails?.duration ?? '')).filter(Boolean);
+    const best = [...all].sort((a, b) => Number(b.statistics?.viewCount ?? 0) - Number(a.statistics?.viewCount ?? 0)).slice(0, 12);
+    const previews = best.flatMap((v): string[] => { const t = v.snippet.thumbnails; const url = t?.high?.url ?? t?.medium?.url; return url ? [url] : []; });
+    if (!previews.length) return null;
+    // YouTube keeps three pictures from inside every video next to its preview picture.
+    const rows = previews.slice(0, 6).filter((u) => /\/hqdefault\.jpg$/.test(u)).map((u) => [u, ...[1, 2, 3].map((n) => u.replace(/hqdefault\.jpg$/, `hq${n}.jpg`))]);
+    const files = await download([...previews, ...rows.flatMap((r) => r.slice(1))]);
+    const have = (f: string | null): f is string => f !== null;
+    const whole = rows.map((r, i) => [files[previews.indexOf(r[0])], ...files.slice(previews.length + i * 3, previews.length + i * 3 + 3)]).filter((r): r is string[] => r.every(have));
+    const inside = whole.length >= 3;
+    const pictures = inside ? whole.flat() : files.slice(0, previews.length).filter(have);
+    return { length: usualLength(lengths), titles: best.map((v) => String(v.snippet.title).slice(0, 100)), pictures, inside };
   }
 
   /** Takes a video off YouTube. There is no way back, so this is only ever called for the owner's own click. */
