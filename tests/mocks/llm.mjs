@@ -7,7 +7,7 @@ export function startLlm(script, port = 0) {
   const seen = [];
   const server = createServer(async (req, res) => {
     let body = '';
-    for await (const c of req) body += c;
+    try { for await (const c of req) body += c; } catch { return; } // Whoever asked was stopped in the middle of it. There is nobody to answer.
     const url = req.url.split('?')[0];
     if (req.method === 'GET' && url.endsWith('/models')) { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ object: 'list', data: [{ id: 'mock', object: 'model' }] })); return; }
     if (url.endsWith('/count_tokens')) { res.setHeader('content-type', 'application/json'); res.end('{"input_tokens":10}'); return; }
