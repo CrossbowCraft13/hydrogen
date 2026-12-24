@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import type {
-  Activity, ChannelDay, Lesson, Metrics, Notice, NoticeAction, Nudge, Reference, Settings, Strategy, Video, VideoStatus,
+  Activity, ChannelDay, Lesson, Metrics, Notice, NoticeAction, Nudge, Reference, Settings, Skin, Strategy, Video, VideoStatus,
 } from '../shared/types';
 import { DEFAULT_SETTINGS, nudgeLength } from '../shared/types';
 
@@ -16,6 +16,14 @@ CREATE TABLE IF NOT EXISTS lessons (id INTEGER PRIMARY KEY, at INTEGER NOT NULL,
 CREATE TABLE IF NOT EXISTS notices (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, action TEXT, read INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, video_id TEXT, actor TEXT NOT NULL, text TEXT NOT NULL);
 `;
+
+/** Up to 1.4.1 there were a color and a background instead of a theme. The closest theme takes their place. */
+function withTheme({ accent, background, ...saved }: Partial<Settings> & { accent?: string; background?: string }): Partial<Settings> {
+  if (saved.skin || !(accent || background)) return saved;
+  const colors: Record<string, Skin> = { teal: 'aurora', aurora: 'aurora', ocean: 'ocean', sunset: 'sunset', rose: 'orchid', orchid: 'orchid', amber: 'ember', ember: 'ember', neon: 'neon', violet: 'cosmos', graphite: 'graphite' };
+  const backgrounds: Record<string, Skin> = { neon: 'neon', shapes: 'neon', stars: 'cosmos', aurora: 'aurora' };
+  return { ...saved, skin: colors[accent ?? ''] ?? backgrounds[background ?? ''] ?? 'hydrogen' };
+}
 
 export class Db {
   private readonly db: DatabaseSync;
@@ -36,7 +44,7 @@ export class Db {
     this.db.prepare('INSERT INTO kv VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
   }
 
-  settings(): Settings { return { ...DEFAULT_SETTINGS, ...(this.get<Partial<Settings>>('settings') ?? {}) }; }
+  settings(): Settings { return { ...DEFAULT_SETTINGS, ...withTheme(this.get<Partial<Settings>>('settings') ?? {}) }; }
 
   updateSettings(patch: Partial<Settings>): Settings {
     const next = { ...this.settings(), ...patch };

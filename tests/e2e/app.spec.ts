@@ -180,9 +180,10 @@ test('from first start to a channel that runs itself', async () => {
 
   await test.step('startup and look', async () => {
     await expect(page.getByRole('img', { name: 'Hydrogen' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Pick your color' })).toBeVisible({ timeout: 15_000 });
-    await page.getByRole('radio', { name: 'Teal' }).click();
-    await expect(page.locator('html')).toHaveAttribute('data-accent', 'teal');
+    await expect(page.getByRole('heading', { name: 'Pick your theme' })).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('radio', { name: 'Aurora' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-skin', 'aurora');
+    await shot('pick-theme');
     await next();
   });
 
@@ -395,7 +396,7 @@ test('from first start to a channel that runs itself', async () => {
     expect(llm.seen.some((r: any) => textOf(r).includes('Study the results'))).toBe(true);
     await app.close();
     await launch();
-    await expect(page.getByRole('heading', { name: 'Pick your color' })).toBeHidden();
+    await expect(page.getByRole('heading', { name: 'Pick your theme' })).toBeHidden();
     await expect(page.getByRole('heading', { name: /The next video is ready and goes out/ })).toBeVisible({ timeout: 300_000 });
     expect(google.state.uploads).toHaveLength(2);
     expect(google.state.videos.get('vid2').status.privacyStatus).toBe('private');
@@ -544,10 +545,13 @@ test('from first start to a channel that runs itself', async () => {
     await page.getByRole('button', { name: 'Disconnect Another address' }).click();
     await expect(page.getByLabel('Backup', { exact: true })).toHaveValue('');
     await page.getByRole('radio', { name: 'Ocean' }).click();
-    await expect(page.locator('html')).toHaveAttribute('data-accent', 'ocean');
-    await page.getByRole('radio', { name: /Floating neon/ }).click();
-    await expect(page.locator('.backdrop.neon').first()).toBeAttached();
-    await shot('backgrounds');
+    await expect(page.locator('html')).toHaveAttribute('data-skin', 'ocean');
+    await expect(page.locator('.backdrop')).toHaveCSS('background-image', /ocean-dark/);
+    await page.getByRole('switch', { name: 'Liquid glass' }).click();
+    await expect(page.locator('.sheet')).toHaveCSS('backdrop-filter', /blur.*url\(.*#bend-/);
+    await page.getByRole('slider', { name: 'Transparency' }).fill('80');
+    await expect(page.locator('html')).toHaveAttribute('style', /--clear: 0\.8/);
+    await shot('themes');
     await page.getByRole('switch', { name: 'Hardware acceleration' }).click();
     await expect(page.getByText('Off. Everything runs on the processor.', { exact: false })).toBeVisible();
     await page.getByRole('switch', { name: 'Hardware acceleration' }).click();
