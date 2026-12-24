@@ -50,12 +50,16 @@ let rating: Record<string, unknown>;
 let works: ((o: ProduceOptions) => Promise<void> | void) | null;
 let looks: string;
 let reviewRatings: unknown[];
+/** What Claude Code says about the plan when it is asked, and how often it was. */
+let planUntil: number | null;
+let planAsked: boolean[];
 
 function deps(): EngineDeps {
   let tokens: Tokens | null = { access: 'a', refresh: 'r', expires: 9e15 };
   return {
     router, kept: new KeptLibrary(join(root, 'kept', String(now), db.get<string>('kept-dir') ?? 'a'), db, () => now), team: () => team, renders: 2, cores: 8, keyRefused: () => {},
     db, now: () => now, videosDir: join(root, 'videos'), kit: 'resources/hydrogen_kit.py', region: 'US', channelName: () => 'Deep Things', blocked: () => null, changed: () => {},
+    checkPlan: async (fresh) => { planAsked.push(fresh); if (planUntil && planUntil > now) router.limited('claude', planUntil); },
     signedOut: () => { lost.claude++; }, youtubeLost: () => { lost.youtube++; },
     youtube: new YouTube({ client: () => ({ id: 'i', secret: 's' }), tokens: () => tokens, save: (t) => { tokens = t; } }, g.endpoints),
     studio: async () => ({ blender: 'b', filmcraft: 'f', media: { ffmpeg: real.ffmpeg!, ffprobe: real.ffprobe! }, encoders: ['libx264'], gpu: false, craft: () => [{ id: 'effectcraft', command: 'x', args: [] }] }),
@@ -83,6 +87,9 @@ const start = (s: Partial<Settings> = {}) => { db.updateSettings({ onboarded: tr
 const advanceTo = async (t: number) => { now = t; await engine.kick(); };
 const idle = async () => { while ((engine as any).busy) await new Promise((r) => setTimeout(r, 20)); };
 
+/** The next video without the wait for the results of the last one, for tests about something else. */
+const second = async () => { expect(engine.startNext()).toBeNull(); await idle(); };
+
 beforeEach(async () => {
   g = await startGoogle();
   now = new Date(2026, 11, 1, 10, 0).getTime();
@@ -97,6 +104,8 @@ beforeEach(async () => {
   team = 1;
   works = null;
   reviewRatings = [];
+  planUntil = null;
+  planAsked = [];
   looks = 'F1: A squid in the dark.\nF2: The squid lights up.\nX1: Frame 5 is empty.';
   inspection = { verdict: 'publish', note: 'It looks good.', problems: [] };
   rating = {
@@ -111,14 +120,25 @@ const briefs = () => prompts.claude.filter((p) => p.startsWith('You are the anim
 afterEach(() => { engine.stop(); g.close(); });
 
 describe('automatic mode', () => {
-  it('publishes the first video at once, then keeps one scheduled ahead', async () => {
+  it('publishes the first video at once, and begins the next when Hermes has learned from two days of results', async () => {
     await start({ mode: 'auto' });
+    const out = now;
+    expect(db.videos()).toHaveLength(1);
+    expect(db.videos()[0].critique?.basis).toBe('frames'); // Rated right away, but nothing is begun because of it.
+    expect(engine.status()).toMatchObject({ phase: 'idle', until: out + 48 * HOUR });
+    expect(engine.nextWork()).toBe(out + 48 * HOUR);
+    await advanceTo(out + 48 * HOUR - 1);
+    expect(db.videos()).toHaveLength(1);
+    await advanceTo(out + 48 * HOUR);
+    const asked = prompts.hermes.map((p) => p.split(' ')[0]);
+    expect(asked.indexOf('Study')).toBeGreaterThan(0);
+    expect(asked.lastIndexOf('Decide')).toBeGreaterThan(asked.indexOf('Study'));
     const [a, b] = db.videos();
     expect(a).toMatchObject({ status: 'published', youtubeId: 'vid1' });
     expect(a.critique?.score).toBe(6);
     expect(b.status).toBe('scheduled');
-    expect(b.publishAt).toBeGreaterThan(now + DAY);
-    expect(new Date(b.publishAt!).getHours()).toBe(17);
+    expect(b.publishAt).toBeGreaterThan(now);
+    expect(new Date(b.publishAt!).getHours()).toBe(18);
     expect(g.state.videos.get('vid1').status.privacyStatus).toBe('public');
     expect(g.state.videos.get('vid2').status).toMatchObject({ privacyStatus: 'private', publishAt: new Date(b.publishAt!).toISOString() });
     expect(g.state.thumbnails).toEqual(['vid1', 'vid2']);
@@ -132,6 +152,30 @@ describe('automatic mode', () => {
     expect(briefs()[1]).not.toMatch(/music was boring|voice was flat/);
     expect(existsSync(join(a.dir, 'final.mp4'))).toBe(true);
     expect(existsSync(join(a.dir, 'clip.mov'))).toBe(false);
+  });
+
+  it('does not wait for results when the owner chose to post daily', async () => {
+    await start({ mode: 'auto', postsPerWeek: 7 });
+    expect(db.videos().map((v) => v.status)).toEqual(['published', 'scheduled']);
+  });
+
+  it('starts the next video early only when the owner says so, and once', async () => {
+    db.updateSettings({ paused: true });
+    await start({ mode: 'auto' });
+    expect(engine.startNext()).toBe('Hydrogen is paused.');
+    engine.pause(false);
+    await idle();
+    expect(db.videos()).toHaveLength(1);
+    await second();
+    expect(db.videos().map((v) => v.status)).toEqual(['published', 'scheduled']);
+    expect(engine.startNext()).toMatch(/is ready and goes out first\.$/);
+    await advanceTo(db.videos()[1].publishAt! + 10 * 60_000);
+    expect(db.videos('published')).toHaveLength(2);
+    // The second one's results are waited for again.
+    expect(db.videos()).toHaveLength(2);
+    planUntil = now + 5 * HOUR;
+    router.limited('claude', planUntil);
+    expect(engine.startNext()).toBe('The usage limit of your AI is reached.');
   });
 
   it('runs a month alone, learning as results come in', async () => {
@@ -243,12 +287,60 @@ describe('other AIs', () => {
   });
 });
 
+describe('a used up Claude plan', () => {
+  it('is noticed before anything is begun, and work starts when it is refreshed', async () => {
+    planUntil = now + 30 * HOUR; // The owner used it up elsewhere, so no agent ever reported a limit.
+    await start();
+    expect(engine.status()).toMatchObject({ phase: 'waiting', until: planUntil, text: 'Claude\'s usage limit is reached. Work continues' });
+    expect(engine.nextWork()).toBe(planUntil);
+    for (let h = 1; h < 30; h += 4) { await advanceTo(planUntil - h * HOUR); engine.wake(); await idle(); }
+    expect(prompts).toEqual({ hermes: [], claude: [] });
+    await advanceTo(planUntil);
+    expect(db.videos()[0].status).toBe('awaiting_approval');
+  });
+  it('holds back the next video when the two days are over', async () => {
+    await start({ mode: 'auto' });
+    const asked = prompts.hermes.length;
+    planUntil = now + 60 * HOUR;
+    await advanceTo(now + 50 * HOUR);
+    expect(engine.status()).toMatchObject({ phase: 'waiting', until: planUntil });
+    expect(prompts.hermes).toHaveLength(asked);
+    await advanceTo(planUntil);
+    expect(db.videos()).toHaveLength(2);
+  });
+  it('takes the end of a limit from the plan when the error does not know it', async () => {
+    works = () => { planUntil = now + 4 * HOUR; throw new LimitError(now + HOUR); };
+    await start();
+    expect(engine.status().until).toBe(now + 4 * HOUR);
+    expect(planAsked.at(-1)).toBe(true);
+  });
+  it('is not cut short by the shorter limit of the backup', async () => {
+    db.set('ai:custom', { url: 'http://127.0.0.1:9', auto: 'model-a', sees: { 'model-a': true } });
+    const claude = now + 5 * HOUR;
+    works = (o) => { throw new LimitError(o.via.id === 'claude' ? claude : now + HOUR); };
+    await start({ fallback: 'custom' });
+    expect(engine.status().until).toBe(now + HOUR);
+    expect(router.limitedUntil('claude')).toBe(claude);
+  });
+  it('still lets a finished video go out', async () => {
+    await start();
+    const [v] = db.videos();
+    db.set('waitUntil', now + 5 * HOUR); db.set('waitWhy', 'Limit'); db.set('waitForAi', true);
+    router.limited('claude', now + 5 * HOUR);
+    engine.approve(v.id);
+    await idle();
+    expect(db.video(v.id)!.status).toBe('published');
+    expect(engine.status()).toMatchObject({ phase: 'waiting', until: now + 5 * HOUR });
+  });
+});
+
 describe('nudges about other channels', () => {
   it('looks at the channel once and describes it for as long as the nudge lasts', async () => {
     g.state.known.set('@tinyworlds', ['How ants sleep', 'A castle in a cup', 'Rain, but slow']);
     db.addNudge('Make it look like @tinyworlds', null);
     looks = 'A squid in the dark. Soft paper cut-outs in warm light.';
     await start({ mode: 'auto' });
+    await second();
     const plans = prompts.hermes.filter((p) => p.startsWith('Decide'));
     expect(plans).toHaveLength(2);
     for (const p of plans) { expect(p).toContain('Soft paper cut-outs in warm light. Usual length: 31 seconds.'); expect(p).toContain('(for every video from now on)'); }
@@ -286,6 +378,7 @@ describe('the revision, the inspection and what is kept', () => {
     works = (o) => { make(o.job.dir); for (const n of ['lantern-squid', 'ugly rock']) { mkdirSync(join(o.job.dir, 'keep', n), { recursive: true }); writeFileSync(join(o.job.dir, 'keep', n, 'x.blend'), n); writeFileSync(join(o.job.dir, 'keep', n, 'about.txt'), `A ${n}, 2 m long.`); } };
     rating = { ...rating, keep: ['lantern squid', 'something invented'], look: 'Dark water, glowing outlines.' };
     await start({ mode: 'auto' });
+    await second();
     const [, b] = db.videos();
     expect(b.kept).toEqual(['lantern-squid']);
     expect(prompts.hermes.filter((p) => p.startsWith('Decide'))[1]).toMatch(/Dark water, glowing outlines\.[\s\S]*lantern-squid: A lantern-squid, 2 m long\./);
@@ -339,6 +432,7 @@ describe('when things go wrong', () => {
   });
   it('picks up after a restart, without a second upload', async () => {
     await start({ mode: 'auto' });
+    await second();
     const v = db.videos()[1];
     v.status = 'publishing';
     db.saveVideo(v);
@@ -367,6 +461,7 @@ describe('when things go wrong', () => {
   });
   it('notices a video that was deleted on YouTube', async () => {
     await start({ mode: 'auto' });
+    await second();
     g.state.videos.delete('vid2');
     await advanceTo(db.videos()[1].publishAt! + HOUR);
     expect(db.videos()[1].status).toBe('failed');
@@ -374,6 +469,7 @@ describe('when things go wrong', () => {
   it('does not repeat an earlier idea', async () => {
     ideas = ['Glass squid lanterns ocean', 'Glass squid lanterns ocean', 'Volcano plumbing explained marbles', ...IDEAS.slice(2)];
     await start({ mode: 'auto' });
+    await second();
     expect(db.videos().slice(0, 2).map((v) => v.brief.title)).toEqual(['Glass squid lanterns ocean', 'Volcano plumbing explained marbles']);
     expect(prompts.hermes.some((p) => p.includes('Too close to something already made'))).toBe(true);
   });

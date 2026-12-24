@@ -19,7 +19,9 @@ export interface EngineDeps {
   db: Db;
   hermes: Pick<Hermes, 'ask' | 'writeSoul'>;
   claude: Pick<Claude, 'produce' | 'look'>;
-  router: Pick<Router, 'pick' | 'limited' | 'nextFree' | 'explain'>;
+  router: Pick<Router, 'pick' | 'limited' | 'limitedUntil' | 'nextFree' | 'explain'>;
+  /** Asks how full the owner's Claude plan is, and tells the router when it is used up. `fresh` does not accept an answer from a moment ago. */
+  checkPlan?: (fresh: boolean) => Promise<unknown>;
   kept: Pick<KeptLibrary, 'list' | 'give' | 'take' | 'used'>;
   /** How many specialists may work on a video at the same time. */
   team: (via: Route) => number;
@@ -48,6 +50,8 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 /** When results are studied, in hours after publishing. YouTube's own numbers lag by about two days. */
 const CHECKPOINTS = [48, 168, 672];
+/** As often as Hermes may post, when every video waits for the first results of the one before. */
+const MOST_PER_WEEK = Math.floor(7 * 24 / CHECKPOINTS[0]);
 const DEFAULT_STRATEGY: Pick<Strategy, 'postsPerWeek' | 'bestHour'> = { postsPerWeek: 3, bestHour: 17 };
 
 export class Engine {
@@ -151,6 +155,26 @@ export class Engine {
     void this.kick();
   }
 
+  /**
+   * Starts the next video without waiting for the results of the last one, once. A usage limit, a pause and a video that is
+   * not out yet still come first. Returns why it cannot start now, or null.
+   */
+  startNext(): string | null {
+    const { db, router } = this.d;
+    const s = db.settings();
+    if (!s.onboarded) return 'Setup is not finished yet.';
+    if (s.paused) return 'Hydrogen is paused.';
+    const blocked = this.d.blocked();
+    if (blocked) return `${blocked}.`;
+    const v = db.videos('planned', 'producing', 'describing', 'publishing', 'awaiting_approval', 'scheduled')[0];
+    if (v) return `"${v.title}" ${v.status === 'awaiting_approval' ? 'is waiting for your approval' : v.status === 'scheduled' ? 'is ready and goes out first' : 'is being made already'}.`;
+    if ((db.get<number>('waitUntil') ?? 0) > this.now()) return `${(db.get<string>('waitWhy') ?? 'Hydrogen is waiting').split('. ')[0]}.`;
+    if (!router.pick('claude') || !router.pick('hermes')) return 'The usage limit of your AI is reached.';
+    db.set('startNext', this.newest()?.id ?? null);
+    void this.kick();
+    return null;
+  }
+
   private waiting(id: string): Video {
     const v = this.d.db.video(id);
     if (v?.status !== 'awaiting_approval') throw new Error('This video is not waiting for approval any more.');
@@ -165,48 +189,86 @@ export class Engine {
     if (!s.onboarded) { this.set('setup', 'Finish setup to begin'); return false; }
     if (s.paused) { this.set('paused', 'Paused'); return false; }
     const wait = db.get<number>('waitUntil') ?? 0;
-    if (wait > this.now()) { this.set('waiting', db.get<string>('waitWhy') ?? 'Waiting', wait); return false; }
+    const resting = wait > this.now();
+    const rest = () => { this.set('waiting', db.get<string>('waitWhy') ?? 'Waiting', wait); return false; };
     const blocked = this.d.blocked();
+    if (resting && (blocked || !db.get('waitForAi'))) return rest();
     if (blocked) { this.set('waiting', blocked); return false; }
 
     this.abort = new AbortController();
     let active: Video | null = null;
     try {
       if (await this.settle()) return true;
+      if (resting) { // A usage limit stops the AIs, but a finished video still goes out.
+        active = db.videos('publishing')[0] ?? null;
+        if (!active) return rest();
+        await this.advance(active);
+        return true;
+      }
       if (await this.critique()) return true;
       await this.sync();
       if (await this.review()) return true;
 
       active = db.videos('planned', 'producing', 'describing', 'publishing')[0] ?? null;
-      if (active) { await this.advance(active); db.set('failures', 0); return true; }
+      if (active) { if (active.status !== 'publishing') await this.ready(); await this.advance(active); db.set('failures', 0); return true; }
 
       if (db.videos('awaiting_approval').length) { this.set('waiting', 'A video is waiting for your approval'); return false; }
       const next = db.videos('scheduled')[0];
       if (next) { this.set('idle', 'The next video is ready and goes out', next.publishAt); return false; }
+      const results = this.resultsAt(s);
+      if (results) { this.set('idle', 'Hermes is waiting for the first results. The next video starts', results); return false; }
       await this.plan();
       return true;
     } catch (e) {
-      return this.recover(e as Error, active);
+      return await this.recover(e as Error, active);
     } finally { this.abort = null; }
   }
 
-  private recover(e: Error, active: Video | null): boolean {
+  /** The video that went out last. */
+  private newest(): Video | null { return this.d.db.videos('published').reduce<Video | null>((a, v) => (a && (a.publishedAt ?? 0) > (v.publishedAt ?? 0) ? a : v), null); }
+
+  /**
+   * When the last video has its first results, while that is still ahead. The next one is planned after Hermes has learned from
+   * them. Only an owner who chose to post more often than that, such as daily, gets the next video without the wait.
+   */
+  private resultsAt(s: Settings): number | null {
+    if ((s.postsPerWeek ?? 0) > MOST_PER_WEEK) return null;
+    const last = this.newest();
+    if (!last?.publishedAt || last.id === this.d.db.get('startNext')) return null;
+    const at = last.publishedAt + CHECKPOINTS[0] * HOUR;
+    return at > this.now() ? at : null;
+  }
+
+  /** Before anything that needs an AI. Without this, work would begin on a plan that is used up, by the owner's other work for example. */
+  private async ready() {
+    const { router } = this.d;
+    if (router.pick('claude')?.id === 'claude' || router.pick('hermes')?.id === 'claude') await this.d.checkPlan?.(false);
+    for (const who of ['claude', 'hermes'] as const) if (!router.pick(who)) throw new LimitError(router.nextFree(who));
+  }
+
+  private async recover(e: Error, active: Video | null): Promise<boolean> {
     const { db } = this.d;
     if (this.abort?.signal.aborted) return false;
-    const wait = (ms: number, why: string) => { db.set('waitUntil', this.now() + ms); db.set('waitWhy', why); this.set('waiting', why, this.now() + ms); return false; };
+    const wait = (ms: number, why: string, forAi = false) => { db.set('waitUntil', this.now() + ms); db.set('waitWhy', why); db.set('waitForAi', forAi); this.set('waiting', why, this.now() + ms); return false; };
     if (e instanceof LimitError || e instanceof SignedOutError || e instanceof KeyError) {
       const { router } = this.d;
-      const id = e.route ?? 'claude';
-      if (e instanceof LimitError) router.limited(id, Math.max(this.now() + MIN, e.until));
-      if (e instanceof SignedOutError) { this.d.signedOut(); router.limited(id, this.now() + 10 * MIN); }
-      if (e instanceof KeyError) { this.d.keyRefused(id); router.limited(id, this.now() + DAY); }
+      // Without a route nobody was asked, because everyone is at a limit that the router knows already.
+      const id = e.route ?? (e instanceof LimitError ? null : 'claude');
+      if (e instanceof LimitError && id) {
+        router.limited(id, Math.max(this.now() + MIN, e.until));
+        // The words of an error do not always say when the limit ends.
+        if (id === 'claude') await this.d.checkPlan?.(true);
+        if (this.abort?.signal.aborted) return false;
+      }
+      if (e instanceof SignedOutError) { this.d.signedOut(); router.limited('claude', this.now() + 10 * MIN, 'access'); }
+      if (e instanceof KeyError) { this.d.keyRefused(e.route); router.limited(e.route, this.now() + DAY, 'access'); }
       const [maker, chief] = [router.pick('claude'), router.pick('hermes')];
       if (maker && chief) { // The backup, or the first choice again.
-        db.addActivity('hydrogen', `${maker.name} takes over`, active?.id ?? null);
+        if (id) db.addActivity('hydrogen', `${maker.name} takes over`, active?.id ?? null);
         return true;
       }
       const until = Math.max(maker ? 0 : router.nextFree('claude'), chief ? 0 : router.nextFree('hermes'));
-      return wait(Math.max(MIN, until - this.now()), e instanceof SignedOutError ? 'Claude needs you to sign in again' : e instanceof KeyError ? `${e.provider} needs a new key` : id === 'claude' ? 'Claude\'s usage limit is reached. Work continues' : 'The limit of your AI is reached. Work continues');
+      return wait(Math.max(MIN, until - this.now()), e instanceof SignedOutError ? 'Claude needs you to sign in again' : e instanceof KeyError ? `${e.provider} needs a new key` : router.limitedUntil('claude') ? 'Claude\'s usage limit is reached. Work continues' : 'The limit of your AI is reached. Work continues', e instanceof LimitError);
     }
     if (e instanceof ReconnectError) { this.d.youtubeLost(); return wait(MIN, 'YouTube needs to be connected again'); }
     if (e instanceof YouTubeError && e.temporary) return wait(/upload|quota/i.test(e.reason) ? 6 * HOUR : 15 * MIN, 'YouTube is not accepting requests right now. Trying again');
@@ -242,6 +304,7 @@ export class Engine {
 
   private async plan() {
     const { db } = this.d;
+    await this.ready();
     const s = db.settings();
     this.set('planning', 'Hermes is choosing the next video');
     this.soul(s);
@@ -265,6 +328,7 @@ export class Engine {
         createdAt: this.now(), updatedAt: this.now(), making: { step: 'plan', pieces: [], inspection: null },
       };
       db.saveVideo(v);
+      db.set('startNext', null);
       db.useNudges(nudges.map((n) => n.id), id);
       db.addActivity('hermes', `Planned "${brief.title}"${nudges.length ? ', following your nudge' : ''}`, id);
       return;
@@ -385,7 +449,7 @@ export class Engine {
     const { db } = this.d;
     const s = db.settings();
     const plan = db.strategy() ?? DEFAULT_STRATEGY;
-    const perWeek = s.postsPerWeek ?? plan.postsPerWeek;
+    const perWeek = s.postsPerWeek ?? Math.min(MOST_PER_WEEK, plan.postsPerWeek);
     const times = db.videos('published', 'scheduled').map((v) => v.publishAt ?? v.publishedAt ?? 0).sort((a, b) => a - b);
     if (!times.length) return null;
     const last = times[times.length - 1];
@@ -471,6 +535,7 @@ export class Engine {
     const { db } = this.d;
     const v = db.videos('published').find((x) => !x.critique && (db.get<number>(`critique:${x.id}`) ?? 0) < 2 && existsSync(join(x.dir, 'final.mp4')));
     if (!v) return false;
+    await this.ready();
     this.set('learning', 'Hermes is rating the video');
     try {
       const facts = [...frameFacts(await this.frames(v)), ...measureFacts(measuresOf(v.dir))];
@@ -526,6 +591,7 @@ export class Engine {
       return passed.length ? [{ v, passed, hours: Math.round(age) }] : [];
     }).slice(0, 5);
     if (!due.length) return false;
+    await this.ready();
     this.set('learning', 'Hermes is studying the results');
     await this.sync(true);
     const s = db.settings();
@@ -544,7 +610,7 @@ export class Engine {
     }), P.ReviewSchema);
     db.retireLessons(r.retireLessonIds);
     for (const l of r.lessons) { db.addLesson(l.text, l.evidence, due[0].v.id); db.addActivity('hermes', `Learned: ${l.text}`, due[0].v.id); }
-    db.set('strategy', r.strategy);
+    db.set('strategy', { ...r.strategy, postsPerWeek: Math.min(MOST_PER_WEEK, r.strategy.postsPerWeek) });
     if (r.tellTheOwner) db.addNotice('decision', r.tellTheOwner.title, r.tellTheOwner.body);
     for (const x of r.ratings) { const d = detail[x.video - 1]; if (d) this.rate(d.video, x, d.facts, 'results'); }
     for (const { v, passed } of due) { v.reviewed.push(...passed); db.saveVideo(v); }

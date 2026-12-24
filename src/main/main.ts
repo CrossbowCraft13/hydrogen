@@ -124,7 +124,7 @@ function openSlot(id: string): Slot {
   const alreadyAsked = (type: string) => db.notices(10).some((n) => !n.read && n.action?.type === type);
   const kept = new KeptLibrary(join(dir, 'kept'), db);
   const engine = new Engine({
-    db, router, kept, cores: cpus().length, renders: renderRoom(cpus().length, memoryGb), tight: isTight, team: (via) => teamSize(appDb.settings().agents, via, preset(via.id)?.kind ?? null, cpus().length, memoryGb), hermes: watchHermes(hermes, live, id), claude: watchClaude(claude, live, id), youtube, studio, videosDir: join(dir, 'videos'), kit: join(res, 'hydrogen_kit.py'),
+    db, router, checkPlan, kept, cores: cpus().length, renders: renderRoom(cpus().length, memoryGb), tight: isTight, team: (via) => teamSize(appDb.settings().agents, via, preset(via.id)?.kind ?? null, cpus().length, memoryGb), hermes: watchHermes(hermes, live, id), claude: watchClaude(claude, live, id), youtube, studio, videosDir: join(dir, 'videos'), kit: join(res, 'hydrogen_kit.py'),
     region: (app.getLocaleCountryCode() || 'US').toUpperCase(),
     channelName: () => db.get<Channel>('channel')?.title ?? 'the channel',
     blocked: () => !tools.claude() ? 'Claude Code is missing' : router.missing() ? router.missing()
@@ -155,10 +155,34 @@ const wakeAll = () => { for (const s of slots) s.engine.wake(); };
 const WORKING = ['planning', 'producing', 'describing', 'publishing', 'learning'];
 const working = (s: Slot) => WORKING.includes(s.engine.status().phase);
 
+let planAsked: { at: number; answer: Promise<number | null | undefined> } | null = null;
+/** Asks how full the owner's Claude plan is. All channels share an answer for a few minutes. */
+async function checkPlan(fresh: boolean): Promise<number | null | undefined> {
+  if (!account.signedIn) return undefined;
+  if (fresh || !planAsked || Date.now() - planAsked.at > 5 * 60_000) planAsked = { at: Date.now(), answer: claude.planUntil(slots.some((s) => s.db.settings().model === 'opus') ? 'opus' : 'sonnet') };
+  const until = await planAsked.answer;
+  if (until && until > Date.now()) router.limited('claude', until);
+  return until;
+}
+
+/** Lets work go on early when the plan has room again before the time that was given. */
+async function planRefreshed() {
+  if (!router.limitedUntil('claude') || await checkPlan(true) !== null) return;
+  router.clearLimits('claude');
+  wakeAll();
+}
+
 async function checkClaude() {
   const before = account.signedIn;
-  account = await claude.account();
-  if (!before && account.signedIn) { router.clearLimits('claude'); wakeAll(); }
+  const now = await claude.account();
+  if (now) account = now;
+  if (account.signedIn && account.email) {
+    const known = appDb.get<string>('claudeEmail');
+    if (known && known !== account.email) router.clearLimits('claude'); // Another account has a plan of its own.
+    if (known !== account.email) appDb.set('claudeEmail', account.email);
+  }
+  if (!before && account.signedIn) { router.accessible('claude'); wakeAll(); }
+  void planRefreshed();
   changed();
 }
 
@@ -549,7 +573,7 @@ const api: Api = {
   },
 
   mode: async (m) => { if (m === 'auto' || m === 'manual') active().engine.setMode(m); changed(); },
-  pause: async (p) => active().engine.pause(Boolean(p)),
+  pause: async (p) => { active().engine.pause(Boolean(p)); if (!p) void planRefreshed(); },
   approve: async (id, title, description) => owner(id).engine.approve(id, { title, description }),
   change: async (id, feedback) => owner(id).engine.requestChanges(id, feedback),
   discard: async (id) => owner(id).engine.discard(id),

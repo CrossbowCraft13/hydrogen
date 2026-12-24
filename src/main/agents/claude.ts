@@ -6,7 +6,7 @@ import { agentEnv, killTree, run, start } from '../proc';
 import { CLAUDE_ROUTE, type Route } from '../providers/router';
 import type { Job } from '../studio/mcp';
 import { nameOf } from './apps';
-import { classify } from './errors';
+import { classify, LimitError } from './errors';
 
 export interface ClaudeAccount { signedIn: boolean; email: string | null; plan: string | null }
 
@@ -28,10 +28,33 @@ export interface ProduceOptions {
 
 /** What Claude should remember about a channel comes from Hermes. Its own notes would only cost usage. */
 const QUIET = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };
-const LONG = String(6 * 3_600_000);
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const LONG = String(6 * HOUR);
 
 /** Automatic leaves the choice to Claude Code, which has a good default for every model. */
 const effortArgs = (via: Route) => (via.effort === 'auto' ? [] : ['--effort', via.effort]);
+
+type Window = { utilization?: number | null; resets_at?: string | null } | null;
+/** What Claude Code knows about the plan. Its makers may still change the form, so nothing in it is taken for granted. */
+export type PlanLimits = { [window: string]: unknown; model_scoped?: ({ display_name?: string } & NonNullable<Window>)[] } | null | undefined;
+
+/**
+ * When the plan can be used again: a time while a limit is reached, null while there is room, undefined when it is not known.
+ * Extra usage, which costs money, does not count as room.
+ */
+export function planUntil(limits: PlanLimits, model: string, now: number): number | null | undefined {
+  if (!limits) return undefined;
+  // Small questions, and Hermes, always use Sonnet.
+  const models = ['sonnet', model];
+  const windows = [
+    ...['five_hour', 'seven_day', ...models.map((m) => `seven_day_${m}`)].map((k) => limits[k] as Window),
+    ...(limits.model_scoped ?? []).filter((w) => models.some((m) => w.display_name?.toLowerCase().includes(m))),
+  ].filter((w) => typeof w?.utilization === 'number');
+  if (!windows.length) return undefined;
+  const ends = windows.filter((w) => w!.utilization! >= 100).map((w) => { const t = Date.parse(w!.resets_at ?? ''); return Number.isNaN(t) ? now + HOUR : t + MIN; }).filter((t) => t > now);
+  return ends.length ? Math.max(...ends) : null;
+}
 
 /** The last line of Claude Code's output. */
 type Ending = { is_error?: boolean; result?: string; errors?: string[] };
@@ -50,14 +73,25 @@ export class Claude {
     return bin;
   }
 
-  async account(): Promise<ClaudeAccount> {
-    const none = { signedIn: false, email: null, plan: null };
-    if (!this.bin()) return none;
+  /** Who is signed in, or null when Claude Code did not answer, as on a very busy computer. */
+  async account(): Promise<ClaudeAccount | null> {
+    if (!this.bin()) return { signedIn: false, email: null, plan: null };
     try {
       const r = await run(this.command(), ['auth', 'status'], { env: agentEnv(this.env), timeoutMs: 30_000 });
       const s = JSON.parse(r.stdout);
       return { signedIn: Boolean(s.loggedIn), email: s.email ?? null, plan: s.subscriptionType ?? null };
-    } catch { return none; }
+    } catch { return null; }
+  }
+
+  /** Asks how full the owner's plan is, see `planUntil`. No model answers this, so it uses nothing of the plan. */
+  async planUntil(model: string): Promise<number | null | undefined> {
+    try {
+      const r = await run(this.command(), [
+        '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence',
+      ], { cwd: tmpdir(), env: agentEnv({ ...QUIET, ...this.env }), input: `${JSON.stringify({ type: 'control_request', request_id: 'plan', request: { subtype: 'get_usage', skip_behaviors: true } })}\n`, timeoutMs: MIN });
+      const line = r.stdout.split(/\r?\n/).find((l) => l.includes('"control_response"'));
+      return line ? planUntil(JSON.parse(line).response?.response?.rate_limits, model, Date.now()) : undefined;
+    } catch { return undefined; }
   }
 
   /**
@@ -144,12 +178,14 @@ export class Claude {
     let result: Ending | null = null;
     let resetsAt: number | undefined;
     let session = o.sessionId;
+    // When the plan is used up, Claude Code can go on with extra usage, which costs money. Hydrogen waits for the plan instead.
+    const paid = new AbortController();
     const r = await run(this.command(), args, {
       cwd: dir,
       env: agentEnv({ ...QUIET, MCP_TOOL_TIMEOUT: LONG, MCP_TIMEOUT: '60000', ...this.env, ...o.via.env }),
       input: o.prompt,
       timeoutMs: 10 * 3_600_000,
-      signal: o.signal,
+      signal: AbortSignal.any([o.signal, paid.signal]),
       onLine: (line, stream) => {
         if (stream !== 'out' || !line.startsWith('{')) return;
         let e: any;
@@ -158,12 +194,16 @@ export class Claude {
         // Claude works on without an app that did not start, and would never mention it.
         if (e.type === 'system' && e.subtype === 'init') for (const s of e.mcp_servers ?? []) if (s.status === 'failed' && o.craft.some((c) => c.id === s.name)) o.onActivity(`${nameOf(s.name)} did not start`);
         if (e.type === 'result') result = e;
-        if (e.type === 'rate_limit_event' && e.rate_limit_info?.status === 'rejected') resetsAt = Number(e.rate_limit_info.resetsAt) * 1000 || undefined;
+        if (e.type === 'rate_limit_event') {
+          const extra = o.via.id === 'claude' && Boolean(e.rate_limit_info?.isUsingOverage);
+          if (extra || e.rate_limit_info?.status === 'rejected') resetsAt = Number(e.rate_limit_info.resetsAt) * 1000 || undefined;
+          if (extra) paid.abort();
+        }
         if (e.type === 'assistant' && !e.parent_tool_use_id) {
           for (const c of e.message?.content ?? []) if (c.type === 'tool_use') { const t = describeTool(c.name, c.input ?? {}); if (t) o.onActivity(t); }
         }
       },
-    });
+    }).catch((e) => { throw paid.signal.aborted && !o.signal.aborted ? new LimitError(resetsAt && resetsAt > Date.now() ? resetsAt : Date.now() + HOUR) : e; });
     const final = result as Ending | null;
     if (!final) throw classify(r.stderr || (r.timedOut ? 'Claude ran out of time.' : r.stdout.slice(-600)), Date.now(), resetsAt);
     // What went wrong before the first answer, such as a conversation that is gone, is only in `errors`.

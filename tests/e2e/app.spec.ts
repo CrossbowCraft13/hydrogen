@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { real } from '../integration/find';
 import { startGoogle } from '../mocks/google.mjs';
 import { startLlm, textOf } from '../mocks/llm.mjs';
@@ -100,7 +101,7 @@ function model(r: any) {
     const j = (o: unknown) => ({ text: JSON.stringify(o) });
     if (ask.includes('Decide the next video')) { const title = ideas[planned++ % ideas.length]; return j({ title, format: 'video', hook: 'A light blinks in the dark', premise: `${title}, told as one continuous journey.`, beats: ['The dark', 'The reveal', 'Why it works'], style: 'Deep blue, glowing glass, slow camera', targetSeconds: SECONDS, whyItShouldWork: 'It is a mystery with a clear answer.' }); }
     if (ask.includes('The video is finished')) return j({ title: /Working title: (.*)/.exec(ask)![1], description: 'How an animal made of glass disappears.', tags: ['deep sea', 'squid'], categoryId: '27', realisticSyntheticContent: false });
-    if (ask.includes('Study the results')) return j({ lessons: [{ text: 'Openings with a single light in the dark keep people watching.', evidence: 'One video, weak evidence.' }], retireLessonIds: [], strategy: { postsPerWeek: 4, bestHour: 18, focus: 'Hidden animals.', formatMix: 'Mostly videos' }, ratings: [], tellTheOwner: { title: 'Four videos a week', body: 'The first video held attention well, so the channel moves from three to four posts a week.' } });
+    if (ask.includes('Study the results')) return j({ lessons: [{ text: 'Openings with a single light in the dark keep people watching.', evidence: 'One video, weak evidence.' }], retireLessonIds: [], strategy: { postsPerWeek: 3, bestHour: new Date(Date.now() + 8 * 3_600_000).getHours(), focus: 'Hidden animals.', formatMix: 'Mostly videos' }, ratings: [], tellTheOwner: { title: 'Three videos a week', body: 'The first video held attention well, so the channel moves from two to three posts a week.' } });
     if (ask.includes('Take a quick look at a finished video')) return j({ verdict: 'publish', note: 'Clear and easy to follow.', problems: [] });
     return j({
       score: 6, keep: ['glass squid'], look: 'Deep blue water, glowing glass, soft light from above.', didWell: [{ text: 'Strong color', proof: ['F1'] }],
@@ -348,9 +349,21 @@ test('from first start to a channel that runs itself', async () => {
     expect(google.state.videos.get('vid1')).toMatchObject({ snippet: { title: 'The squid made of glass' }, status: { privacyStatus: 'public', selfDeclaredMadeForKids: false } });
   });
 
-  await test.step('automatic mode keeps going after a restart', async () => {
+  await test.step('the next video waits for two days of results', async () => {
     await page.getByRole('radio', { name: 'Automatic' }).first().click();
+    await expect(page.getByRole('heading', { name: /Hermes is waiting for the first results\. The next video starts/ })).toBeVisible({ timeout: 120_000 });
+    await shot('waiting-for-results');
+    expect(planned).toBe(1);
+    await app.close();
+    const db = new DatabaseSync(join(home, 'hydrogen.db')); // Two days later.
+    db.prepare("UPDATE videos SET data = json_set(data, '$.publishedAt', ?) WHERE status = 'published'").run(Date.now() - 48 * 3_600_000 - 60_000);
+    db.close();
+    await launch();
+  });
+
+  await test.step('automatic mode keeps going after a restart', async () => {
     await expect(page.getByRole('heading', { name: /Claude is / })).toBeVisible({ timeout: 120_000 });
+    expect(llm.seen.some((r: any) => textOf(r).includes('Study the results'))).toBe(true);
     await app.close();
     await launch();
     await expect(page.getByRole('heading', { name: 'Pick your color' })).toBeHidden();
