@@ -29,6 +29,8 @@ On the last step Hydrogen downloads Blender, FilmCraft, EffectCraft, AniCraft, S
 | Rate | Hermes | Tells Claude what it did well and what not, after publishing, and again when YouTube has numbers |
 | Learn | Hermes | Studies the numbers after 2 days, 1 week and 4 weeks |
 
+**The wait between videos.** The next video is planned when the last one has been out for 2 days and Hermes has learned from its numbers. That makes about 3 videos a week at most. Only when you choose to post daily does the next one start right away.
+
 **The team.** The specialists report to the supervisor, and the supervisor answers to Hermes. A piece starts as soon as what it needs is there: scenes wait for the models they show, and the mix waits for the voice. Each specialist can only write in its own folder. When one fails, the supervisor gives the job to someone new with better instructions, or does it itself. Hydrogen decides how many work at once from the computer's processor and memory, or you choose in Settings, up to 8. That is more than can render at once, because specialists mostly think and write. At most two whole scenes render at once, and small test pictures do not wait for them. To work without a team, turn off "Claude team" in Settings: a single Claude then makes everything, from the next video on. An AI on your own computer also works alone, unless you choose a number.
 
 **Which program does what.** The supervisor chooses a program for every scene: Blender where depth, light or a moving camera matter, EffectCraft for words, numbers, charts and maps, AniCraft for drawn characters. EffectCraft also finishes the scenes that come from Blender. SoundCraft makes the music and the mix, PhotoCraft the thumbnail, and FilmCraft the narration and the edit. A plan that uses only Blender is questioned once.
@@ -39,14 +41,27 @@ On the last step Hydrogen downloads Blender, FilmCraft, EffectCraft, AniCraft, S
 
 Hydrogen keeps working from the tray when the window is closed.
 
+### One video without a channel
+
+The + at the top also makes a single video that belongs to no channel. No YouTube account or Google key is needed for it, and nothing is uploaded.
+
+1. **Questions.** What it is about, your own pictures, clips or sound and how to use them, the shape, the length, a narrator or none, and which programs may work on it. A program that is turned off is not connected for this video. Blender, EffectCraft or AniCraft has to stay on, because one of them makes the pictures.
+2. **Making.** The same steps and the same team as for a channel, up to the title.
+3. **Your review.** Watch it and press **Download**, or say what should change, as often as you like. That also works after the download, and from your phone with `change: ...`.
+
+It has its own tab and works next to your channels. Hydrogen uses copies of your files. The video and those copies stay until you press **Delete this video**.
+
 ## The window
 
 - **Simple and Advanced.** Simple shows the current video, the last 28 days and your videos. Advanced adds a live web of every program Hydrogen talks to, with the supervisor handing out work to its specialists and Hermes reading the analytics, everyone on the team and what they are doing, a log of each call, the computer's load, and what Hermes has learned.
 - **Steps.** From Idea to Upload, each with its percent. Beside the total are the time worked on the video so far, without pauses, and the time left. Rendered frames and uploaded bytes are counted. What cannot be counted is judged from the work so far and marked as estimated. The time left is worked out from how long each kind of work took in your earlier videos, so it gets better with every video.
 - **Programs used.** The advanced view counts how often Blender and each ArtCraft app worked on the current video.
-- **Channels.** The + beside the channel's name adds another one. Each has its own videos, Hermes memory and settings, and they work at the same time. A removed channel keeps its files, and comes back when it is connected again.
+- **Channels.** The + beside the channel's name adds another one, or [a single video](#one-video-without-a-channel). Each has its own videos, Hermes memory and settings, and they work at the same time. A removed channel keeps its files, and comes back when it is connected again.
 - **Nudge.** An idea or a style for the next video, the next 3, 10 or 25, or all of them. Name a channel, such as @somechannel, and Hydrogen looks at its newest preview pictures so that Hermes can follow its look and format. It never takes over characters, footage or titles. The video being made now does not change.
+- **Style.** Paste up to six other channels, as links or @names, and every video from the next plan on is made to feel like them. A link to one of their videos works too. Hydrogen looks at their most watched recent videos, at the preview pictures and at moments from inside them, and at their titles and usual length. Hermes plans with that, Claude gets it for the pictures, and the channel's own look moves toward it. Under **What Hydrogen saw** you can read what it goes by. It never takes over characters, footage, titles or ideas, and it cannot hear them. A nudge still comes first.
 - **Power.** See [Power control](#power-control).
+- **Themes.** Nine of them, for light and dark: Hydrogen, Aurora, Ocean, Sunset, Ember, Orchid, Neon, Cosmos and Graphite. Each has its own background, gradient and surfaces. The background is live: the graphics card moves it, in small steps while a video is being made, and not at all while another window is in front. You can turn that off. Without hardware acceleration it is a picture.
+- **Liquid glass.** Off at first. Panels let the background through and bend it at their edges, and a slider sets how see-through they are.
 - **Posted.** Everything on the channel, with its numbers when you point at it. The score is Hydrogen's own: it compares a post with the others of its kind on the same channel. All other numbers come from YouTube. You can delete a video there too. That deletes it from YouTube for good, so only you can do it, never Hermes or an automatic step.
 
 ## Which AI
@@ -62,6 +77,7 @@ Claude Code makes the videos, and Hermes runs the channel. The AI behind each of
 | Your own key | Claude API, OpenAI, OpenRouter, DeepSeek, Z.ai, Kimi, Grok, Groq, Mistral, or any other address | You pay the maker for what you use |
 
 - **Backup.** A second AI that takes over while the first is at its limit, and steps back when the limit ends.
+- **At the limit of your Claude plan** nothing is begun until it refreshes. Before it starts something, Hydrogen asks Claude Code how full the plan is, so it also notices what you used yourself. It never goes on with extra usage, which costs money. A finished video still goes out.
 - **Model.** Hydrogen tries the models out with one small question and picks one that can use tools and see pictures. You can pick another.
 - **Effort.** How long the AI thinks, or automatic.
 - Keys are encrypted with your Windows account. Claude Code and Hermes never get them: they talk to Hydrogen on your computer, and Hydrogen adds the key.
@@ -84,7 +100,19 @@ In Settings you choose whether a backup AI keeps the computer awake at your Clau
 
 ## On your phone
 
-Hermes can write to you on Telegram, Discord or Slack through a bot of your own: when a video is out, when it needs your word, when something is wrong, or when the computer sleeps and wakes. You choose which. Answer with `approve`, `change: ...`, `discard`, `status`, `pause` or `resume`. The bot only listens to you. It knows you by a code from the setup.
+Hermes can write to you on Telegram, Discord or Slack through a bot of your own: when a video is out, when it needs your word, when something is wrong, or when the computer sleeps and wakes. You choose which. The bot only listens to you. It knows you by a code from the setup.
+
+Write back as you would to a person. Hermes knows what is being made and by whom, every video with its numbers and its rating, what it has learned, your settings, and how the computer is doing. Some examples:
+
+- "How far is the video, and what is taking so long?"
+- "Why did the last one do worse than the one before?"
+- "Shorter titles from now on, and post daily."
+- "Call it The glass squid and make the ending faster."
+- "Send me the thumbnail." "Stop this one, I don't like the idea." "Start the next one now."
+
+Under its answer, Hydrogen writes what was really done. Publishing, discarding or giving up a video, and switching to automatic, wait for your "yes". Deleting a published video, and everything about accounts and keys, only works in the window.
+
+`status`, `pause`, `resume`, `approve`, `change: ...` and `discard` are carried out at once, without an AI, so they also work while your plan is at its limit. Conversations use a little of the same plan.
 
 ## Updates
 
@@ -108,7 +136,7 @@ Blender, Claude Code, ffmpeg and the ArtCraft apps run with a lower priority in 
 
 - Claude Code gets the video's own folder, Blender, ffmpeg and the ArtCraft apps. It has no shell and no web access. The ffmpeg tool refuses paths outside the folder.
 - The scripts Claude writes for Blender are ordinary Python programs. Blender does not sandbox them, so they run with your user's rights.
-- Hermes gets its memory and skills only, in its own folder, separate from any other Hermes on the computer. For messages it has a second folder without any AI, so nothing that arrives there is ever read by a model.
+- Hermes gets its memory and skills only, in its own folder, separate from any other Hermes on the computer. Messages arrive in a second folder without any AI. Hydrogen passes on only what you wrote yourself. In a conversation Hermes can only name what should be done, from a fixed list, and Hydrogen checks it and does it.
 - Google's tokens, AI keys and the bot's token are encrypted with your Windows account.
 - Everything is stored in `%APPDATA%\Hydrogen`.
 

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -9,7 +10,7 @@ import { classify } from './errors';
 export const CLAUDE_PLUGIN = 'claude-subscription-directsdk';
 const PROVIDER = 'claude-subscription-directsdk-experimental';
 
-export interface AskOptions { signal?: AbortSignal; via?: Route }
+export interface AskOptions { signal?: AbortSignal; via?: Route; timeoutMs?: number }
 
 /**
  * Hermes Agent with its own home folder, so its memory is about this channel only and any
@@ -96,14 +97,14 @@ export class Hermes {
   }
 
   private async chat(prompt: string, o: AskOptions): Promise<string> {
-    const file = join(this.home, `query-${process.pid}-${Date.now()}.txt`);
+    const file = join(this.home, `query-${randomUUID()}.txt`);
     writeFileSync(file, prompt);
     try {
       const r = await run(this.command(), [
         'chat', '--query-file', file, '--format', 'stream-json', '--source', 'tool',
         // Memory and skills only. Viewer comments pass through here, so Hermes gets no shell, files or web.
         '--toolsets', 'memory,skills', '--max-turns', '16', ...this.modelArgs(o.via ?? CLAUDE_ROUTE),
-      ], { env: this.vars(), cwd: this.home, timeoutMs: 20 * 60_000, signal: o.signal });
+      ], { env: this.vars(), cwd: this.home, timeoutMs: o.timeoutMs ?? 20 * 60_000, signal: o.signal });
       const events = r.stdout.split(/\r?\n/).flatMap((l) => { try { return l.startsWith('{') ? [JSON.parse(l)] : []; } catch { return []; } });
       const result = events.findLast((e) => e.type === 'result');
       const text = String(result?.result ?? result?.text ?? '');

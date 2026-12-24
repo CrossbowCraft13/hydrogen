@@ -1,4 +1,4 @@
-import type { ChatPlatform, LibraryItem, Mode, ProviderId, Settings, Snapshot, SystemStats } from './types';
+import type { ChatPlatform, LibraryItem, Mode, Order, ProviderId, Settings, Snapshot, SystemStats } from './types';
 
 export interface IdentityDraft { name: string; description: string; keywords: string[]; avatarSvg: string; bannerSvg: string }
 export type Link = 'google-apis' | 'google-audience' | 'google-client' | 'create-channel' | 'channel-studio' | 'claude-usage';
@@ -36,6 +36,18 @@ export interface Api {
   channelSelect(id: string): Promise<void>;
   /** Stops the channel and takes it off the list. Its files and memory stay on the computer. */
   channelRemove(id: string): Promise<void>;
+  /** Opens the questions for one video without a channel. */
+  singleAdd(): Promise<void>;
+  singleOrder(patch: Partial<Omit<Order, 'media'>>): Promise<void>;
+  /** Asks for files and copies them, so the originals are never touched. */
+  singleMedia(): Promise<void>;
+  singleMediaRemove(file: string): Promise<void>;
+  singleStart(): Promise<void>;
+  singleRetry(id: string): Promise<void>;
+  /** Deletes a single video with all its files. */
+  singleRemove(id: string): Promise<void>;
+  /** Saves the finished video where the owner chooses. Returns the place, or null when they changed their mind. */
+  download(id: string): Promise<string | null>;
   /** Everything live on the channel. With `fresh`, asks YouTube first, at most every ten minutes. */
   library(fresh: boolean): Promise<LibraryItem[]>;
   /** Takes a published video off YouTube for good. Only ever called by the owner's own click. */
@@ -43,6 +55,9 @@ export interface Api {
   /** `videos` is how many plans it steers. null is every video from now on. */
   nudge(text: string, videos: number | null): Promise<void>;
   nudgeRemove(id: string): Promise<void>;
+  /** Adds every channel in a pasted text. Returns the parts that are not a channel, or that YouTube does not know. */
+  referenceAdd(text: string): Promise<{ missed: string[] }>;
+  referenceRemove(id: string): Promise<void>;
   system(): Promise<SystemStats>;
   updateCheck(): Promise<void>;
   updateInstall(): Promise<void>;
@@ -68,7 +83,7 @@ export interface Api {
 export const API_NAMES = [
   'state', 'settings', 'claudeSignIn', 'claudeCode', 'claudeCancel', 'googleClient', 'youtubeConnect', 'youtubeCancel', 'youtubeDisconnect', 'youtubeCheck',
   'identityDraft', 'identityPicture', 'identityApply', 'finishOnYouTube', 'installStudio', 'finish', 'mode', 'pause', 'approve', 'change', 'discard', 'noticesRead',
-  'refresh', 'link', 'openUrl', 'showFiles', 'channelAdd', 'channelSelect', 'channelRemove', 'library', 'libraryDelete', 'nudge', 'nudgeRemove', 'system', 'updateCheck', 'updateInstall',
+  'refresh', 'link', 'openUrl', 'showFiles', 'channelAdd', 'channelSelect', 'channelRemove', 'singleAdd', 'singleOrder', 'singleMedia', 'singleMediaRemove', 'singleStart', 'singleRetry', 'singleRemove', 'download', 'library', 'libraryDelete', 'nudge', 'nudgeRemove', 'referenceAdd', 'referenceRemove', 'system', 'updateCheck', 'updateInstall',
   'providerConnect', 'providerForget', 'providerCheck', 'providerKeyPage', 'agentsSetUp', 'messagingConnect', 'messagingHelp', 'messagingTest', 'messagingDisconnect',
   'powerAllowWake', 'stayAwake', 'keptRemove', 'styleSet',
 ] as const satisfies readonly (keyof Api)[];

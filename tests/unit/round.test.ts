@@ -34,12 +34,24 @@ describe('channels', () => {
     old.prepare('INSERT INTO videos VALUES (?, ?, ?, ?)').run('v1', 'published', 1, JSON.stringify(video({ status: 'published' })));
     old.close();
     const now = new Db(join(root, 'old.db'));
-    expect(now.settings()).toMatchObject({ onboarded: true, accent: 'teal', mode: 'auto', about: 'Deep sea', view: 'simple', background: 'plain', autoUpdate: true });
+    expect(now.settings()).toMatchObject({ onboarded: true, skin: 'aurora', mode: 'auto', about: 'Deep sea', view: 'simple', liveBackground: true, glass: false, autoUpdate: true });
     expect(now.videos('published')).toHaveLength(1);
     expect(now.nudges()).toEqual([]);
     const reg = new Registry(root, now);
     expect(reg.ids()).toEqual([FIRST]);
     expect(reg.dir(FIRST)).toBe(root);
+  });
+
+  it('turns the old color and background into the closest theme, once', () => {
+    const skin = (saved: object) => { db.set('settings', saved); return db.settings().skin; };
+    expect(skin({ accent: 'violet', background: 'neon' })).toBe('cosmos');
+    expect(skin({ accent: 'blue', background: 'neon' })).toBe('neon');
+    expect(skin({ accent: 'blue', background: 'plain' })).toBe('hydrogen');
+    expect(skin({ accent: 'ember' })).toBe('ember');
+    db.updateSettings({ skin: 'ocean' });
+    expect(db.settings().skin).toBe('ocean');
+    expect(db.settings()).not.toHaveProperty('accent');
+    expect(skin({})).toBe('hydrogen');
   });
 
   it('adds, selects and removes, and never removes the last one', () => {
@@ -73,7 +85,7 @@ describe('nudges', () => {
   it('steer three plans and then end', () => {
     const db = new Db(join(fresh(), 'a.db'));
     const n = db.addNudge('More jellyfish');
-    const input = { settings: db.settings(), strategy: null, videos: [], lessons: [], trends: [], now: 0, rejected: [], look: null, kept: [] };
+    const input = { settings: db.settings(), strategy: null, videos: [], lessons: [], trends: [], now: 0, rejected: [], references: [], look: null, kept: [] };
     expect(P.planPrompt({ ...input, nudges: [n] })).toContain('- (for this and the next 2) More jellyfish');
     expect(P.planPrompt({ ...input, nudges: [] })).not.toContain('nudge');
     db.useNudges([n.id], 'v1'); db.useNudges([n.id], 'v2');

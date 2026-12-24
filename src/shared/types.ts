@@ -1,8 +1,8 @@
 export type Mode = 'manual' | 'auto';
 export type Format = 'video' | 'short';
 export type FormatPref = 'auto' | 'video' | 'short' | 'both';
-export type Accent = 'blue' | 'violet' | 'teal' | 'rose' | 'amber' | 'graphite' | 'aurora' | 'sunset' | 'ocean' | 'orchid' | 'ember' | 'neon';
-export type Background = 'plain' | 'glow' | 'shapes' | 'dots' | 'neon' | 'aurora' | 'orbits' | 'stars';
+/** A theme: its background, its gradient and its surfaces. Whether it is light or dark is the setting `theme`. */
+export type Skin = 'hydrogen' | 'aurora' | 'ocean' | 'sunset' | 'ember' | 'orchid' | 'neon' | 'cosmos' | 'graphite';
 export type View = 'simple' | 'advanced';
 
 /** Who answers for Claude Code and Hermes. `claude` is the owner's own Claude plan; the others are listed in main/providers/presets.ts. */
@@ -13,7 +13,7 @@ export interface Settings {
   onboarded: boolean;
   /** Last wizard step reached, so closing the app mid-setup never loses progress. */
   wizardStep: number;
-  accent: Accent;
+  skin: Skin;
   theme: 'system' | 'light' | 'dark';
   language: 'en-US' | 'en-GB';
   mode: Mode;
@@ -31,7 +31,12 @@ export interface Settings {
   paused: boolean;
   autoSuggested: boolean;
   view: View;
-  background: Background;
+  /** Whether the theme's background moves. */
+  liveBackground: boolean;
+  /** Liquid glass: panels that let the background through and bend it at their edges. */
+  glass: boolean;
+  /** How see-through the glass is, from 0 to 100. */
+  glassClear: number;
   showcase: 'newest' | 'viral';
   autoUpdate: boolean;
   /** Which AI does Claude Code's work. */
@@ -55,13 +60,13 @@ export interface Settings {
 }
 
 /** Settings of the app itself. All the others belong to one channel. */
-export const APP_SETTINGS = ['accent', 'theme', 'launchAtLogin', 'hardwareAcceleration', 'view', 'background', 'showcase', 'autoUpdate',
+export const APP_SETTINGS = ['skin', 'theme', 'launchAtLogin', 'hardwareAcceleration', 'view', 'liveBackground', 'glass', 'glassClear', 'showcase', 'autoUpdate',
   'provider', 'hermesProvider', 'fallback', 'models', 'effort', 'agents', 'powerControl', 'backupKeepsAwake', 'tellPower', 'tellPosted', 'tellNeedsYou', 'tellProblems'] as const satisfies readonly (keyof Settings)[];
 
 export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
   wizardStep: 0,
-  accent: 'blue',
+  skin: 'hydrogen',
   theme: 'system',
   language: 'en-US',
   mode: 'manual',
@@ -77,7 +82,9 @@ export const DEFAULT_SETTINGS: Settings = {
   paused: false,
   autoSuggested: false,
   view: 'simple',
-  background: 'plain',
+  liveBackground: true,
+  glass: false,
+  glassClear: 50,
   showcase: 'newest',
   autoUpdate: true,
   provider: 'claude',
@@ -96,11 +103,33 @@ export const DEFAULT_SETTINGS: Settings = {
 
 /**
  * planned → producing → describing → (awaiting_approval) → publishing → scheduled → published
+ * A single video ends differently: awaiting_approval → finished, once the owner has it.
  * Side exits: failed, discarded.
  */
 export type VideoStatus =
   | 'planned' | 'producing' | 'describing' | 'awaiting_approval'
-  | 'publishing' | 'scheduled' | 'published' | 'failed' | 'discarded';
+  | 'publishing' | 'scheduled' | 'published' | 'finished' | 'failed' | 'discarded';
+
+/** A file the owner gave for a single video. `file` is its name in the folder media. */
+export interface MediaFile { file: string; kind: 'picture' | 'video' | 'sound'; bytes: number; seconds: number | null; width: number | null; height: number | null; /** A clip with its own sound. */ sound: boolean }
+/** What the owner ordered: one video that belongs to no channel. */
+export interface Order {
+  about: string;
+  format: Format;
+  /** null means Hermes decides. */
+  seconds: number | null;
+  narration: boolean;
+  media: MediaFile[];
+  /** What the owner says about using those files. */
+  use: string;
+  /** Programs that must not work on it, by id. */
+  without: string[];
+}
+export const EMPTY_ORDER: Order = { about: '', format: 'video', seconds: null, narration: true, media: [], use: '', without: [] };
+/** The programs that can make a picture. A video needs at least one of them. */
+export const PICTURE_PROGRAMS = ['blender', 'effectcraft', 'anicraft'];
+/** Programs that need not be installed for an order. FilmCraft also speaks the narration, so it has to be there for that even when it may not edit. */
+export const notNeeded = (o: Pick<Order, 'without' | 'narration'>) => o.without.filter((id) => id !== 'filmcraft' || !o.narration);
 
 export interface Brief {
   title: string;
@@ -204,8 +233,12 @@ export interface Video {
   /** Whose conversation `sessionId` is. A conversation cannot move to another AI. */
   via?: ProviderId;
   making?: Making;
+  /** Set for a single video, which has no channel. */
+  order?: Order;
   /** Kept models that were handed to Claude for this video. */
   kept?: string[];
+  /** The channels whose feel it was planned with. */
+  references?: string[];
   feedback: string | null;
   youtubeId: string | null;
   uploadUrl: string | null;
@@ -270,6 +303,17 @@ export const NUDGE_VIDEOS = 3;
 export const NUDGE_LENGTHS: (number | null)[] = [1, 3, 10, 25, null];
 export const nudgeLength = (n: Nudge) => (n.videos === undefined ? NUDGE_VIDEOS : n.videos);
 
+/** Another channel whose feel the owner wants for this one. It counts for every video until it is removed. */
+export interface Reference {
+  /** YouTube's own id of the channel. */
+  id: string; at: number; title: string; avatar: string;
+  /** What Hydrogen learned about it, once it has looked. `looks` is empty when the AI at work cannot see pictures. */
+  feel?: { looks: string; length: string; titles: string[] };
+  /** Why the last look did not work out, and when that was. */
+  problem?: { at: number; text: string };
+}
+export const MAX_REFERENCES = 6;
+
 /** Something Hermes decided is good enough to use again: a character, a set, a prop, a piece of music. */
 export interface Kept { id: string; name: string; about: string; files: string[]; bytes: number; from: string; at: number; uses: number }
 
@@ -296,7 +340,7 @@ export interface VideoProgress { /** Who is on it, the supervisor first. Empty w
   tools: { id: string; times: number }[];
 }
 
-export interface ChannelTab { id: string; title: string; avatar: string; onboarded: boolean; phase: EngineStatus['phase']; attention: boolean; percent: number | null }
+export interface ChannelTab { id: string; /** One video without a channel. */ single: boolean; title: string; avatar: string; onboarded: boolean; phase: EngineStatus['phase']; attention: boolean; percent: number | null }
 
 /** Something Hydrogen talks to. Craft apps use their own id. */
 export type NodeId = 'hydrogen' | 'claude' | 'hermes' | 'youtube' | 'analytics' | 'github' | 'files' | 'blender' | 'ffmpeg' | (string & {});
@@ -375,8 +419,11 @@ export interface Snapshot {
   channelId: string;
   /** Added next to the first one, so the steps about the app itself are skipped in setup. */
   extraChannel: boolean;
+  /** What was ordered, when the tab on screen is a single video and not a channel. */
+  single: Order | null;
   channels: ChannelTab[];
   nudges: Nudge[];
+  references: Reference[];
   progress: VideoProgress | null;
   showcase: { newest: VideoWithMetrics | null; viral: VideoWithMetrics | null };
   live: Live;
