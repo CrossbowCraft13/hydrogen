@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ProduceOptions } from '../../src/main/agents/claude';
+import { appList } from '../../src/main/agents/apps';
 import { LimitError } from '../../src/main/agents/errors';
 import { Db } from '../../src/main/db';
 import { Maker } from '../../src/main/maker';
@@ -147,6 +148,12 @@ describe('a supervisor with specialists', () => {
     expect(call('the-light').prompt).not.toContain('bounce_mix');
     expect(call('sound').prompt).toContain('bounce_mix');
     expect(call('voice').prompt).not.toContain('The ArtCraft apps');
+  });
+
+  it('has AniCraft write a file that the ffmpeg here can make', () => {
+    const text = appList(['AniCraft'], '/videos/one');
+    expect(text).toContain('file.export_video {path: "full path.webm"}');
+    expect(text).not.toMatch(/export_video {path: "[^"]*\.mp4"/);
   });
 
   it('asks once about a plan that makes everything in Blender, and takes the answer', async () => {

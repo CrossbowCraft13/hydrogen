@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { afterEach, describe, expect, it } from 'vitest';
+import { findEncoders, withEncoder } from '../../src/main/studio/hardware';
 import { probe } from '../../src/main/studio/media';
 import { Tools, type CraftApp } from '../../src/main/tools';
 import { find, real } from './find';
@@ -80,7 +81,9 @@ describe('the steps that Claude is told to take in the ArtCraft apps', () => {
     for (const [property, value] of [['x', 400], ['y', 60], ['scale_x', 1.2], ['scale_y', 1.2], ['rotation', 20], ['alpha', 80]] as const) await run('motion.set_key', { property, value, frame: 29 });
     await run('motion.set_ease', { easing: 'QuadIn' });
     await call('anicraft_render', { frame: 15 });
-    await run('file.export_video', { path: at('drawn.mp4') });
+    await run('file.export_video', { path: at('drawn.webm') });
+    const [args] = withEncoder(['-i', at('drawn.webm'), '-c:v', 'auto', at('drawn.mp4')], await findEncoders(real.ffmpeg!, false));
+    ff(...args);
     expect((await probe(media, at('drawn.mp4'))).seconds).toBeCloseTo(1, 1);
   });
 

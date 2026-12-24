@@ -414,7 +414,7 @@ export function planProblem(why: string): string { return `plan.json cannot be u
 /** How a scene comes about in the program the supervisor chose for it. */
 function sceneSteps(p: Piece, craft: string[]): string {
   const base = `scenes/${p.id}/picture.mp4`;
-  if (p.app === 'anicraft' && craft.includes('AniCraft')) return `This scene is made in AniCraft. Draw it, look at a few frames, fix them, and export the video.${craft.includes('EffectCraft') ? ` Export it as ${base} when it needs words, light or effects on top, and add those in EffectCraft.` : ''} `;
+  if (p.app === 'anicraft' && craft.includes('AniCraft')) return `This scene is made in AniCraft. Draw it, look at a few frames, fix them, export it to scenes/${p.id}/drawn.webm, and make scene.mp4 from that with ffmpeg.${craft.includes('EffectCraft') ? ` When it needs words, light or effects on top, make ${base} from it instead, and add those in EffectCraft.` : ''} `;
   if (p.app === 'effectcraft' && craft.includes('EffectCraft')) return `This scene is made in EffectCraft. Build it from text, shapes, and pictures. If one thing in it needs depth, render only that in Blender with a transparent background and import it. Look at a few frames, fix them, then render. `;
   return craft.includes('EffectCraft')
     ? `Make the picture in Blender without words: render a still at low scale, look at it, fix it, then render the scene to ${base}. Then finish it in EffectCraft: import ${base}, add the words, numbers, labels and arrows, and the last touch of glow and color, and render scene.mp4 from there. Words that stand in the 3D space stay in Blender. `
