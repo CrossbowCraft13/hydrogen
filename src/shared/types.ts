@@ -96,11 +96,33 @@ export const DEFAULT_SETTINGS: Settings = {
 
 /**
  * planned → producing → describing → (awaiting_approval) → publishing → scheduled → published
+ * A single video ends differently: awaiting_approval → finished, once the owner has it.
  * Side exits: failed, discarded.
  */
 export type VideoStatus =
   | 'planned' | 'producing' | 'describing' | 'awaiting_approval'
-  | 'publishing' | 'scheduled' | 'published' | 'failed' | 'discarded';
+  | 'publishing' | 'scheduled' | 'published' | 'finished' | 'failed' | 'discarded';
+
+/** A file the owner gave for a single video. `file` is its name in the folder media. */
+export interface MediaFile { file: string; kind: 'picture' | 'video' | 'sound'; bytes: number; seconds: number | null; width: number | null; height: number | null; /** A clip with its own sound. */ sound: boolean }
+/** What the owner ordered: one video that belongs to no channel. */
+export interface Order {
+  about: string;
+  format: Format;
+  /** null means Hermes decides. */
+  seconds: number | null;
+  narration: boolean;
+  media: MediaFile[];
+  /** What the owner says about using those files. */
+  use: string;
+  /** Programs that must not work on it, by id. */
+  without: string[];
+}
+export const EMPTY_ORDER: Order = { about: '', format: 'video', seconds: null, narration: true, media: [], use: '', without: [] };
+/** The programs that can make a picture. A video needs at least one of them. */
+export const PICTURE_PROGRAMS = ['blender', 'effectcraft', 'anicraft'];
+/** Programs that need not be installed for an order. FilmCraft also speaks the narration, so it has to be there for that even when it may not edit. */
+export const notNeeded = (o: Pick<Order, 'without' | 'narration'>) => o.without.filter((id) => id !== 'filmcraft' || !o.narration);
 
 export interface Brief {
   title: string;
@@ -204,6 +226,8 @@ export interface Video {
   /** Whose conversation `sessionId` is. A conversation cannot move to another AI. */
   via?: ProviderId;
   making?: Making;
+  /** Set for a single video, which has no channel. */
+  order?: Order;
   /** Kept models that were handed to Claude for this video. */
   kept?: string[];
   feedback: string | null;
@@ -296,7 +320,7 @@ export interface VideoProgress { /** Who is on it, the supervisor first. Empty w
   tools: { id: string; times: number }[];
 }
 
-export interface ChannelTab { id: string; title: string; avatar: string; onboarded: boolean; phase: EngineStatus['phase']; attention: boolean; percent: number | null }
+export interface ChannelTab { id: string; /** One video without a channel. */ single: boolean; title: string; avatar: string; onboarded: boolean; phase: EngineStatus['phase']; attention: boolean; percent: number | null }
 
 /** Something Hydrogen talks to. Craft apps use their own id. */
 export type NodeId = 'hydrogen' | 'claude' | 'hermes' | 'youtube' | 'analytics' | 'github' | 'files' | 'blender' | 'ffmpeg' | (string & {});
@@ -375,6 +399,8 @@ export interface Snapshot {
   channelId: string;
   /** Added next to the first one, so the steps about the app itself are skipped in setup. */
   extraChannel: boolean;
+  /** What was ordered, when the tab on screen is a single video and not a channel. */
+  single: Order | null;
   channels: ChannelTab[];
   nudges: Nudge[];
   progress: VideoProgress | null;

@@ -15,7 +15,7 @@ import { startTelegram } from '../mocks/telegram.mjs';
  */
 
 const SECONDS = 46;
-const home = mkdtempSync(join(tmpdir(), 'hydrogen-e2e-'));
+let home = mkdtempSync(join(tmpdir(), 'hydrogen-e2e-'));
 const shots = process.env.HYDROGEN_SHOTS;
 const exe = process.env.HYDROGEN_EXE;
 let app: ElectronApplication;
@@ -98,6 +98,7 @@ function model(r: any) {
     if (all.includes('What 12 frames from start to end show')) expect(all).toContain('The last six frames look alike.');
     const ask = String(r.messages.findLast((m: any) => m.role === 'user') ? textOf({ messages: [r.messages.findLast((m: any) => m.role === 'user')] }) : '');
     const j = (o: unknown) => ({ text: JSON.stringify(o) });
+    if (ask.includes('The owner ordered one single video')) return j({ title: 'Squid for Mia', format: 'video', hook: 'A light blinks in the dark', premise: 'A glass squid wishes Mia a happy birthday.', beats: ['The dark', 'The reveal'], style: 'Deep blue', targetSeconds: SECONDS, whyItShouldWork: 'It is what was ordered.' });
     if (ask.includes('Decide the next video')) { const title = ideas[planned++ % ideas.length]; return j({ title, format: 'video', hook: 'A light blinks in the dark', premise: `${title}, told as one continuous journey.`, beats: ['The dark', 'The reveal', 'Why it works'], style: 'Deep blue, glowing glass, slow camera', targetSeconds: SECONDS, whyItShouldWork: 'It is a mystery with a clear answer.' }); }
     if (ask.includes('The video is finished')) return j({ title: /Working title: (.*)/.exec(ask)![1], description: 'How an animal made of glass disappears.', tags: ['deep sea', 'squid'], categoryId: '27', realisticSyntheticContent: false });
     if (ask.includes('Study the results')) return j({ lessons: [{ text: 'Openings with a single light in the dark keep people watching.', evidence: 'One video, weak evidence.' }], retireLessonIds: [], strategy: { postsPerWeek: 4, bestHour: 18, focus: 'Hidden animals.', formatMix: 'Mostly videos' }, ratings: [], tellTheOwner: { title: 'Four videos a week', body: 'The first video held attention well, so the channel moves from three to four posts a week.' } });
@@ -133,6 +134,11 @@ const next = async () => {
   const before = await page.getByRole('heading', { level: 1 }).innerText();
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).not.toHaveText(before, { timeout: 30_000 });
+};
+
+const addChannel = async () => {
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await page.getByRole('button', { name: /^Connect a channel/ }).click();
 };
 
 async function launch() {
@@ -421,7 +427,7 @@ test('from first start to a channel that runs itself', async () => {
 
   await test.step('a second channel works next to the first', async () => {
     const main = () => page.getByRole('tab', { name: 'Midnight Zone' });
-    await page.getByRole('button', { name: 'Add a channel' }).click();
+    await addChannel();
     await expect(page.getByRole('heading', { name: 'Connect your YouTube channel' })).toBeVisible();
     standIn(join(home, 'channels', readdirSync(join(home, 'channels'))[0], 'hermes'));
     await page.getByRole('button', { name: 'Continue with Google' }).click();
@@ -460,7 +466,7 @@ test('from first start to a channel that runs itself', async () => {
     await page.getByRole('button', { name: 'Remove', exact: true }).click();
     await expect(page.getByRole('tab', { name: /Tiny Robots/ })).toBeHidden();
     expect(google.state.revokes).toBe(0);
-    await page.getByRole('button', { name: 'Add a channel' }).click();
+    await addChannel();
     await page.getByRole('button', { name: 'Continue with Google' }).click();
     await expect(page.getByText('Finished and waiting for you.')).toBeVisible({ timeout: 20_000 });
     await main().click();
@@ -514,5 +520,121 @@ test('from first start to a channel that runs itself', async () => {
     await page.getByRole('button', { name: 'Pause' }).click();
     await expect(page.getByRole('heading', { name: 'Paused' })).toBeVisible();
     if (existsSync(join(home, 'hydrogen.db'))) writeFileSync(join(home, 'done'), '');
+  });
+});
+
+test('one video for someone without a channel', async () => {
+  test.setTimeout(900_000);
+  await app.close();
+  home = mkdtempSync(join(tmpdir(), 'hydrogen-e2e-single-'));
+  standIn(join(home, 'singles', 'hermes'));
+  const [uploads, connected] = [google.state.uploads.length, google.state.revokes];
+  const photo = join(home, 'Mia at the beach.png');
+  execFileSync(real.ffmpeg!, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720', '-frames:v', '1', photo]);
+  const saved = join(home, 'Squid for Mia.mp4');
+  await launch();
+  /** The system's own windows cannot be clicked from here, so their answers are given. */
+  await app.evaluate(({ dialog }, [open, save]) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [open] })) as never;
+    dialog.showSaveDialog = (async () => ({ canceled: false, filePath: save })) as never;
+  }, [photo, saved]);
+
+  await test.step('setup up to the channel, and a way around it', async () => {
+    await expect(page.getByRole('heading', { name: 'Pick your color' })).toBeVisible({ timeout: 15_000 });
+    await next(); await next();
+    const signIn = page.getByRole('button', { name: /Sign in with Claude|Set up Hermes/ });
+    await expect(signIn.or(page.getByText('Hermes is ready.'))).toBeVisible();
+    if (await signIn.isVisible()) await signIn.click();
+    await expect(page.getByText('Hermes is ready.')).toBeVisible({ timeout: 60_000 });
+    await next(); await next(); await next();
+    await expect(page.getByRole('heading', { name: 'Connect your YouTube channel' })).toBeVisible();
+    await page.getByRole('button', { name: 'No channel? Make a single video without one' }).click();
+  });
+
+  await test.step('the questions', async () => {
+    await expect(page.getByRole('heading', { name: 'What should the video be about?' })).toBeVisible();
+    await page.getByRole('textbox', { name: 'What the video is about' }).fill('A glass squid wishes my sister Mia a happy birthday.');
+    await shot('single-about');
+    await next();
+    await page.getByRole('button', { name: 'Add files' }).click();
+    await expect(page.getByText('mia-at-the-beach.png')).toBeVisible({ timeout: 20_000 });
+    await expect.poll(() => page.locator('.media-small img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(240);
+    await page.getByRole('textbox', { name: 'How should they be used?' }).fill('Show it at the end.');
+    await shot('single-media');
+    await next();
+    await page.getByRole('radio', { name: 'Upright' }).click();
+    await expect(page.getByRole('radio', { name: '90 s' })).toBeVisible();
+    await page.getByRole('radio', { name: 'Wide' }).click();
+    await shot('single-shape');
+    await next();
+    for (const name of ['Blender', 'EffectCraft', 'AniCraft']) await page.getByRole('switch', { name }).click();
+    await expect(page.getByRole('alert')).toContainText('has to make the pictures');
+    await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeDisabled();
+    await page.getByRole('switch', { name: 'Blender' }).click();
+    await page.getByRole('switch', { name: 'EffectCraft' }).click();
+    await expect(page.getByRole('alert')).toBeHidden();
+    await page.getByRole('switch', { name: 'PhotoCraft' }).click();
+    await shot('single-programs');
+    await next();
+    await expect(page.getByText('AniCraft, PhotoCraft')).toBeVisible();
+    await shot('single-ready');
+    await page.getByRole('button', { name: /Make the video|Install and start/ }).click();
+    const rest = page.getByRole('button', { name: 'Start without the rest' });
+    await expect(rest.or(page.getByRole('button', { name: 'Settings' }))).toBeVisible({ timeout: 120_000 });
+    if (await rest.isVisible()) await rest.click();
+  });
+
+  const result = page.getByRole('region', { name: 'Your video' });
+  await test.step('it is made like every other video, without a channel', async () => {
+    await expect(page.getByRole('heading', { name: /Claude is / })).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByRole('group', { name: /^Your review/ })).toBeVisible();
+    await expect(page.getByRole('group', { name: /^Upload/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Posted' })).toHaveCount(0);
+    await shot('single-making');
+    await expect(result.getByRole('heading', { name: 'Squid for Mia' })).toBeVisible({ timeout: 400_000 });
+    await expect.poll(() => result.locator('video').evaluate((v: HTMLVideoElement) => v.duration), { timeout: 20_000 }).toBeGreaterThan(SECONDS - 1);
+    const asked = llm.seen.map(textOf).filter((x: string) => x.includes('wishes my sister Mia'));
+    expect(asked.some((x: string) => x.includes('media/mia-at-the-beach.png: picture, 1280x720') && x.includes('Show it at the end.'))).toBe(true);
+    const [id] = readdirSync(join(home, 'singles')).filter((x) => x !== 'hermes');
+    const [video] = readdirSync(join(home, 'singles', id, 'videos'));
+    expect(readdirSync(join(home, 'singles', id, 'videos', video, 'media'))).toEqual(['mia-at-the-beach.png']);
+    await shot('single-result');
+  });
+
+  await test.step('a change, then the download', async () => {
+    await result.getByRole('button', { name: 'Ask for a change' }).click();
+    await result.getByRole('textbox', { name: 'What should change?' }).fill('Make the squid wave');
+    await shot('single-change');
+    await result.getByRole('button', { name: 'Send to Claude' }).click();
+    await expect(result).toBeHidden({ timeout: 10_000 });
+    await expect(result).toBeVisible({ timeout: 200_000 });
+    expect(llm.seen.some((r: any) => textOf(r).includes('Make the squid wave'))).toBe(true);
+    await result.getByRole('button', { name: 'Download' }).click();
+    await expect(result.getByText('Saved as')).toBeVisible({ timeout: 20_000 });
+    expect(existsSync(saved)).toBe(true);
+    await expect(result.getByText('You have it. You can still ask for changes.')).toBeVisible();
+    await shot('single-saved');
+    await page.getByRole('radio', { name: 'Advanced' }).click();
+    await expect(page.getByRole('region', { name: 'Live connections' })).toBeVisible();
+    await shot('single-advanced');
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await expect(page.getByRole('dialog').getByText('What it is about')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+  });
+
+  await test.step('it is still there after a restart, and gone when it is deleted', async () => {
+    await app.close();
+    await launch();
+    const mine = page.getByRole('region', { name: 'Your video' });
+    await expect(mine.getByRole('heading', { name: 'Squid for Mia' })).toBeVisible({ timeout: 20_000 });
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await shot('single-add');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Delete this video' }).click();
+    await page.getByRole('button', { name: 'Delete for good' }).click();
+    await expect(page.getByRole('heading', { name: 'Connect your YouTube channel' })).toBeVisible({ timeout: 20_000 });
+    await expect.poll(() => readdirSync(join(home, 'singles')), { timeout: 20_000 }).toEqual(['hermes']);
+    expect(existsSync(saved)).toBe(true);
+    expect([google.state.uploads.length, google.state.revokes]).toEqual([uploads, connected]);
   });
 });

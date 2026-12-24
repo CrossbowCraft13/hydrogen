@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import type { z } from 'zod';
-import type { Brief, Details, EngineStatus, Metrics, Mode, Nudge, Point, Settings, Strategy, Video } from '../shared/types';
+import type { Brief, Details, EngineStatus, Metrics, Mode, Nudge, Order, Point, Settings, Strategy, Video } from '../shared/types';
 import type { Claude } from './agents/claude';
 import { KeyError, LimitError, SignedOutError } from './agents/errors';
 import { frameFacts, measureFacts, numberFacts, proven, type Fact } from './agents/evidence';
@@ -30,6 +30,8 @@ export interface EngineDeps {
   tight?: () => boolean;
   youtube: Pick<YouTube, 'upload' | 'setThumbnail' | 'videoState' | 'videoMetrics' | 'channelDays' | 'retention' | 'comments' | 'niche' | 'study'>;
   studio: () => Promise<Studio>;
+  /** Set when this engine makes one single video instead of running a channel. It never uploads anything. `media` is the folder with the owner's files. */
+  single?: { order: () => Order; media: string };
   /** Why work cannot start yet, or null when everything is connected. */
   blocked: () => string | null;
   channelName: () => string;
@@ -105,6 +107,9 @@ export class Engine {
   /** Stops the current work. It continues from where it was on the next kick. */
   stop() { this.abort?.abort(); }
 
+  /** Once nothing runs any more. */
+  async settled(): Promise<void> { while (this.busy) await new Promise((r) => setTimeout(r, 50)); }
+
   // Owner actions
 
   setMode(mode: Mode) {
@@ -123,8 +128,10 @@ export class Engine {
   /** Something that was in the way is fixed, such as a sign-in. */
   wake() { this.d.db.set('waitUntil', 0); void this.kick(); }
 
+  /** For a single video this means that the owner has it. It can still be changed afterwards. */
   approve(id: string, edits?: Pick<Details, 'title' | 'description'>) {
     const v = this.waiting(id);
+    if (this.d.single) { this.move(v, 'finished'); void this.kick(); return; }
     if (edits && v.details) { v.details = { ...v.details, title: edits.title.trim() || v.details.title, description: edits.description }; v.title = v.details.title; }
     this.d.db.set('approvals', (this.d.db.get<number>('approvals') ?? 0) + 1);
     this.move(v, 'publishing');
@@ -144,6 +151,21 @@ export class Engine {
     void this.kick();
   }
 
+  /** Another try at a single video that was given up on. */
+  retry(id: string) {
+    const v = this.d.db.video(id);
+    if (v?.status !== 'failed') throw new Error('This video is not waiting for another try.');
+    v.attempts = 0;
+    v.error = null;
+    // Pieces that nobody managed to make are handed out again from the plan.
+    if (v.making?.step === 'scenes') v.making = { step: 'plan', pieces: [], inspection: null };
+    this.d.db.updateSettings({ paused: false });
+    this.d.db.set('failures', 0);
+    this.d.db.set('waitUntil', 0);
+    this.move(v, existsSync(join(v.dir, 'hydrogen_kit.py')) ? 'producing' : 'planned');
+    void this.kick();
+  }
+
   discard(id: string) {
     const v = this.waiting(id);
     this.move(v, 'discarded');
@@ -153,7 +175,7 @@ export class Engine {
 
   private waiting(id: string): Video {
     const v = this.d.db.video(id);
-    if (v?.status !== 'awaiting_approval') throw new Error('This video is not waiting for approval any more.');
+    if (v?.status !== 'awaiting_approval' && v?.status !== 'finished') throw new Error('This video is not waiting for approval any more.');
     return v;
   }
 
@@ -172,14 +194,17 @@ export class Engine {
     this.abort = new AbortController();
     let active: Video | null = null;
     try {
-      if (await this.settle()) return true;
-      if (await this.critique()) return true;
-      await this.sync();
-      if (await this.review()) return true;
+      if (!this.d.single) {
+        if (await this.settle()) return true;
+        if (await this.critique()) return true;
+        await this.sync();
+        if (await this.review()) return true;
+      }
 
       active = db.videos('planned', 'producing', 'describing', 'publishing')[0] ?? null;
       if (active) { await this.advance(active); db.set('failures', 0); return true; }
 
+      if (this.d.single) return await this.orderStep(this.d.single.order());
       if (db.videos('awaiting_approval').length) { this.set('waiting', 'A video is waiting for your approval'); return false; }
       const next = db.videos('scheduled')[0];
       if (next) { this.set('idle', 'The next video is ready and goes out', next.publishAt); return false; }
@@ -220,7 +245,8 @@ export class Engine {
       fresh.error = e.message;
       if (fresh.attempts >= 3) {
         this.move(fresh, 'failed');
-        db.addNotice('info', 'A video was given up on', `"${fresh.title}" failed three times, so Hermes moves on to the next idea. The last problem was: ${e.message}`);
+        if (this.d.single) db.addNotice('action', 'Your video could not be made', `"${fresh.title}" failed three times. The last problem was: ${e.message}`);
+        else db.addNotice('info', 'A video was given up on', `"${fresh.title}" failed three times, so Hermes moves on to the next idea. The last problem was: ${e.message}`);
       } else db.saveVideo(fresh);
     }
     if (failures >= 6) {
@@ -258,18 +284,38 @@ export class Engine {
       brief.targetSeconds = P.targetSeconds(brief, s);
       const twin = P.tooClose(brief, made);
       if (twin) { rejected.push(`"${brief.title}" repeats "${twin.details?.title ?? twin.title}"`); continue; }
-      const id = randomUUID();
-      const v: Video = {
-        id, status: 'planned', format: brief.format, title: brief.title, brief, details: null, critique: null, dir: join(this.d.videosDir, id),
-        sessionId: null, feedback: null, youtubeId: null, uploadUrl: null, publishAt: null, publishedAt: null, reviewed: [], attempts: 0, error: null,
-        createdAt: this.now(), updatedAt: this.now(), making: { step: 'plan', pieces: [], inspection: null },
-      };
-      db.saveVideo(v);
+      const { id } = this.begin(brief);
       db.useNudges(nudges.map((n) => n.id), id);
       db.addActivity('hermes', `Planned "${brief.title}"${nudges.length ? ', following your nudge' : ''}`, id);
       return;
     }
     throw new Error('Hermes kept repeating earlier videos.');
+  }
+
+  private begin(brief: Brief, order?: Order): Video {
+    const id = randomUUID();
+    const v: Video = {
+      id, status: 'planned', format: brief.format, title: brief.title, brief, details: null, critique: null, dir: join(this.d.videosDir, id),
+      sessionId: null, feedback: null, youtubeId: null, uploadUrl: null, publishAt: null, publishedAt: null, reviewed: [], attempts: 0, error: null,
+      createdAt: this.now(), updatedAt: this.now(), making: { step: 'plan', pieces: [], inspection: null }, ...(order ? { order } : {}),
+    };
+    this.d.db.saveVideo(v);
+    return v;
+  }
+
+  /** A single video is planned once. After that there is only the owner's word to wait for. */
+  private async orderStep(order: Order): Promise<boolean> {
+    const { db } = this.d;
+    const v = db.videos()[0];
+    if (v) { this.set(v.status === 'awaiting_approval' ? 'waiting' : 'idle', v.status === 'failed' ? 'This video did not work out' : v.status === 'finished' ? 'Your video is done' : 'Your video is ready'); return false; }
+    this.set('planning', 'Hermes is planning your video');
+    const s = db.settings();
+    this.d.hermes.writeSoul(P.orderSoul(s));
+    const brief: Brief = await this.ask(P.orderPrompt(order, s), P.BriefSchema);
+    brief.format = order.format;
+    brief.targetSeconds = P.orderSeconds(order, brief);
+    db.addActivity('hermes', `Planned "${brief.title}"`, this.begin(brief, order).id);
+    return true;
   }
 
   /** Looks at the channels that nudges name, once each, so Hermes knows what "like that one" means. */
@@ -319,6 +365,7 @@ export class Engine {
     switch (v.status) {
       case 'planned':
         mkdirSync(v.dir, { recursive: true });
+        if (this.d.single && existsSync(this.d.single.media)) renameSync(this.d.single.media, join(v.dir, 'media'));
         copyFileSync(this.d.kit, join(v.dir, 'hydrogen_kit.py'));
         v.kept = this.d.kept.give(v.dir).map((k) => k.id);
         return this.move(v, 'producing');
@@ -353,6 +400,11 @@ export class Engine {
     v.details = await this.ask(P.detailsPrompt(v, db.lessons(), s, notes, frames || 'Nobody could look at it. Go by the notes, and only name what they say.'), P.DetailsSchema);
     v.title = v.details.title;
     db.addActivity('hermes', `Titled it "${v.title}"`, v.id);
+    if (this.d.single) {
+      this.move(v, 'awaiting_approval');
+      db.addNotice('action', 'Your video is ready', `"${v.title}" is finished. Watch it, download it, or say what should change.`, { type: 'review', label: 'Watch', videoId: v.id });
+      return;
+    }
     // The mode is read again: the owner may have switched while this was running.
     if (db.settings().mode === 'auto') return this.move(v, 'publishing');
     this.move(v, 'awaiting_approval');
@@ -516,7 +568,7 @@ export class Engine {
   }
 
   /** Refreshes the numbers on the dashboard now. */
-  async refresh() { if (!this.d.blocked()) await this.sync(true); }
+  async refresh() { if (!this.d.single && !this.d.blocked()) await this.sync(true); }
 
   private async review(): Promise<boolean> {
     const { db, youtube } = this.d;

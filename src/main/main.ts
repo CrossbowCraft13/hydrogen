@@ -1,11 +1,11 @@
-import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, shell, Tray } from 'electron';
 import { autoUpdater } from 'electron-updater';
-import { createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { cpus, freemem, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { Api, Link } from '../shared/api';
-import { APP_SETTINGS, DEFAULT_SETTINGS, NUDGE_LENGTHS, type Channel, type Hardware, type NodeId, Role, type NoticeAction, type Settings, type Snapshot, type Video, type VideoWithMetrics } from '../shared/types';
+import { APP_SETTINGS, DEFAULT_SETTINGS, EMPTY_ORDER, notNeeded, NUDGE_LENGTHS, type Channel, type Hardware, type NodeId, type Order, Role, type NoticeAction, type Settings, type Snapshot, type Video, type VideoWithMetrics } from '../shared/types';
 import { Claude, type ClaudeAccount } from './agents/claude';
 import { Hermes } from './agents/hermes';
 import { identityPrompt, IdentitySchema } from './agents/prompts';
@@ -16,6 +16,7 @@ import { forgetPost, readLibrary, refreshLibrary } from './library';
 import { crewNode, LiveLog, watchClaude, watchHermes, watchYouTube } from './live';
 import { renderRoom, teamSize } from './maker';
 import { CHAT_HELP, CHAT_NAMES, Messenger, parseCommand, type News, type Saved as SavedChat } from './messenger';
+import { answered, fileName, MEDIA_TYPES, saveCopy, takeMedia, unready } from './order';
 import { Power, windowsPower } from './power';
 import { killAll, running } from './proc';
 import { ProgressMeter } from './progress';
@@ -112,23 +113,28 @@ async function studio() {
 }
 
 // Channels. Each one has its own database, Hermes memory, YouTube sign-in and engine, and they all run at once.
+// A single video is the same without the YouTube part: its engine makes one video and stops.
 
-interface Slot { id: string; dir: string; db: Db; hermes: Hermes; kept: KeptLibrary; youtube: YouTube; engine: Engine; meter: ProgressMeter; connecting: AbortController | null; hermesSetup: Promise<void> | null; lastNotice: number }
+interface Slot { id: string; single: boolean; dir: string; db: Db; hermes: Hermes; kept: KeptLibrary; youtube: YouTube; engine: Engine; meter: ProgressMeter; connecting: AbortController | null; hermesSetup: Promise<void> | null; lastNotice: number }
 
 function openSlot(id: string): Slot {
   const dir = registry.dir(id);
   mkdirSync(dir, { recursive: true });
   const db = id === FIRST ? appDb : new Db(join(dir, 'hydrogen.db'));
-  const hermes = new Hermes(tools.hermes, join(dir, 'hermes'), tools.claude, test?.hermesEnv);
+  const single = registry.isSingle(id);
+  // Single videos share one Hermes. A new folder would make it download its own parts again, which takes minutes.
+  const hermes = new Hermes(tools.hermes, single ? join(root, 'singles', 'hermes') : join(dir, 'hermes'), tools.claude, test?.hermesEnv);
   const youtube = watchYouTube(new YouTube({ client: googleClient, tokens: () => unseal<Tokens>(db, 'googleTokens'), save: (t) => seal(db, 'googleTokens', t) }, test?.google), live, id, () => ['learning', 'planning'].includes(engine.status().phase));
   const alreadyAsked = (type: string) => db.notices(10).some((n) => !n.read && n.action?.type === type);
   const kept = new KeptLibrary(join(dir, 'kept'), db);
   const engine = new Engine({
+    ...(single ? { single: { order: () => orderOf(db), media: join(dir, 'media') } } : {}),
     db, router, kept, cores: cpus().length, renders: renderRoom(cpus().length, memoryGb), tight: isTight, team: (via) => teamSize(appDb.settings().agents, via, preset(via.id)?.kind ?? null, cpus().length, memoryGb), hermes: watchHermes(hermes, live, id), claude: watchClaude(claude, live, id), youtube, studio, videosDir: join(dir, 'videos'), kit: join(res, 'hydrogen_kit.py'),
     region: (app.getLocaleCountryCode() || 'US').toUpperCase(),
     channelName: () => db.get<Channel>('channel')?.title ?? 'the channel',
     blocked: () => !tools.claude() ? 'Claude Code is missing' : router.missing() ? router.missing()
       : !tools.hermes() || !db.get('hermesReady') ? 'Hermes is not set up yet'
+        : single ? missingFor(orderOf(db))
         : !youtube.connected || !db.get('channel') || db.get('youtubeLost') ? 'YouTube is not connected'
           : !tools.ready ? 'Blender or FilmCraft is missing' : null,
     changed: () => changed(),
@@ -144,8 +150,20 @@ function openSlot(id: string): Slot {
       if (!alreadyAsked('connect-youtube')) db.addNotice('action', 'YouTube is disconnected', 'Google ended the connection. Connect again so videos can be published.', { type: 'connect-youtube', label: 'Connect' });
     },
   });
-  return { id, dir, db, hermes, kept, youtube, engine, meter: new ProgressMeter(db, Date.now, appDb), connecting: null, hermesSetup: null, lastNotice: db.notices(1)[0]?.id ?? 0 };
+  return { id, single, dir, db, hermes, kept, youtube, engine, meter: new ProgressMeter(db, Date.now, appDb), connecting: null, hermesSetup: null, lastNotice: db.notices(1)[0]?.id ?? 0 };
 }
+
+const orderOf = (db: Db): Order => ({ ...EMPTY_ORDER, ...db.get<Order>('order') });
+/** What a single video needs and this computer does not have. Programs the owner left out are not missed. */
+function missingFor(o: Order): string | null {
+  const skip = notNeeded(o);
+  if (!skip.includes('blender') ? !tools.blender() : !['effectcraft', 'anicraft'].some((id) => !skip.includes(id) && tools.craftCli(id))) return 'A program that makes the pictures is missing';
+  return !skip.includes('filmcraft') && !tools.craftCli('filmcraft') ? 'FilmCraft is missing' : null;
+}
+/** What a tab is called: the channel, or the single video once it has a title. */
+const nameOf = (s: Slot) => (s.single ? s.db.videos()[0]?.title ?? 'New video' : s.db.get<Channel>('channel')?.title ?? 'New channel');
+/** The tab on screen is not in the middle of being connected. A half answered order is no reason to hold anything up. */
+const settled = () => active().single || active().db.settings().onboarded;
 
 let slots: Slot[] = [];
 const active = (): Slot => slots.find((s) => s.id === registry.active()) ?? slots[0];
@@ -218,7 +236,7 @@ const messenger = new Messenger({
   hermes: tools.hermes, home: join(root, 'messages'), load: () => unseal<SavedChat>(appDb, 'chat'), save: (v) => seal(appDb, 'chat', v), outbox: { get: () => appDb.get<News[]>('outbox') ?? [], set: (n) => appDb.set('outbox', n) }, changed: () => changed(), config: test?.chat,
   heard: async (text) => {
     const waiting = slots.flatMap((s) => s.db.videos('awaiting_approval').map((v) => ({ s, v })));
-    const name = (s: Slot) => s.db.get<Channel>('channel')?.title ?? 'New channel';
+    const name = nameOf;
     const c = parseCommand(text);
     if (!c || c.type === 'help') return `You can write:\nstatus\npause or resume\n${waiting.length ? 'approve\nchange: what should be different\ndiscard\n' : ''}When several videos wait, add their number, such as "approve 2".`;
     if (c.type === 'status') return slots.map((s) => { const e = s.engine.status(); const p = s.meter.read(e, s.db.settings().mode); return `${name(s)}: ${e.text}${e.until ? ` at ${clockTime(e.until)}` : ''}${p && working(s) ? `. ${p.title}, about ${p.percent}%` : ''}`; }).join('\n');
@@ -229,7 +247,8 @@ const messenger = new Messenger({
     const w = waiting[(c.n ?? 1) - 1];
     if (!w) return 'There is no video with that number.';
     if (c.type === 'change') { w.s.engine.requestChanges(w.v.id, c.text); return `Claude makes that change to "${w.v.title}".`; }
-    if (c.type === 'approve') { w.s.engine.approve(w.v.id); return `Approved. "${w.v.title}" goes to YouTube.`; }
+    if (c.type === 'approve') { w.s.engine.approve(w.v.id); return w.s.single ? `Good. "${w.v.title}" is ready to download in Hydrogen.` : `Approved. "${w.v.title}" goes to YouTube.`; }
+    if (w.s.single) return 'A single video is only deleted in Hydrogen itself. You can still write "change: ...".';
     w.s.engine.discard(w.v.id);
     return `Discarded "${w.v.title}".`;
   },
@@ -243,10 +262,11 @@ function tell(s: Slot, n: { kind: string; title: string; body: string; action: N
   const posted = n.title === 'Published';
   const asks = n.kind === 'decision' || n.action?.type === 'review';
   if (posted ? !a.tellPosted : asks ? !a.tellNeedsYou : !a.tellProblems || (n.kind === 'info' && /was updated to/.test(n.title))) return;
-  const where = slots.length > 1 ? `${s.db.get<Channel>('channel')?.title ?? 'New channel'}: ` : '';
+  const where = slots.length > 1 && !s.single ? `${nameOf(s)}: ` : '';
   const video = n.action?.type === 'review' ? s.db.video(n.action.videoId) : null;
   const picture = video && ['thumbnail.png', 'sheet.jpg'].map((f) => join(video.dir, f)).find((f) => existsSync(f));
   const text = posted ? `${where}Published "${n.body}"${n.action?.type === 'open-url' ? `\n${n.action.url}` : ''}`
+    : video && s.single ? `"${video.title}" is ready. Download it in Hydrogen, or reply "change: ..." to have something changed.`
     : video ? `${where}"${video.title}" is ready.\n\n${video.details?.description.slice(0, 500) ?? ''}\n\nReply "approve", "change: ..." or "discard".` : `${where}${n.title}. ${n.body}`;
   messenger.tell(text, picture ?? null);
 }
@@ -258,7 +278,7 @@ const ASK_EVERY = 45 * 60_000;
 const power = new Power({
   system: WIN && (!test || test.power) ? windowsPower(process.execPath) : null,
   on: () => appDb.settings().powerControl,
-  working: () => slots.some(working) || Boolean(signIn) || slots.some((s) => s.connecting) || tools.statuses().some((t) => t.state === 'installing') || !active().db.settings().onboarded || updater.status().phase === 'downloading',
+  working: () => slots.some(working) || Boolean(signIn) || slots.some((s) => s.connecting) || tools.statuses().some((t) => t.state === 'installing') || !settled() || updater.status().phase === 'downloading',
   next: () => {
     const times = slots.flatMap((s) => s.engine.nextWork() ?? []);
     if (messenger.ready && slots.some((s) => s.db.videos('awaiting_approval').length && !s.db.settings().paused)) times.push(Date.now() + ASK_EVERY);
@@ -285,7 +305,7 @@ const updater = new Updater({
   version: app.getVersion(),
   source: updates,
   automatic: () => appDb.settings().autoUpdate,
-  quiet: () => !slots.some(working) && !signIn && !slots.some((s) => s.connecting) && active().db.settings().onboarded
+  quiet: () => !slots.some(working) && !signIn && !slots.some((s) => s.connecting) && settled()
     && !tools.statuses().some((t) => t.state === 'installing') && (!win?.isVisible() || win.isMinimized() || powerMonitor.getSystemIdleTime() > 300),
   beforeInstall: () => { appDb.set('startHidden', !win?.isVisible()); quitting = true; for (const s of slots) s.engine.stop(); },
   changed: () => changed(),
@@ -339,9 +359,10 @@ function snapshot(): Snapshot {
   return {
     channelId: at.id,
     extraChannel: at.id !== FIRST,
+    single: at.single ? orderOf(db) : null,
     channels: slots.map((s) => {
       const c = s.db.get<Channel>('channel');
-      return { id: s.id, title: c?.title ?? 'New channel', avatar: c?.avatar ?? '', onboarded: s.db.settings().onboarded, phase: s.engine.status().phase, attention: s.db.notices(20).some((n) => !n.read && n.kind !== 'info'), percent: working(s) ? progress.get(s)?.percent ?? null : null };
+      return { id: s.id, single: s.single, title: nameOf(s), avatar: c?.avatar ?? '', onboarded: s.db.settings().onboarded, phase: s.engine.status().phase, attention: s.db.notices(20).some((n) => !n.read && n.kind !== 'info'), percent: working(s) ? progress.get(s)?.percent ?? null : null };
     }),
     nudges: db.nudges(),
     progress: progress.get(at) ?? null,
@@ -390,12 +411,12 @@ function changed() {
       for (const n of [...fresh].reverse()) tell(s, n);
       if (win?.isFocused()) continue;
       for (const n of fresh) if (n.kind !== 'info') {
-        const o = new Notification({ title: slots.length > 1 ? `${s.db.get<Channel>('channel')?.title ?? 'New channel'}: ${n.title}` : n.title, body: n.body });
+        const o = new Notification({ title: slots.length > 1 ? `${nameOf(s)}: ${n.title}` : n.title, body: n.body });
         o.on('click', () => { registry.select(s.id); changed(); show(); });
         o.show();
       }
     }
-    const lines = slots.length > 1 ? slots.map((s) => `${s.db.get<Channel>('channel')?.title ?? 'New channel'}: ${s.engine.status().text}`).join('\n') : `Hydrogen. ${active().engine.status().text}`;
+    const lines = slots.length > 1 ? slots.map((s) => `${nameOf(s)}: ${s.engine.status().text}`).join('\n') : `Hydrogen. ${active().engine.status().text}`;
     tray?.setToolTip(lines.slice(0, 120));
   }, 120);
 }
@@ -450,6 +471,18 @@ function login() {
 let powerTold = 0;
 /** Windows goes back to sleep two minutes after waking by itself, so ask it to wait until the work has begun. */
 function holdAwake() { const id = powerSaveBlocker.start('prevent-app-suspension'); setTimeout(() => powerSaveBlocker.stop(id), 4 * 60_000); }
+
+/** The single video whose questions are on screen. */
+function asking(): Slot {
+  const s = active();
+  if (!s.single || s.db.settings().onboarded) throw new Error('This video has been started already.');
+  return s;
+}
+function clearLeftovers() {
+  for (const dir of registry.leftovers()) {
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); registry.cleared(dir); } catch { /* A file is still open. The next start tries again. */ }
+  }
+}
 
 let cpuBefore = { idle: 0, all: 0 };
 
@@ -537,7 +570,7 @@ const api: Api = {
     if (existsSync(file) && !test) shell.showItemInFolder(file);
   },
 
-  installStudio: async () => { const r = await tools.installStudio(); void studio(); return r; },
+  installStudio: async () => { const r = await tools.installStudio(active().single ? notNeeded(orderOf(active().db)) : []); void studio(); return r; },
   finish: async () => {
     const s = active();
     if (!s.db.settings().about.trim()) throw new Error('Tell Hydrogen what the channel is about first.');
@@ -563,19 +596,19 @@ const api: Api = {
   },
 
   channelAdd: async () => {
-    const unfinished = slots.find((s) => !s.db.settings().onboarded);
+    const unfinished = slots.find((s) => !s.single && !s.db.settings().onboarded);
     if (unfinished) { registry.select(unfinished.id); changed(); return; }
     const { language, model } = active().db.settings();
     const s = openSlot(registry.add());
     s.db.updateSettings({ language, model });
-    slots = [...slots, s];
+    slots = [...slots, s].sort((a, b) => Number(a.single) - Number(b.single));
     changed();
     // Hermes gets a separate memory for this channel. If it fails now, the last step of setup tries again and says why.
     setUpHermes(s).catch(() => {});
   },
   channelSelect: async (id) => { registry.select(id); changed(); },
   channelRemove: async (id) => {
-    const s = slots.find((x) => x.id === id);
+    const s = slots.find((x) => x.id === id && !x.single);
     if (!s) return;
     const c = s.db.get<Channel>('channel');
     registry.remove(id, s.db.settings().onboarded ? c?.id ?? null : null);
@@ -586,6 +619,74 @@ const api: Api = {
     slots = slots.filter((x) => x !== s);
     login();
     changed();
+  },
+
+  singleAdd: async () => {
+    const unfinished = slots.find((s) => s.single && !s.db.settings().onboarded);
+    if (unfinished) { registry.select(unfinished.id); changed(); return; }
+    const { language, model } = active().db.settings();
+    const s = openSlot(registry.add('singles'));
+    s.db.updateSettings({ language, model });
+    slots = [...slots, s];
+    changed();
+    setUpHermes(s).catch(() => {}); // Tried again at the start, which says why it failed.
+  },
+  singleOrder: async (patch) => { const s = asking(); s.db.set('order', answered(orderOf(s.db), Object(patch), tools.statuses().map((t) => t.id))); changed(); },
+  singleMedia: async () => {
+    const s = asking();
+    const o: Electron.OpenDialogOptions = { title: 'Choose pictures, clips or sound', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Pictures, clips and sound', extensions: MEDIA_TYPES }] };
+    const { filePaths } = await (win ? dialog.showOpenDialog(win, o) : dialog.showOpenDialog(o));
+    if (!filePaths.length) return;
+    const { added, refused } = await takeMedia(media(), join(s.dir, 'media'), join(s.dir, 'previews'), filePaths, orderOf(s.db).media);
+    const now = orderOf(s.db); // Other answers may have come in while the files were copied.
+    s.db.set('order', { ...now, media: [...now.media, ...added] });
+    changed();
+    if (refused.length) throw new Error(`These could not be used: ${refused.slice(0, 5).join(', ')}${refused.length > 5 ? ` and ${refused.length - 5} more` : ''}. Hydrogen takes up to 30 common picture, video and sound files.`);
+  },
+  singleMediaRemove: async (file) => {
+    const s = asking();
+    const o = orderOf(s.db);
+    if (!o.media.some((m) => m.file === file)) return;
+    for (const f of [join(s.dir, 'media', file), join(s.dir, 'previews', `${file}.jpg`)]) rmSync(f, { force: true });
+    s.db.set('order', { ...o, media: o.media.filter((m) => m.file !== file) });
+    changed();
+  },
+  singleStart: async () => {
+    const s = asking();
+    const o = orderOf(s.db);
+    const why = unready(o) ?? missingFor(o);
+    if (why) throw new Error(why);
+    await setUpHermes(s);
+    s.db.updateSettings({ onboarded: true });
+    login();
+    s.engine.wake();
+    changed();
+  },
+  singleRetry: async (id) => owner(id).engine.retry(id),
+  singleRemove: async (id) => {
+    const s = slots.find((x) => x.id === id && x.single);
+    if (!s) return;
+    registry.removeSingle(id);
+    s.engine.pause(true);
+    slots = slots.filter((x) => x !== s);
+    login();
+    changed();
+    // The programs at work need a moment to let go of the files. What is still held then is deleted at the next start.
+    void Promise.allSettled([s.engine.settled(), s.hermesSetup]).then(() => { s.db.close(); clearLeftovers(); }).catch(() => {});
+  },
+  download: async (id) => {
+    const s = owner(id);
+    const v = s.db.video(id);
+    if (!v || !['awaiting_approval', 'finished'].includes(v.status)) throw new Error('This video is not finished yet.');
+    const o: Electron.SaveDialogOptions = { title: 'Save the video', defaultPath: join(app.getPath('downloads'), fileName(v.title)), filters: [{ name: 'Video', extensions: ['mp4'] }] };
+    const { filePath } = await (win ? dialog.showSaveDialog(win, o) : dialog.showSaveDialog(o));
+    if (!filePath) return null;
+    await saveCopy(join(v.dir, 'final.mp4'), filePath);
+    // Saving it is the owner's yes. Nobody has to be asked about it any more.
+    if (s.single && s.db.video(id)?.status === 'awaiting_approval') s.engine.approve(id);
+    s.db.markNoticesRead(s.db.notices().filter((n) => n.action?.type === 'review' && n.action.videoId === id).map((n) => n.id));
+    changed();
+    return filePath;
   },
 
   library: async (fresh) => {
@@ -673,6 +774,13 @@ ipcMain.handle('api', async (e, name: keyof Api, args: unknown[]) => {
 /** Serves a video's own files to the player, with seeking. */
 function serveMedia(req: Request): Response {
   const u = new URL(req.url);
+  // The small pictures of an owner's files, by the id of the single video's tab.
+  const tab = slots.find((s) => s.single && s.id === u.hostname);
+  if (tab) {
+    const m = orderOf(tab.db).media.find((x) => x.file === u.pathname.slice(1));
+    const small = m && join(tab.dir, 'previews', `${m.file}.jpg`);
+    return small && existsSync(small) ? new Response(readFileSync(small), { headers: { 'content-type': 'image/jpeg' } }) : new Response(null, { status: 404 });
+  }
   const v = owner(u.hostname).db.video(u.hostname);
   const name = u.pathname.slice(1);
   const file = v && ['final.mp4', 'thumbnail.png', 'sheet.jpg'].includes(name) ? join(v.dir, name) : null;
@@ -697,6 +805,7 @@ app.on('before-quit', () => { quitting = true; for (const s of slots) s.engine.s
 
 void app.whenReady().then(async () => {
   app.setAppUserModelId('com.crossbowcraft13.hydrogen');
+  clearLeftovers();
   slots = registry.ids().map(openSlot);
   tellAboutUpdate();
   protocol.handle('media', serveMedia);

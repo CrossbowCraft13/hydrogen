@@ -12,13 +12,15 @@ const STEPS: { id: StepId; name: string; who: VideoStep['who']; weight: number }
   { id: 'inspection', name: 'Inspection', who: 'hermes', weight: 4 }, { id: 'title', name: 'Title', who: 'hermes', weight: 5 },
   { id: 'approval', name: 'Approval', who: 'you', weight: 0 }, { id: 'upload', name: 'Upload', who: 'hydrogen', weight: 10 },
 ];
+/** What the engine says while a single video is planned, before the video itself exists. */
+const PLANS_ORDER = /planning your video/;
 const MAKING: StepId[] = ['scenes', 'animation', 'sound', 'edit'];
 const indexOf = (id: StepId) => STEPS.findIndex((s) => s.id === id);
 /** Which step the video is at, by its saved state. The four steps of making count as one here. */
 function reachedBy(v: Video): number {
   if (v.status === 'describing') return indexOf('title');
   if (v.status === 'awaiting_approval') return indexOf('approval');
-  if (v.status === 'publishing') return indexOf('upload');
+  if (v.status === 'publishing' || v.status === 'finished') return indexOf('upload');
   return v.making?.step === 'revise' ? indexOf('revision') : v.making?.step === 'inspect' ? indexOf('inspection') : indexOf('scenes');
 }
 
@@ -184,7 +186,7 @@ export class ProgressMeter {
 
   read(e: EngineStatus, mode: Mode): VideoProgress | null {
     this.follow(e);
-    const v = this.db.videos('planned', 'producing', 'describing', 'publishing')[0] ?? this.db.videos('awaiting_approval')[0] ?? null;
+    const v = this.db.videos('planned', 'producing', 'describing', 'publishing')[0] ?? this.db.videos('awaiting_approval', 'finished')[0] ?? null;
     // The upload ends with the video out of sight, so its clock is stopped with one more look.
     if (this.seen && this.seen !== v?.id) { const past = this.db.video(this.seen); if (past) this.eta.follow(past, this.spent.get(past.id) ?? 0); }
     this.seen = v?.id ?? null;
@@ -202,9 +204,10 @@ export class ProgressMeter {
     const spent = this.clock(v, working);
     if (v) this.eta.follow(v, spent);
 
-    const steps = STEPS.filter((s) => (v && !v.making?.team && v.making?.step !== 'plan' ? s.id !== 'revision' && s.id !== 'inspection' : true) && (s.id !== 'approval' || mode === 'manual' || v?.status === 'awaiting_approval')).map((s): VideoStep => {
+    const single = Boolean(v?.order) || PLANS_ORDER.test(e.text);
+    const steps = STEPS.filter((s) => (v && !v.making?.team && v.making?.step !== 'plan' ? s.id !== 'revision' && s.id !== 'inspection' : true) && (s.id !== 'approval' || mode === 'manual' || v?.status === 'awaiting_approval') && !(single && s.id === 'upload')).map((s): VideoStep => {
       const place = STEPS.indexOf(s);
-      const base = { id: s.id, name: s.name, who: s.who, log: made?.log.get(s.id)?.slice(-8).reverse() ?? lines.filter((l) => stepLines(s.id, l)).slice(-8).reverse() };
+      const base = { id: s.id, name: single && s.id === 'approval' ? 'Your review' : s.name, who: s.who, log: made?.log.get(s.id)?.slice(-8).reverse() ?? lines.filter((l) => stepLines(s.id, l)).slice(-8).reverse() };
       const making = MAKING.includes(s.id);
       if (making && made && reached === 1) {
         const p = made.parts[s.id];
@@ -219,14 +222,14 @@ export class ProgressMeter {
     const weight = (s: VideoStep) => STEPS.find((x) => x.id === s.id)!.weight;
     const share = steps.reduce((n, s) => n + weight(s) * s.percent, 0) / steps.reduce((n, s) => n + weight(s), 0);
     return {
-      videoId: v?.id ?? null, title: v?.title ?? 'Choosing an idea', crew: v ? crewOf(v, lines) : [], steps, estimate: steps.some((s) => s.estimate) || reached < indexOf('upload'),
-      percent: Math.min(99, Math.round(share)), left: v && v.status !== 'awaiting_approval' ? this.eta.left(v, spent) : null,
+      videoId: v?.id ?? null, title: v?.title ?? (single ? 'Your video' : 'Choosing an idea'), crew: v ? crewOf(v, lines) : [], steps, estimate: steps.some((s) => s.estimate) || reached < indexOf('upload'),
+      percent: v?.status === 'finished' ? 100 : Math.min(99, Math.round(share)), left: v && !['awaiting_approval', 'finished'].includes(v.status) ? this.eta.left(v, spent) : null,
       spent: v ? spent : null, running: Boolean(v) && working, known: this.eta.known(), tools: usedIn(lines),
     };
   }
 
   private current(id: StepId, e: EngineStatus): Part {
-    if (id === 'idea') return { percent: e.phase === 'planning' ? this.timed(60_000) : 0, estimate: true, detail: 'Hermes is comparing ideas' };
+    if (id === 'idea') return { percent: e.phase === 'planning' ? this.timed(60_000) : 0, estimate: true, detail: PLANS_ORDER.test(e.text) ? 'Hermes is planning what you ordered' : 'Hermes is comparing ideas' };
     if (id === 'revision') return { percent: e.phase === 'producing' ? this.timed(20 * 60_000) : 0, estimate: true, detail: 'Claude is improving its own work, once' };
     if (id === 'inspection') return { percent: e.phase === 'producing' ? this.timed(90_000) : 0, estimate: true, detail: /fixing/.test(e.text) ? 'Claude is fixing what Hermes found' : 'Hermes is looking at the result' };
     if (id === 'title') return { percent: e.phase === 'describing' ? this.timed(75_000) : 0, estimate: true, detail: 'Hermes is watching and writing' };

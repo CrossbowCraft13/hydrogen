@@ -10,7 +10,6 @@ const DOING: Partial<Record<ChannelTab['phase'], string>> = { planning: 'plannin
 
 /** Every channel, side by side. They all keep working; the one in color is the one on screen. */
 export function ChannelTabs({ channels, at }: { channels: ChannelTab[]; at: string }) {
-  const a = useAction();
   // The click answers at once, before the app has sent the other channel's data.
   const [chosen, setChosen] = useState(at);
   const row = useRef<HTMLDivElement>(null);
@@ -22,12 +21,31 @@ export function ChannelTabs({ channels, at }: { channels: ChannelTab[]; at: stri
         {channels.map((c) => (
           <button key={c.id} type="button" role="tab" aria-selected={c.id === chosen} className="channel-tab" title={`${c.title}${DOING[c.phase] ? `, ${DOING[c.phase]}` : ''}`}
             onClick={() => { if (c.id !== chosen) { setChosen(c.id); void h.channelSelect(c.id); } }}>
-            <span className={`channel-face ${BUSY.has(c.phase) ? 'busy' : ''}`}>{c.avatar ? <img src={c.avatar} alt="" /> : <Mark size={26} moving={BUSY.has(c.phase)} />}{c.attention && c.id !== chosen && <i className="badge" />}</span>
+            <span className={`channel-face ${BUSY.has(c.phase) ? 'busy' : ''}`}>{c.single ? <span className="single-face"><Icon name="film" /></span> : c.avatar ? <img src={c.avatar} alt="" /> : <Mark size={26} moving={BUSY.has(c.phase)} />}{c.attention && c.id !== chosen && <i className="badge" />}</span>
             <span className="channel-name">{c.title}</span>{c.percent !== null && <span className="channel-percent">{c.percent}%</span>}
           </button>
         ))}
       </div>
-      <button type="button" className="icon-button add" aria-label="Add a channel" title={a.error || 'Add a channel'} disabled={a.busy} onClick={() => a.run(h.channelAdd)}><Icon name="plus" /></button>
+      <AddButton />
+    </div>
+  );
+}
+
+/** A further channel, or one video that needs no channel at all. */
+function AddButton() {
+  const { open, setOpen, box } = usePopover();
+  const a = useAction();
+  const add = async (what: () => Promise<void>) => { if (await a.run(what)) setOpen(false); };
+  return (
+    <div className="pop-anchor" ref={box}>
+      <button type="button" className="icon-button add" aria-label="Add" title="Add a channel or a single video" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="plus" /></button>
+      {open && (
+        <div className="popover add-box" role="region" aria-label="Add">
+          <button type="button" disabled={a.busy} onClick={() => add(h.singleAdd)}><Icon name="film" /><span><b>Make a single video</b><small>Say what you want, download the result. No channel needed.</small></span></button>
+          <button type="button" disabled={a.busy} onClick={() => add(h.channelAdd)}><Icon name="grid" /><span><b>Connect a channel</b><small>Hydrogen runs it next to the others.</small></span></button>
+          <Problem text={a.error} />
+        </div>
+      )}
     </div>
   );
 }
