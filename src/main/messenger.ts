@@ -277,8 +277,13 @@ export class Messenger {
     this.state = { platform: null, phase: 'off', code: null, to: null, link: null, message: '' };
     this.d.changed();
     await gone;
-    // What stays behind when a file is still in use holds no token, and the next connection uses it again.
-    await rm(this.d.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).catch(() => {});
+    // What Hermes started itself can outlive it for a while, and holds its files or writes new ones. A new connection uses the folder again.
+    for (const end = Date.now() + 60_000; ;) {
+      await rm(this.d.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).catch(() => {});
+      await new Promise((r) => setTimeout(r, 500));
+      // What stays behind after that holds no token.
+      if (this.d.load() || !existsSync(this.d.home) || Date.now() > end) return;
+    }
   }
 }
 

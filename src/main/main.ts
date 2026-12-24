@@ -790,7 +790,7 @@ const api: Api = {
   messagingConnect: (platform, token, extra) => messenger.connect(platform, String(token), String(extra)),
   messagingHelp: async (platform) => { if (platform in CHAT_HELP) openExternal(CHAT_HELP[platform]); },
   messagingTest: async () => { await messenger.send(`This is a test from Hydrogen. ${CHAT_NAMES[messenger.status().platform ?? 'telegram']} works.`); },
-  messagingDisconnect: async () => { await messenger.disconnect(); chat.forget(); },
+  messagingDisconnect: async () => { const gone = messenger.disconnect(); chat.forget(); await gone; }, // The folder can take a minute, and a new conversation may have begun by then.
 
   powerAllowWake: () => power.allowWake(),
   stayAwake: async () => power.stayAwake(),
