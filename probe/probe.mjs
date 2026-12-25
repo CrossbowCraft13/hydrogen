@@ -19,14 +19,14 @@ const dir = join(home, 'videos', 'v1'); mkdirSync(dir, { recursive: true });
 cpSync('probe/v.mp4', join(dir, 'final.mp4'));
 const db = new DatabaseSync(join(home, 'hydrogen.db'));
 db.exec('CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);CREATE TABLE videos (id TEXT PRIMARY KEY, status TEXT NOT NULL, created_at INTEGER NOT NULL, data TEXT NOT NULL);');
-db.prepare('INSERT INTO kv VALUES (?,?)').run('settings', JSON.stringify({ onboarded: true, about: 'The deep sea and its animals', powerControl: true, wizardStep: 9 }));
+db.prepare('INSERT INTO kv VALUES (?,?)').run('settings', JSON.stringify({ onboarded: true, about: 'The deep sea and its animals', powerControl: true, wizardStep: 9, skin: process.env.SKIN ?? 'aurora', glass: true, liveBackground: true }));
 const now = Date.now();
 db.prepare('INSERT INTO videos VALUES (?,?,?,?)').run('v1', 'published', now, JSON.stringify({ id: 'v1', status: 'published', createdAt: now, updatedAt: now, publishedAt: now - 3600e3, publishAt: null, title: 'A squid made of glass', format: 'short', dir, youtubeId: 'x', reviewed: [], attempts: 0, error: null, brief: { title: 'x', format: 'short', hook: '', premise: '', beats: [], style: '', targetSeconds: 50, whyItShouldWork: '' }, critique: { score: 6, strengths: [], improvements: [], basis: 'frames' }, details: null, uploadUrl: null }));
 db.close();
 const app = await _electron.launch({ args: ['.'], env: { ...process.env, HYDROGEN_TEST: JSON.stringify({ home, hermesReady: true, power: true }) } });
 const page = await app.firstWindow();
 await page.waitForSelector('.showcase video', { timeout: 30000 });
-for (const [w, h] of [[1613, 915], [1024, 768]]) {
+for (const [w, h] of [[1613, 915], [1024, 768], [1280, 1000]]) {
   await app.evaluate(({ BrowserWindow }, [w, h]) => { const x = BrowserWindow.getAllWindows()[0]; x.setBounds({ x: 0, y: 0, width: w, height: h }); x.focus(); }, [w, h]);
   await page.waitForTimeout(6000);
   console.log(await page.evaluate(() => { const v = document.querySelector('.showcase video'), b = v.getBoundingClientRect(); return `${innerWidth}x${innerHeight} dpr ${devicePixelRatio} share ${(b.width * b.height / innerWidth / innerHeight).toFixed(3)} playing ${!v.paused} ${v.currentTime} ${document.visibilityState}`; }));
