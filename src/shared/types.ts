@@ -26,6 +26,8 @@ export interface Settings {
   videoMinutes: number | null;
   shortSeconds: number | null;
   madeForKids: boolean;
+  /** Claude may use short pieces of real footage that is free to reuse. */
+  footage: boolean;
   /** Hide comments that do not belong under the videos. */
   moderateComments: boolean;
   commentRules: CommentRules;
@@ -95,6 +97,7 @@ export const DEFAULT_SETTINGS: Settings = {
   videoMinutes: null,
   shortSeconds: null,
   madeForKids: false,
+  footage: true,
   moderateComments: true,
   commentRules: 'abuse',
   model: 'opus',
@@ -373,7 +376,7 @@ export interface VideoProgress { /** Who is on it, the supervisor first. Empty w
 export interface ChannelTab { id: string; /** One video without a channel. */ single: boolean; title: string; avatar: string; onboarded: boolean; phase: EngineStatus['phase']; attention: boolean; percent: number | null }
 
 /** Something Hydrogen talks to. Craft apps use their own id. */
-export type NodeId = 'hydrogen' | 'claude' | 'hermes' | 'youtube' | 'analytics' | 'github' | 'files' | 'blender' | 'ffmpeg' | (string & {});
+export type NodeId = 'hydrogen' | 'claude' | 'hermes' | 'youtube' | 'analytics' | 'github' | 'files' | 'blender' | 'ytdlp' | 'ffmpeg' | (string & {});
 export interface LiveCall { id: number; at: number; from: NodeId; to: NodeId; text: string; channelId: string | null; ms: number | null; ok: boolean | null }
 export interface Live {
   startedAt: number;

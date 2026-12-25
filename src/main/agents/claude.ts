@@ -222,6 +222,8 @@ export function describeTool(name: string, input: Record<string, any>): string |
     case 'mcp__hydrogen__blender': return `Running ${file} in Blender`;
     case 'mcp__hydrogen__narrate': return 'Recording narration';
     case 'mcp__hydrogen__ffmpeg': return 'Editing picture and sound';
+    case 'mcp__hydrogen__find_footage': return 'Looking for footage with yt-dlp';
+    case 'mcp__hydrogen__fetch_footage': return 'Downloading footage with yt-dlp';
     case 'mcp__hydrogen__look': return `Looking at ${file}`;
     case 'mcp__hydrogen__check_final': return 'Checking the finished video';
   }

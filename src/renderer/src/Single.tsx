@@ -20,7 +20,7 @@ const LENGTHS: Record<Order['format'], { value: number | null; label: string }[]
   short: [{ value: null, label: 'Automatic' }, { value: 15, label: '15 s' }, { value: 30, label: '30 s' }, { value: 60, label: '1 min' }, { value: 90, label: '90 s' }],
 };
 const PROGRAMS: Record<string, string> = {
-  blender: 'Anything with depth: 3D scenes, light, a moving camera.', effectcraft: 'Words, numbers, charts, maps, and your pictures and clips in motion.', anicraft: 'Drawn characters and cartoons.',
+  blender: 'Anything with depth: 3D scenes, light, a moving camera.', ytdlp: 'Downloads real footage: videos you linked, and short pieces that are free to reuse.', effectcraft: 'Words, numbers, charts, maps, and your pictures and clips in motion.', anicraft: 'Drawn characters and cartoons.',
   soundcraft: 'Music and the mix.', photocraft: 'The preview picture.', filmcraft: 'The editing table. The narrator\'s voice comes from it too, and stays when this is off.',
 };
 
@@ -39,7 +39,7 @@ function AboutStep({ order, next }: StepProps) {
   const [text, setText] = useState(order.about);
   const a = useAction();
   return (
-    <Frame title="What should the video be about?" lead="Say it in your own words. The more you say, the closer it gets: what happens, who it is for, the mood, what must not be missing."
+    <Frame title="What should the video be about?" lead="Say it in your own words. The more you say, the closer it gets: what happens, who it is for, the mood, what must not be missing. You can paste links to videos it should use, if you have the right to use them."
       action={<Button kind="main" busy={a.busy} disabled={text.trim().length < 10} onClick={async () => { if (await a.run(() => h.singleOrder({ about: text }))) next(); }}>Continue</Button>}>
       <textarea className="about" autoFocus rows={8} maxLength={4000} aria-label="What the video is about" placeholder="A birthday video for my sister. She loves space, so a little rocket flies past the planets and each one tells her something nice." value={text} onChange={(e) => setText(e.target.value)} />
       <Problem text={a.error} />

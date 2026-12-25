@@ -103,6 +103,7 @@ describe('the live view', () => {
     const of = (name: string, input = {}) => toolNode(describeTool(name, input)!);
     expect(of('mcp__hydrogen__blender', { script: 'a.py' })).toBe('blender');
     expect(of('mcp__hydrogen__narrate')).toBe('filmcraft');
+    for (const t of ['find', 'fetch']) expect(of(`mcp__hydrogen__${t}_footage`)).toBe('ytdlp');
     expect(of('mcp__hydrogen__ffmpeg')).toBe('ffmpeg');
     expect(of('mcp__hydrogen__check_final')).toBe('ffmpeg');
     expect(of('Write', { file_path: '/x/a.py' })).toBe('files');

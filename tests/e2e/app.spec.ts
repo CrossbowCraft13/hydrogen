@@ -704,6 +704,7 @@ test('one video for someone without a channel', async () => {
     await page.getByRole('switch', { name: 'EffectCraft' }).click();
     await expect(page.getByRole('alert')).toBeHidden();
     await page.getByRole('switch', { name: 'PhotoCraft' }).click();
+    await expect(page.getByRole('switch', { name: 'yt-dlp' })).toBeChecked();
     await shot('single-programs');
     await next();
     await expect(page.getByText('AniCraft, PhotoCraft')).toBeVisible();

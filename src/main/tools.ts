@@ -13,6 +13,7 @@ export interface CraftApp { id: string; name: string; install: boolean; version:
 const WIN = process.platform === 'win32';
 const EXE = WIN ? '.exe' : '';
 const BLENDER_SITE = 'https://download.blender.org/release/';
+const YTDLP_SITE = 'https://github.com/yt-dlp/yt-dlp/releases';
 
 type Progress = (detail: string, fraction?: number) => void;
 
@@ -75,6 +76,10 @@ export class Tools {
     return [process.env.HYDROGEN_BLENDER, ...installed, ...steam, ...own, ...onPath(`blender${EXE}`)];
   });
 
+  /** Hydrogen's own copy first: it stays up to date, and an old yt-dlp soon stops working. */
+  ytdlp = () => this.find('ytdlp', () => [process.env.HYDROGEN_YTDLP, ...this.ownYtdlp().map((v) => join(this.dir, 'ytdlp', v, `yt-dlp${EXE}`)), ...onPath(`yt-dlp${EXE}`)]);
+  private ownYtdlp() { return list(join(this.dir, 'ytdlp')).filter((d) => /^[\d.]+$/.test(d)).sort(newer).reverse(); }
+
   craftCli = (id: string) => this.find(id, () => {
     const app = this.craft.find((c) => c.id === id)!;
     const file = `${id}-cli${EXE}`;
@@ -103,6 +108,7 @@ export class Tools {
   statuses(): ToolStatus[] {
     const found: [string, string, string | null][] = [
       ['blender', 'Blender', this.blender()],
+      ['ytdlp', 'yt-dlp', this.ytdlp()],
       ...this.craft.filter((c) => c.install).map((c) => [c.id, c.name, this.craftCli(c.id)] as [string, string, string | null]),
     ];
     return found.map(([id, name, path]) => {
@@ -158,10 +164,11 @@ export class Tools {
     rmSync(join(this.dir, 'install-hermes.ps1'), { force: true });
   }
 
-  /** Installs Blender and the craft apps that are missing, except the ones named. Downloads run side by side. */
+  /** Installs Blender, yt-dlp and the craft apps that are missing, except the ones named. Downloads run side by side. */
   async installStudio(except: string[] = []): Promise<{ failed: string[] }> {
     const jobs: Promise<void>[] = [];
     if (!this.blender() && !except.includes('blender')) jobs.push(this.track('blender', 'Blender', (p) => this.installBlender(p)));
+    if (!this.ytdlp() && !except.includes('ytdlp')) jobs.push(this.track('ytdlp', 'yt-dlp', (p) => this.installYtdlp(p)));
     for (const c of this.craft) if (c.install && !this.craftCli(c.id) && !except.includes(c.id)) jobs.push(this.track(c.id, c.name, (p) => this.installCraft(c, p)));
     const results = await Promise.allSettled(jobs);
     if (this.craftCli('filmcraft')) await this.installVoices().catch(() => {}); // The built-in voice still works without them.
@@ -205,6 +212,34 @@ export class Tools {
       return;
     }
     throw new Error('No Blender release for Windows was found.');
+  }
+
+  /** The newest official release, checked against the checksums published with it. Does nothing when it is here already. */
+  private async installYtdlp(p: Progress = () => {}) {
+    p('Finding the latest version');
+    const latest = await fetch(`${YTDLP_SITE}/latest`);
+    const version = /\/tag\/(\d[\d.]*)$/.exec(latest.url)?.[1];
+    if (!latest.ok || !version) throw new Error('The newest yt-dlp could not be found.');
+    if (this.ownYtdlp().includes(version)) return;
+    const name = 'yt-dlp_win.zip';
+    const sums = await fetch(`${YTDLP_SITE}/download/${version}/SHA2-256SUMS`);
+    const sha = sums.ok ? (await sums.text()).split(/\r?\n/).find((l) => l.trim().endsWith(` ${name}`))?.trim().split(/\s+/)[0] : null;
+    if (!sha) throw new Error('yt-dlp did not publish a checksum for this version.');
+    mkdirSync(join(this.dir, 'ytdlp'), { recursive: true });
+    await this.unpack(`${YTDLP_SITE}/download/${version}/${name}`, sha, join(this.dir, 'ytdlp', version), 'yt-dlp.exe', p);
+    this.cache.delete('ytdlp');
+    // The one before stays, because a download may still be running in it.
+    for (const old of this.ownYtdlp().slice(2)) rmSync(join(this.dir, 'ytdlp', old), { recursive: true, force: true });
+  }
+
+  /**
+   * Video sites change all the time, so yt-dlp has to be a recent one. Installs it for those who had Hydrogen before it was a part of it.
+   * Never in the way: without it, videos are made without footage.
+   */
+  async freshYtdlp() {
+    if (!WIN || process.env.HYDROGEN_YTDLP || this.status.get('ytdlp')?.state === 'installing') return;
+    if (this.ytdlp()) await this.installYtdlp().catch(() => {});
+    else await this.track('ytdlp', 'yt-dlp', (p) => this.installYtdlp(p)).catch(() => {});
   }
 
   /** Downloads, verifies, and only then puts the program in place. */

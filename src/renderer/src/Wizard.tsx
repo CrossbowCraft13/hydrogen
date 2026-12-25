@@ -276,7 +276,7 @@ function Ready({ s }: StepProps) {
     await h.finish();
   });
   return (
-    <Frame title={missing.length ? 'Last step: the studio' : 'Everything is ready'} lead={missing.length ? 'Claude makes your videos with Blender and the ArtCraft apps. Hydrogen downloads what is missing, about 1 GB, from their official sites.' : 'Claude and Hermes start on your first video now. It can take a few hours, and you can close the window.'}
+    <Frame title={missing.length ? 'Last step: the studio' : 'Everything is ready'} lead={missing.length ? 'Claude makes your videos with Blender and the ArtCraft apps, and finds real footage with yt-dlp. Hydrogen downloads what is missing, about 1 GB, from their official sites.' : 'Claude and Hermes start on your first video now. It can take a few hours, and you can close the window.'}
       action={<div className="stack"><Button kind="main" busy={a.busy} onClick={begin}>{a.busy ? 'Getting ready' : missing.length ? 'Install and start' : 'Start Hydrogen'}</Button>
         {failed.length > 0 && essential && !a.busy && <button type="button" className="link" onClick={() => a.run(h.finish)}>Start without the rest</button>}</div>}>
       <ToolList tools={s.tools} />

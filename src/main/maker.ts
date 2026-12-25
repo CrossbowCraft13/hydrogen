@@ -10,15 +10,16 @@ import * as P from './agents/prompts';
 import type { Db } from './db';
 import type { Route, Router } from './providers/router';
 import { checkVideo, type Measures, type MediaTools } from './studio/media';
+import { linksOf } from './studio/footage';
 import { checkPiece, fileOf, folderOf, type Plan } from './studio/pieces';
 
-export interface Studio { blender: string | null; filmcraft: string | null; media: MediaTools; encoders: string[]; gpu: boolean; craft: (dir: string) => CraftServer[] }
+export interface Studio { blender: string | null; filmcraft: string | null; /** Missing or null means that there is no real footage. */ ytdlp?: string | null; media: MediaTools; encoders: string[]; gpu: boolean; craft: (dir: string) => CraftServer[] }
 
-/** What may work on this video. The owner can leave programs out of a single video, and then nobody gets them. */
-export function allowed(studio: Studio, { order }: Pick<Video, 'order'>): Studio {
-  if (!order) return studio;
+/** What may work on this video. The owner can leave programs out of a single video, and then nobody gets them. A channel has a switch for footage. */
+export function allowed(studio: Studio, { order }: Pick<Video, 'order'>, { footage }: Pick<Settings, 'footage'>): Studio {
+  if (!order) return footage ? studio : { ...studio, ytdlp: null };
   return {
-    ...studio, blender: order.without.includes('blender') ? null : studio.blender,
+    ...studio, blender: order.without.includes('blender') ? null : studio.blender, ytdlp: order.without.includes('ytdlp') ? null : studio.ytdlp,
     // Left out, FilmCraft does not edit. It is still the voice, unless nobody is to speak.
     filmcraft: order.narration ? studio.filmcraft : null,
     craft: (dir) => studio.craft(dir).filter((c) => !order.without.includes(c.id)),
@@ -61,7 +62,7 @@ const isOpen = (p: Piece) => p.state === 'waiting' || p.state === 'working';
 const ORDER: Piece['role'][] = ['voice', 'model', 'scene', 'sound', 'thumbnail'];
 const sooner = (a: Piece, b: Piece) => ORDER.indexOf(a.role) - ORDER.indexOf(b.role) || b.seconds - a.seconds;
 /** Names of folders that Hydrogen itself uses. */
-const TAKEN = ['voice', 'sound', 'thumbnail', 'before'];
+const TAKEN = ['voice', 'sound', 'thumbnail', 'before', 'footage'];
 
 const SUPERVISOR = 'Supervisor';
 const REVIEW = 'review.json';
@@ -82,7 +83,7 @@ export class Maker {
 
   async make(v: Video, signal: AbortSignal): Promise<void> {
     const { db } = this.d;
-    const studio = allowed(await this.d.studio(), v);
+    const studio = allowed(await this.d.studio(), v, this.d.db.settings());
     v.making ??= { step: 'assemble', pieces: [], inspection: null, begun: Boolean(v.sessionId) }; // Begun before there were teams.
     const m = v.making;
     m.pieces ??= (m.scenes ?? []).map((s) => ({ ...s, role: 'scene', needs: [] })); // Begun when there were only scenes.
@@ -138,7 +139,7 @@ export class Maker {
   private input(v: Video, studio: Studio): P.ProduceInput {
     const s: Settings = this.d.db.settings();
     const craft = studio.craft(v.dir).map((c) => nameOf(c.id));
-    return { video: v, settings: s, lessons: this.d.db.lessons(), craft, sees: this.route().sees, blender: Boolean(studio.blender), ...this.d.background(v) };
+    return { video: v, settings: s, lessons: this.d.db.lessons(), craft, sees: this.route().sees, blender: Boolean(studio.blender), footage: studio.ytdlp ? { links: linksOf(v) } : null, ...this.d.background(v) };
   }
 
   /** Everything the supervisor knows, for a new conversation in the middle of the work. */
@@ -151,7 +152,7 @@ export class Maker {
     const { v, holder, piece } = w;
     const { db } = this.d;
     const via = this.route();
-    const studio = allowed(await this.d.studio(), v);
+    const studio = allowed(await this.d.studio(), v, this.d.db.settings());
     if ((holder.via ?? 'claude') !== via.id) holder.sessionId = null;
     holder.via = via.id;
     const crew = v.making!.pieces.length > 0;
@@ -160,6 +161,7 @@ export class Maker {
     const run = (text: string) => this.d.claude.produce({
       job: {
         dir: v.dir, format: v.format, targetSeconds: v.brief.targetSeconds, blender: studio.blender, filmcraft: studio.filmcraft, media: studio.media, encoders: studio.encoders, gpu: studio.gpu, sees: via.sees, renders: this.d.renders,
+        ...(studio.ytdlp ? { footage: { ytdlp: studio.ytdlp, links: linksOf(v) } } : {}),
         ...(piece ? { part: piece.id, role: piece.role } : {}),
         threads: threadsFor(this.d.cores, crew ? this.d.renders : 1), cores: this.d.cores, gear: this.d.gear,
       },

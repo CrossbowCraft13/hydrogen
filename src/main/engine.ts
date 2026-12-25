@@ -14,6 +14,7 @@ import type { Db } from './db';
 import { offers, type KeptLibrary } from './keep';
 import { Maker, measuresOf, type Studio } from './maker';
 import type { Route, Router } from './providers/router';
+import { withCredits } from './studio/footage';
 import { contactSheet, tile } from './studio/media';
 import { channelIn, ReconnectError, YouTubeError, type TrendItem, type YouTube } from './youtube';
 
@@ -381,6 +382,9 @@ export class Engine {
 
   // Planning
 
+  /** Real footage can be downloaded here. */
+  private async films() { return Boolean((await this.d.studio()).ytdlp); }
+
   private async plan() {
     const { db } = this.d;
     await this.ready();
@@ -394,7 +398,7 @@ export class Engine {
     for (let i = 0; i < 3; i++) {
       const nudges = await this.studied(db.nudges());
       const brief: Brief = await this.ask(P.planPrompt({
-        settings: s, strategy: db.strategy(), lessons: db.lessons(), trends, now: this.now(), rejected, nudges, references, look: db.get<string>('look'), kept: this.d.kept.list(),
+        settings: s, strategy: db.strategy(), lessons: db.lessons(), trends, now: this.now(), rejected, nudges, references, footage: s.footage && await this.films(), look: db.get<string>('look'), kept: this.d.kept.list(),
         videos: this.withMetrics(db.videos('published', 'scheduled')),
       }), P.BriefSchema);
       if (s.format === 'video' || s.format === 'short') brief.format = s.format;
@@ -431,7 +435,7 @@ export class Engine {
     this.set('planning', 'Hermes is planning your video');
     const s = db.settings();
     this.d.hermes.writeSoul(P.orderSoul(s));
-    const brief: Brief = await this.ask(P.orderPrompt(order, s), P.BriefSchema);
+    const brief: Brief = await this.ask(P.orderPrompt(order, s, !order.without.includes('ytdlp') && await this.films()), P.BriefSchema);
     brief.format = order.format;
     brief.targetSeconds = P.orderSeconds(order, brief);
     db.addActivity('hermes', `Planned "${brief.title}"`, this.begin(brief, { order }).id);
@@ -564,6 +568,7 @@ export class Engine {
     const notesFile = join(v.dir, 'notes.md');
     const notes = existsSync(notesFile) ? readFileSync(notesFile, 'utf8').slice(0, 4000) : '';
     v.details = await this.ask(P.detailsPrompt(v, db.lessons(), s, notes, frames || 'Nobody could look at it. Go by the notes, and only name what they say.', this.referencesOf(v)), P.DetailsSchema);
+    v.details.description = withCredits(v.details.description, v.dir);
     v.title = v.details.title;
     db.addActivity('hermes', `Titled it "${v.title}"`, v.id);
     if (this.d.single) {
@@ -627,7 +632,7 @@ export class Engine {
       if (!v.uploadUrl) { v.publishAt = this.nextSlot(); db.saveVideo(v); }
       try {
         v.youtubeId = await youtube.upload({
-          file: join(v.dir, 'final.mp4'), details: v.details!, madeForKids: s.madeForKids, language: s.language, publishAt: v.publishAt, uploadUrl: v.uploadUrl, signal: this.abort!.signal,
+          file: join(v.dir, 'final.mp4'), details: { ...v.details!, description: withCredits(v.details!.description, v.dir) }, madeForKids: s.madeForKids, language: s.language, publishAt: v.publishAt, uploadUrl: v.uploadUrl, signal: this.abort!.signal,
           onUploadUrl: (u) => { v.uploadUrl = u; db.saveVideo(v); },
           onProgress: (f) => this.set('publishing', `Uploading to YouTube, ${Math.round(f * 100)}%`),
         });
