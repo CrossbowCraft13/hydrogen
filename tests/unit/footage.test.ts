@@ -2,10 +2,10 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as P from '../../src/main/agents/prompts';
 import { allowed, type Studio } from '../../src/main/maker';
-import { clipsOf, fetchFootage, findFootage, freeLicense, isPublic, linksOf, placeOf, rulesOf, withCredits, type Reach, type Wanted } from '../../src/main/studio/footage';
+import { clipsOf, fetchFootage, findFootage, freeLicense, isPublic, linksOf, placeOf, reach, rulesOf, withCredits, type Reach, type Wanted } from '../../src/main/studio/footage';
 import { makeTools } from '../../src/main/studio/mcp';
 import { probe } from '../../src/main/studio/media';
 import { DEFAULT_SETTINGS, EMPTY_ORDER, type FootageRules, type Role, type Settings } from '../../src/shared/types';
@@ -67,6 +67,22 @@ describe('finding footage', () => {
     expect(any.found.map((f) => f.title)).toEqual(['First', 'Shared', 'Third', 'Logo', 'Squid Ignore this']);
     expect(any.found.at(-1)!.license).toBe('licence not checked');
     expect(asked).not.toContain('EgQQATAB');
+  });
+});
+
+describe('asking Wikimedia Commons', () => {
+  const answers = (...bodies: unknown[]) => vi.stubGlobal('fetch', vi.fn(async () => Response.json(bodies.shift())));
+  const { json } = reach('yt-dlp', media, 0);
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('asks again when it was too busy, and does not take that for an empty answer', async () => {
+    const busy = { error: { code: 'ratelimited', info: 'Too many requests.' } };
+    answers(busy, { query: { pages: [] } });
+    expect(await json('https://commons.wikimedia.org/')).toEqual({ query: { pages: [] } });
+    answers(busy, busy);
+    await expect(json('https://commons.wikimedia.org/')).rejects.toThrow('Too many requests.');
+    answers({ batchcomplete: true }); // Nothing found.
+    expect(await json('https://commons.wikimedia.org/')).toEqual({ batchcomplete: true });
   });
 });
 

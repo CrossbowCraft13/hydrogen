@@ -46,6 +46,7 @@ describe.skipIf(process.platform !== 'win32')('a clean Windows computer', () => 
     // YouTube often turns away machines in data centers, so its answer is only for the log.
     const { found, problems } = await findFootage(net, 'jellyfish', rules);
     console.log(found, problems);
+    expect(problems.filter((p) => p.startsWith('Wikimedia'))).toEqual([]); // Its own words, when it could not be searched.
     const commons = found.filter((f) => f.url.startsWith('https://commons.wikimedia.org/'));
     expect(commons.length).toBeGreaterThan(0);
     const dir = mkdtempSync(join(realpathSync.native(tmpdir()), 'hydrogen-footage-'));
