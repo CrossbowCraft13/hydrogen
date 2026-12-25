@@ -1,17 +1,10 @@
-import { useEffect, useState } from 'react';
-import type { Metrics, Snapshot, UpdateStatus, Video, VideoProgress } from '../../shared/types';
+import { useState } from 'react';
+import type { Metrics, Video, VideoProgress } from '../../shared/types';
 import { pointText } from '../../shared/types';
-import { AiSettings } from './Ai';
 import { h, useAction } from './bridge';
-import { CommentRows } from './Comments';
 import { ago, count, money, when } from './format';
-import { ConnectYouTube, GoogleKey } from './GoogleKey';
-import { LANGUAGES } from './options';
-import { MessageKinds, MessagesSetup, messagesOn } from './Messages';
-import { Rhythm } from './Rhythm';
 import { Overall, Steps } from './Steps';
-import { ThemePicker, ThemeRows } from './Themes';
-import { Button, Choices, Problem, Row, Sheet, Switch } from './ui';
+import { Button, Problem, Sheet } from './ui';
 
 export function VideoSheet({ video: v, progress, onClose }: { video: Video & { metrics: Metrics | null }; progress: VideoProgress | null; onClose: () => void }) {
   const a = useAction();
@@ -70,95 +63,4 @@ export function VideoSheet({ video: v, progress, onClose }: { video: Video & { m
 function Rating({ c }: { c: NonNullable<Video['critique']> }) {
   const list = (title: string, points: typeof c.strengths) => points.length > 0 && <><h4>{title}</h4><ul className="lessons">{points.map((x, i) => <li key={i}>{pointText(x)}{typeof x !== 'string' && x.proof && <span className="evidence">{x.proof}</span>}</li>)}</ul></>;
   return <div className="rating"><h3>Hermes' rating: {c.score}/10</h3><p className="hint">{c.basis === 'results' ? 'From how viewers reacted.' : 'From the finished frames. Rated again when YouTube has numbers.'}</p>{list('Done well', c.strengths)}{list('Not done well', c.improvements)}</div>;
-}
-
-function updateLine(u: UpdateStatus): string {
-  switch (u.phase) {
-    case 'off': return 'This copy does not update itself.';
-    case 'checking': return 'Looking for a new version';
-    case 'downloading': return `Downloading ${u.next}, ${Math.round(u.progress * 100)}%`;
-    case 'ready': return `${u.next} is ready. It installs when nothing is being made and you are not using the app.`;
-    case 'error': return u.message;
-    default: return u.checkedAt ? `Up to date, checked ${ago(u.checkedAt)}` : 'Not checked yet';
-  }
-}
-
-export function SettingsSheet({ s, onClose }: { s: Snapshot; onClose: () => void }) {
-  const claude = useAction();
-  const wake = useAction();
-  const yt = useAction();
-  const update = useAction();
-  const remove = useAction();
-  const [sure, setSure] = useState(false);
-  const [about, setAbout] = useState(s.settings.about);
-  const set = h.settings;
-  useEffect(() => { // Saved shortly after typing stops.
-    if (about.trim().length < 10 || about === s.settings.about) return;
-    const t = setTimeout(() => void set({ about: about.trim() }), 600);
-    return () => clearTimeout(t);
-  }, [about]);
-  const lost = s.youtube.needsReconnect || !s.youtube.connected;
-  return (
-    <Sheet title="Settings" onClose={onClose}>
-      {!s.single && <><h3>{s.channels.length > 1 ? `Channel: ${s.youtube.channel?.title ?? 'not connected'}` : 'Channel'}</h3>
-      <label className="field"><span>What it is about</span><textarea rows={4} value={about} onChange={(e) => setAbout(e.target.value)} /></label>
-      <Rhythm s={s.settings} />
-      <CommentRows s={s.settings} />
-      {s.channels.filter((c) => !c.single).length > 1 && <div className="rows"><Row title="Remove this channel" note={sure ? 'It stops here and is signed out. Nothing on YouTube changes. Connect it again later and Hermes still remembers it.' : undefined}>
-        {sure ? <Button kind="danger" busy={remove.busy} onClick={async () => { if (await remove.run(() => h.channelRemove(s.channelId))) onClose(); }}>Remove</Button> : <Button kind="quiet" onClick={() => setSure(true)}>Remove</Button>}
-      </Row><Problem text={remove.error} /></div>}</>}
-      <h3>AI</h3>
-      <AiSettings s={s} claude={<>
-        <Row title="Claude plan" note={s.claude.signedIn ? `Signed in${s.claude.email ? ` as ${s.claude.email}` : ''}` : 'Signed out'}>
-          {s.claude.signedIn ? <Button kind="quiet" onClick={() => h.link('claude-usage')}>See usage</Button> : <Button kind="main" busy={claude.busy} onClick={() => claude.run(h.claudeSignIn)}>Sign in with Claude</Button>}
-        </Row>
-        <Problem text={claude.error} />
-      </>} />
-      <h3>Messages</h3>
-      <MessagesSetup s={s} />
-      {messagesOn(s) && <MessageKinds s={s} />}
-      <h3>Power</h3>
-      <div className="rows">
-        <Row title="Sleep when everything is done" note={s.power.problem ?? 'The computer wakes for the next piece of work. It never sleeps while you or another program use it. The power button at the top does the same.'}>
-          <Switch label="Sleep when everything is done" on={s.settings.powerControl} onChange={(powerControl) => set({ powerControl })} />
-        </Row>
-        {s.power.wakeBlocked && <Row title="Windows may not wake up by itself" note="Hydrogen will not put the computer to sleep until this is allowed."><Button busy={wake.busy} onClick={() => wake.run(h.powerAllowWake)}>Allow</Button></Row>}
-        <Problem text={wake.error} />
-        {s.settings.fallback && <Row title="Stay awake for the backup" note={s.settings.backupKeepsAwake ? 'At the limit, the backup works on, with simpler videos.' : 'At the limit, the computer sleeps until the first AI can go on.'}>
-          <Switch label="Stay awake for the backup" on={s.settings.backupKeepsAwake} onChange={(backupKeepsAwake) => set({ backupKeepsAwake })} />
-        </Row>}
-      </div>
-      {!s.single && <><h3>Connections</h3>
-      <div className="rows">
-        <Row title="YouTube" note={lost ? 'Not connected' : s.youtube.channel?.title}>
-          {!lost && <Button kind="quiet" busy={yt.busy} onClick={() => yt.run(h.youtubeDisconnect)}>Disconnect</Button>}
-        </Row>
-        {lost && (s.youtube.hasClient ? <ConnectYouTube /> : <GoogleKey />)}
-        <Problem text={yt.error} />
-      </div></>}
-      <h3>Studio</h3>
-      <div className="rows">
-        <Row title="Hardware acceleration" note={!s.settings.hardwareAcceleration ? 'Off. Everything runs on the processor. The app window changes after a restart.' : s.hardware ? `Rendering: ${s.hardware.renderer}. Encoding: ${s.hardware.encoderName}.` : 'Checking your graphics card'}>
-          <Switch label="Hardware acceleration" on={s.settings.hardwareAcceleration} onChange={(hardwareAcceleration) => set({ hardwareAcceleration })} />
-        </Row>
-        <Row title="Start with Windows"><Switch label="Start with Windows" on={s.settings.launchAtLogin} onChange={(launchAtLogin) => set({ launchAtLogin })} /></Row>
-        {s.tools.some((t) => t.state !== 'ready') && <Row title="Missing apps" note={s.tools.filter((t) => t.state !== 'ready').map((t) => t.name).join(', ')}><Button busy={s.tools.some((t) => t.state === 'installing')} onClick={() => h.installStudio()}>Install</Button></Row>}
-      </div>
-      <h3>Theme</h3>
-      <ThemePicker s={s.settings} />
-      <div className="rows">
-        <ThemeRows s={s.settings} />
-        <Row title="Language"><Choices label="Language" value={s.settings.language} options={LANGUAGES} onChange={(language) => set({ language })} /></Row>
-      </div>
-      <h3>Updates</h3>
-      <div className="rows">
-        <Row title={`Hydrogen ${s.update.version}`} note={updateLine(s.update)}>
-          {s.update.phase === 'ready' ? <Button kind="main" onClick={() => h.updateInstall()}>Restart and update</Button>
-            : s.update.phase !== 'off' && <Button kind="quiet" busy={update.busy || s.update.phase === 'checking' || s.update.phase === 'downloading'} onClick={() => update.run(h.updateCheck)}>Check now</Button>}
-        </Row>
-        <Row title="Update automatically"><Switch label="Update automatically" on={s.settings.autoUpdate} onChange={(autoUpdate) => set({ autoUpdate })} /></Row>
-        <Problem text={update.error} />
-      </div>
-    </Sheet>
-  );
 }

@@ -60,6 +60,7 @@ It has its own tab and works next to your channels. Hydrogen uses copies of your
 - **Nudge.** An idea or a style for the next video, the next 3, 10 or 25, or all of them. Name a channel, such as @somechannel, and Hydrogen looks at its newest preview pictures so that Hermes can follow its look and format. It never takes over characters, footage or titles. The video being made now does not change.
 - **Style.** Paste up to six other channels, as links or @names, and every video from the next plan on is made to feel like them. A link to one of their videos works too. Hydrogen looks at their most watched recent videos, at the preview pictures and at moments from inside them, and at their titles and usual length. Hermes plans with that, Claude gets it for the pictures, and the channel's own look moves toward it. Under **What Hydrogen saw** you can read what it goes by. It never takes over characters, footage, titles or ideas, and it cannot hear them. A nudge still comes first.
 - **Comments.** See [Comments](#comments).
+- **Settings.** The page takes the whole window, with its groups at the side: Channel, Comments, AI, Messages, Power, Theme and App. Escape goes back.
 - **Power.** See [Power control](#power-control).
 - **Themes.** Nine of them, for light and dark: Hydrogen, Aurora, Ocean, Sunset, Ember, Orchid, Neon, Cosmos and Graphite. Each has its own background, gradient and surfaces. The background is live: the graphics card moves it, in small steps while a video is being made, and not at all while another window is in front. You can turn that off. Without hardware acceleration it is a picture.
 - **Liquid glass.** Off at first. Panels let the background through and bend it at their edges, and a slider sets how see-through they are.
@@ -104,7 +105,7 @@ In Settings you choose whether a backup AI keeps the computer awake at your Clau
 Hydrogen looks at the new comments and replies on all videos of the channel every half hour, also on those it did not make, and hides the ones that do not belong there. The first look goes back 30 days.
 
 - **What is hidden.** Spam, scams and people who pretend to be you, hate, threats and harassment. In Settings you can choose spam only, or plain insults too. Criticism stays, however harsh.
-- **Nothing is lost.** Hidden means held for review, as in YouTube Studio, where you find them too. **Comments** on the dashboard lists each one. **Show again** brings it back, and Hydrogen then leaves it alone. YouTube keeps hidden comments for up to 60 days.
+- **Nothing is lost.** Hidden means held for review, as in YouTube Studio, where you find them too. Settings lists each one, under Comments. **Show again** brings it back, and Hydrogen then leaves it alone. YouTube keeps hidden comments for up to 60 days.
 - **Only you remove a comment for good.** Hydrogen never does that by itself. It also never answers viewers or blocks anyone.
 - **How it decides.** Claude, or the AI you chose, reads the comments without any tools, and has to quote the words that are the problem. Hydrogen ignores a verdict whose quote is not in the comment. It can still be wrong now and then, so look at the list once in a while.
 - It uses a little of your plan, and only when there is something new. At a usage limit and while Hydrogen is paused, new comments wait.

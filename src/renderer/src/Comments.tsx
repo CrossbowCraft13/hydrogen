@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { CommentKind, CommentRules, HiddenComment, Settings, Snapshot } from '../../shared/types';
 import { h, useAction } from './bridge';
 import { ago, count } from './format';
-import { Button, Choices, Icon, Problem, Row, Sheet, Switch } from './ui';
+import { Button, Choices, Icon, Problem, Row, Switch } from './ui';
 
 const RULES: { value: CommentRules; label: string }[] = [{ value: 'spam', label: 'Spam only' }, { value: 'abuse', label: 'Spam and abuse' }, { value: 'strict', label: 'Insults too' }];
 const COVERS: Record<CommentRules, string> = {
@@ -12,8 +12,7 @@ const COVERS: Record<CommentRules, string> = {
 };
 const KINDS: Record<CommentKind, string> = { scam: 'Scam', spam: 'Spam', abuse: 'Abuse', rude: 'Insult' };
 
-/** The settings of comment moderation. */
-export function CommentRows({ s }: { s: Settings }) {
+function CommentRows({ s }: { s: Settings }) {
   return (
     <div className="rows">
       <Row title="Moderate comments" note={s.madeForKids ? 'Channels for children have no comments.' : 'Hydrogen reads new comments every half hour and hides the bad ones. You can bring each one back.'}>
@@ -25,8 +24,7 @@ export function CommentRows({ s }: { s: Settings }) {
 }
 
 /** What Hydrogen did with the comments, in one line on the dashboard. */
-export function CommentsPanel({ s }: { s: Snapshot }) {
-  const [open, setOpen] = useState(false);
+export function CommentsPanel({ s, onOpen }: { s: Snapshot; onOpen: () => void }) {
   const a = useAction();
   const { comments: c, settings } = s;
   const on = settings.moderateComments && !settings.madeForKids;
@@ -38,22 +36,21 @@ export function CommentsPanel({ s }: { s: Snapshot }) {
       <div><h2>Comments</h2><p className="hint" role="status">{line}</p><Problem text={a.error === c.problem ? '' : a.error} /></div>
       <div className="comments-tools">
         {on && !settings.paused && <button type="button" className="icon-button" aria-label="Check the comments now" title="Check now" disabled={c.busy} onClick={() => a.run(h.commentsCheck)}><Icon name="refresh" /></button>}
-        <Button onClick={() => setOpen(true)}>{hidden ? `${count(hidden)} hidden` : 'Nothing hidden'}</Button>
+        <Button onClick={onOpen}>{hidden ? `${count(hidden)} hidden` : 'Nothing hidden'}</Button>
       </div>
-      {open && <HiddenComments s={s} onClose={() => setOpen(false)} />}
     </section>
   );
 }
 
-function HiddenComments({ s, onClose }: { s: Snapshot; onClose: () => void }) {
+/** The tab in the settings: the choices, and everything that was hidden with them. */
+export function CommentsTab({ s }: { s: Snapshot }) {
   const list = s.comments.hidden;
-  return (
-    <Sheet title="Hidden comments" onClose={onClose}>
-      <p className="hint">Viewers no longer see these. YouTube keeps them for up to 60 days.</p>
-      {list.length ? <ul className="hidden-comments">{list.map((c) => <Hidden key={c.id} c={c} />)}</ul> : <p className="comments-empty">Nothing had to be hidden so far.</p>}
-      <CommentRows s={s.settings} />
-    </Sheet>
-  );
+  return <>
+    <CommentRows s={s.settings} />
+    <h3>Hidden comments</h3>
+    <p className="hint">{list.length ? 'Viewers no longer see these. YouTube keeps them for up to 60 days.' : 'Nothing had to be hidden so far.'}</p>
+    {list.length > 0 && <ul className="hidden-comments" aria-label="Hidden comments">{list.map((c) => <Hidden key={c.id} c={c} />)}</ul>}
+  </>;
 }
 
 function Hidden({ c }: { c: HiddenComment }) {
