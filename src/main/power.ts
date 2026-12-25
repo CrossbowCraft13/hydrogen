@@ -6,8 +6,8 @@ export interface Abilities { sleep: boolean; modern: boolean; wakeTimers: 'on' |
 
 export interface PowerSystem {
   abilities: () => Promise<Abilities>;
-  /** Another program, such as a film or a download, asks Windows to stay awake. */
-  busy: () => Promise<boolean>;
+  /** What other programs ask of Windows: nothing, only that the computer stays on, or something a person may be watching or hearing. */
+  busy: () => Promise<'no' | 'background' | 'yes'>;
   sleep: (modern: boolean) => Promise<void>;
   /** Sets the one alarm that wakes the computer, or clears it. */
   alarm: (at: number | null) => Promise<void>;
@@ -33,6 +33,8 @@ export interface PowerDeps {
 const MIN = 60_000;
 /** Someone may still be at the computer. */
 const IDLE_SECONDS = 5 * 60;
+/** Audio tools ask Windows to stay on for as long as they are open, even in silence. A download does too. After this long they no longer count. */
+const BACKGROUND_SECONDS = 30 * 60;
 const COUNTDOWN = MIN;
 /** Sleeping for less than this is not worth it. */
 const SHORTEST = 15 * MIN;
@@ -54,7 +56,7 @@ export class Power {
   private quietSince: number | null = null;
   private upUntil = 0;
   private askAgain = 0;
-  private heldAt: number | null = null;
+  private heldBy: PowerStatus['held'] = null;
   private asleep = false;
   private ticking = false;
   private readonly now: () => number;
@@ -73,16 +75,16 @@ export class Power {
     return this.can.sleep || this.can.modern ? null : 'This computer cannot sleep, or sleep is switched off in its BIOS.';
   }
 
-  status(): PowerStatus { return { problem: this.problem(), wakeBlocked: this.can?.wakeTimers === 'off', sleepAt: this.sleepAt, wakeAt: this.d.next(), heldAt: this.d.on() && !this.d.anyway() ? this.heldAt : null }; }
+  status(): PowerStatus { return { problem: this.problem(), wakeBlocked: this.can?.wakeTimers === 'off', sleepAt: this.sleepAt, wakeAt: this.d.next(), held: this.d.on() && !this.d.anyway() ? this.heldBy : null }; }
 
   /** Whether another program wants the computer to stay on. The owner is told, because Windows does not say so anywhere. */
   private async held(now: number): Promise<boolean> {
     if (this.d.anyway()) return false;
     if (now < this.askAgain) return true;
-    const busy = await this.d.system!.busy().catch(() => true);
-    if (!busy) return false;
+    const busy = await this.d.system!.busy().catch(() => 'yes' as const);
+    if (busy === 'no' || (busy === 'background' && this.d.idle() >= BACKGROUND_SECONDS)) return false;
     this.askAgain = now + RETRY;
-    this.heldAt = now;
+    this.heldBy = { at: now, background: busy === 'background' };
     this.d.changed();
     return true;
   }
@@ -121,7 +123,7 @@ export class Power {
     await d.say('sleep', next);
     if (d.working() || d.idle() < 5) { this.cancel(); return; }
     this.sleepAt = null;
-    this.heldAt = null;
+    this.heldBy = null;
     this.asleep = true;
     d.changed();
     // Windows answers when the computer is awake again, or at once when it only turns the screen off.
@@ -152,7 +154,7 @@ export class Power {
 
   async allowWake() { await this.d.system?.allowWake(); await this.look(); if (this.can?.wakeTimers === 'off') throw new Error('Windows did not allow it. Turn on "Allow wake timers" in the power options.'); }
 
-  async off() { this.cancel(); this.heldAt = null; await this.d.system?.alarm(null).catch(() => {}); }
+  async off() { this.cancel(); this.heldBy = null; await this.d.system?.alarm(null).catch(() => {}); }
 }
 
 const TASK = 'Hydrogen wake up';
@@ -165,6 +167,36 @@ const NATIVE = `Add-Type -Namespace Hydrogen -Name Power -MemberDefinition @'
 [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
 '@
 `;
+/** The loudest sound of the next two seconds on any speaker, from 0 to 1. An open but silent stream counts as nothing. */
+const SOUND = `Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Threading;
+namespace Hydrogen {
+  [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class Devices { }
+  [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IDevices { [PreserveSig] int EnumAudioEndpoints(int flow, int states, out IList list); }
+  [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IList { [PreserveSig] int GetCount(out int n); [PreserveSig] int Item(int i, out IDevice d); }
+  [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IDevice { [PreserveSig] int Activate(ref Guid id, int context, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
+  [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IMeter { [PreserveSig] int GetPeakValue(out float peak); }
+  public static class Sound {
+    public static float Loudest() {
+      IList list; int n; float most = 0;
+      if (((IDevices)(object)new Devices()).EnumAudioEndpoints(0, 1, out list) != 0 || list.GetCount(out n) != 0) return 0;
+      var meters = new System.Collections.Generic.List<IMeter>();
+      for (int i = 0; i < n; i++) {
+        IDevice d; object o; var id = typeof(IMeter).GUID;
+        if (list.Item(i, out d) == 0 && d.Activate(ref id, 23, IntPtr.Zero, out o) == 0) meters.Add((IMeter)o);
+      }
+      for (int t = 0; t < 20 && meters.Count > 0; t++) {
+        foreach (var m in meters) { float p; if (m.GetPeakValue(out p) == 0 && p > most) most = p; }
+        Thread.Sleep(100);
+      }
+      return most;
+    }
+  }
+}
+'@
+`;
+/** About -40 dB. The noise of a microphone that is passed on to the speakers stays below it. */
+const AUDIBLE = 1;
 const quote = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 export function windowsPower(exe: string): PowerSystem {
@@ -189,9 +221,15 @@ if ([Hydrogen.Power]::PowerReadACValueIndex([IntPtr]::Zero, $scheme, [ref]$group
       return { sleep: sleep === 1, modern: modern === 1, wakeTimers: timers === 1 ? 'on' : timers === 0 || timers === 2 ? 'off' : 'unknown' };
     },
     // SystemExecutionState: 1 is "system required", 2 is "display required", 0x40 is away mode. Hydrogen's own request is gone by now.
-    busy: async () => (Number(await ps(`${NATIVE}$b = New-Object byte[] 4
+    busy: async () => {
+      const state = Number(await ps(`${NATIVE}$b = New-Object byte[] 4
 [void][Hydrogen.Power]::CallNtPowerInformation(16, [IntPtr]::Zero, 0, $b, 4)
-[BitConverter]::ToUInt32($b, 0)`)) & 0x43) !== 0,
+[BitConverter]::ToUInt32($b, 0)`));
+      if (state & 0x42) return 'yes';
+      if (!(state & 1)) return 'no';
+      // In percent and whole, because many languages write a comma in numbers.
+      return Number(await ps(`${SOUND}[int][Math]::Floor([Hydrogen.Sound]::Loudest() * 100)`)) >= AUDIBLE ? 'yes' : 'background';
+    },
     sleep: async (modern) => {
       if (modern) await ps(`${NATIVE}$r = [IntPtr]::Zero
 [void][Hydrogen.Power]::SendMessageTimeout([IntPtr]0xffff, 0x0112, [IntPtr]0xF170, [IntPtr]2, 2, 5000, [ref]$r)`);

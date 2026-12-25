@@ -122,7 +122,7 @@ export function SettingsSheet({ s, onClose }: { s: Snapshot; onClose: () => void
         </Row>
         {s.power.wakeBlocked && <Row title="Windows may not wake up by itself" note="Hydrogen will not put the computer to sleep until this is allowed."><Button busy={wake.busy} onClick={() => wake.run(h.powerAllowWake)}>Allow</Button></Row>}
         <Problem text={wake.error} />
-        <Row title="Sleep even when another program is busy" note={s.settings.sleepAnyway ? 'Only you and Hydrogen\'s own work keep the computer awake. Films, calls and downloads do not.' : 'A film, a call, a download or a program that plays sound keeps the computer awake.'}>
+        <Row title="Sleep even when another program is busy" note={s.settings.sleepAnyway ? 'Only you and Hydrogen\'s own work keep the computer awake. Films, calls and downloads do not.' : 'Films, calls and music keep the computer awake. For a download or another program in the background, it waits 30 minutes instead of 5.'}>
           <Switch label="Sleep even when another program is busy" on={s.settings.sleepAnyway} onChange={(sleepAnyway) => set({ sleepAnyway })} />
         </Row>
         {s.settings.fallback && <Row title="Stay awake for the backup" note={s.settings.backupKeepsAwake ? 'At the limit, the backup works on, with simpler videos.' : 'At the limit, the computer sleeps until the first AI can go on.'}>

@@ -188,11 +188,11 @@ describe('time left', () => {
 });
 
 describe('the power button', () => {
-  let now: number; let next: number | null; let working: boolean; let idle: number; let can: Abilities; let busy: boolean; let log: string[]; let wakeUp: () => void; let on: boolean; let alarmFails: boolean; let anyway: boolean;
+  let now: number; let next: number | null; let working: boolean; let idle: number; let can: Abilities; let busy: 'no' | 'background' | 'yes'; let log: string[]; let wakeUp: () => void; let on: boolean; let alarmFails: boolean; let anyway: boolean;
   let power: Power;
   beforeEach(() => {
     vi.useFakeTimers();
-    now = 1e12; next = now + 8 * HOUR; working = false; idle = 3600; busy = false; log = []; on = true; alarmFails = false; anyway = false; wakeUp = () => {};
+    now = 1e12; next = now + 8 * HOUR; working = false; idle = 3600; busy = 'no'; log = []; on = true; alarmFails = false; anyway = false; wakeUp = () => {};
     can = { sleep: true, modern: false, wakeTimers: 'on' };
     const system: PowerSystem = {
       abilities: async () => can, busy: async () => busy, allowWake: async () => { can = { ...can, wakeTimers: 'on' }; },
@@ -217,7 +217,7 @@ describe('the power button', () => {
   });
 
   it.each([
-    ['someone uses the computer', () => { idle = 20; }], ['Hydrogen works', () => { working = true; }], ['another program is busy', () => { busy = true; }], ['the next work is close', () => { next = now + 10 * MIN; }],
+    ['someone uses the computer', () => { idle = 20; }], ['Hydrogen works', () => { working = true; }], ['someone may be watching a film', () => { busy = 'yes'; }], ['the next work is close', () => { next = now + 10 * MIN; }],
     ['it could not wake up again', () => { can.wakeTimers = 'off'; }], ['it cannot sleep', () => { can.sleep = false; }], ['the button is off', () => { on = false; }], ['no alarm can be set', () => { alarmFails = true; }],
   ])('stays awake while %s', async (_n, arrange) => {
     arrange();
@@ -248,22 +248,34 @@ describe('the power button', () => {
   });
 
   it('says that another program kept it awake, until it has slept', async () => {
-    busy = true;
+    busy = 'yes';
     await pass(3);
     expect(log).toEqual([]);
-    const held = power.status().heldAt!;
-    expect(now - held).toBeLessThan(2 * MIN);
+    const held = power.status().held!;
+    expect(held.background).toBe(false);
+    expect(now - held.at).toBeLessThan(2 * MIN);
     idle = 1; // The owner is back and wants to know why the computer is still on.
     await pass(3);
-    expect(power.status().heldAt).toBe(held);
-    idle = 3600; busy = false;
+    expect(power.status().held).toEqual(held);
+    idle = 3600; busy = 'no';
     await pass(4);
     expect(log).toContain('sleep');
-    expect(power.status().heldAt).toBeNull();
+    expect(power.status().held).toBeNull();
+  });
+
+  it('gives a program in the background half an hour, because some never stop asking', async () => {
+    busy = 'background'; idle = 10 * 60;
+    await pass(5);
+    expect(log).toEqual([]);
+    expect(power.status().held).toMatchObject({ background: true });
+    idle = 30 * 60;
+    await pass(4);
+    expect(log).toContain('sleep');
+    expect(power.status().held).toBeNull();
   });
 
   it('sleeps although another program is busy when the owner wants that, but not while Hydrogen works or someone is there', async () => {
-    busy = true; anyway = true; working = true;
+    busy = 'yes'; anyway = true; working = true;
     await pass(3);
     working = false; idle = 20;
     await pass(3);
@@ -271,7 +283,7 @@ describe('the power button', () => {
     idle = 3600;
     await pass(3);
     expect(log).toContain('sleep');
-    expect(power.status().heldAt).toBeNull();
+    expect(power.status().held).toBeNull();
   });
 
   it('can be allowed to wake', async () => {

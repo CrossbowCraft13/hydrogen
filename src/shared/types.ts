@@ -414,8 +414,8 @@ export interface PowerStatus {
   sleepAt: number | null;
   /** When the work goes on, if the computer went to sleep now. */
   wakeAt: number | null;
-  /** When another program last kept the computer from sleeping, or null when it has slept since. */
-  heldAt: number | null;
+  /** When another program last kept the computer from sleeping, or null when it has slept since. In the background it only delays sleep. */
+  held: { at: number; background: boolean } | null;
 }
 
 export type VideoWithMetrics = Video & { metrics: Metrics | null };
