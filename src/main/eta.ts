@@ -28,7 +28,7 @@ const isOver = (p: Piece) => p.state === 'done' || p.state === 'missing' || p.st
 
 /** Which step's clock is running. */
 function stepNow(v: Video): StepKey {
-  if (['scheduled', 'published', 'failed', 'discarded'].includes(v.status)) return 'over';
+  if (['scheduled', 'published', 'finished', 'failed', 'discarded'].includes(v.status)) return 'over';
   if (v.status === 'describing') return 'title';
   if (v.status === 'publishing' || v.status === 'awaiting_approval') return 'upload';
   const m = v.making;
@@ -177,6 +177,7 @@ export class Eta {
     const way: StepKey[] = now === 'change' ? ['change', 'title', 'upload'] : [...(alone ? ['solo' as const] : ['plan' as const, 'crew' as const, 'join' as const]), ...(v.making && !v.making.team && v.making.step !== 'plan' ? [] : ['revise' as const, 'inspect' as const]), 'title', 'upload'];
     const from = Math.max(0, way.indexOf(now));
     return way.slice(from).reduce((sum, key, n) => {
+      if (key === 'upload' && v.order) return sum; // It stays on this computer.
       if (key === 'crew') return sum + this.crew(v, marks, spent, pace) * usual('slack');
       const all = (key === 'change' ? usual('revise') : usual(key)) * (key === 'title' || key === 'upload' ? 1 : pace);
       const mark = marks[key];

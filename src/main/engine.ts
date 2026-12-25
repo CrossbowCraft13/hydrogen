@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import type { z } from 'zod';
-import type { Brief, Details, EngineStatus, Metrics, Mode, Nudge, Point, Settings, Strategy, Video } from '../shared/types';
+import { NUDGE_LENGTHS, type Brief, type Details, type EngineStatus, type Metrics, type Mode, type Nudge, type Order, type Point, type Reference, type Settings, type Strategy, type Video } from '../shared/types';
 import type { Claude } from './agents/claude';
 import { KeyError, LimitError, SignedOutError } from './agents/errors';
 import { frameFacts, measureFacts, numberFacts, proven, type Fact } from './agents/evidence';
@@ -19,15 +19,21 @@ export interface EngineDeps {
   db: Db;
   hermes: Pick<Hermes, 'ask' | 'writeSoul'>;
   claude: Pick<Claude, 'produce' | 'look'>;
-  router: Pick<Router, 'pick' | 'limited' | 'nextFree' | 'explain'>;
+  router: Pick<Router, 'pick' | 'limited' | 'limitedUntil' | 'nextFree' | 'explain'>;
+  /** Asks how full the owner's Claude plan is, and tells the router when it is used up. `fresh` does not accept an answer from a moment ago. */
+  checkPlan?: (fresh: boolean) => Promise<unknown>;
   kept: Pick<KeptLibrary, 'list' | 'give' | 'take' | 'used'>;
   /** How many specialists may work on a video at the same time. */
   team: (via: Route) => number;
   /** How many scenes this computer can render at the same time. */
   renders: number;
   cores: number;
-  youtube: Pick<YouTube, 'upload' | 'setThumbnail' | 'videoState' | 'videoMetrics' | 'channelDays' | 'retention' | 'comments' | 'niche' | 'study'>;
+  /** The computer is short of memory. */
+  tight?: () => boolean;
+  youtube: Pick<YouTube, 'upload' | 'setThumbnail' | 'videoState' | 'videoMetrics' | 'channelDays' | 'retention' | 'comments' | 'niche' | 'study' | 'feel'>;
   studio: () => Promise<Studio>;
+  /** Set when this engine makes one single video instead of running a channel. It never uploads anything. `media` is the folder with the owner's files. */
+  single?: { order: () => Order; media: string };
   /** Why work cannot start yet, or null when everything is connected. */
   blocked: () => string | null;
   channelName: () => string;
@@ -46,6 +52,8 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 /** When results are studied, in hours after publishing. YouTube's own numbers lag by about two days. */
 const CHECKPOINTS = [48, 168, 672];
+/** As often as Hermes may post, when every video waits for the first results of the one before. */
+const MOST_PER_WEEK = Math.floor(7 * 24 / CHECKPOINTS[0]);
 const DEFAULT_STRATEGY: Pick<Strategy, 'postsPerWeek' | 'bestHour'> = { postsPerWeek: 3, bestHour: 17 };
 
 export class Engine {
@@ -59,9 +67,9 @@ export class Engine {
   constructor(private readonly d: EngineDeps) {
     this.now = d.now ?? Date.now;
     this.maker = new Maker({
-      db: d.db, claude: d.claude, router: d.router, studio: d.studio, team: d.team, renders: d.renders, cores: d.cores, changed: d.changed,
+      db: d.db, claude: d.claude, router: d.router, studio: d.studio, team: d.team, renders: d.renders, cores: d.cores, tight: d.tight, changed: d.changed,
       ask: (prompt, schema) => this.ask(prompt, schema), frames: (v) => this.frames(v), say: (t) => this.set('producing', t),
-      background: (v) => ({ ...this.remarks(), look: d.db.get<string>('look'), kept: d.kept.list().filter((k) => v.kept?.includes(k.id)) }),
+      background: (v) => ({ ...this.remarks(), references: this.referencesOf(v), look: d.db.get<string>('look'), kept: d.kept.list().filter((k) => v.kept?.includes(k.id)) }),
     });
   }
 
@@ -103,6 +111,9 @@ export class Engine {
   /** Stops the current work. It continues from where it was on the next kick. */
   stop() { this.abort?.abort(); }
 
+  /** Once nothing runs any more. */
+  async settled(): Promise<void> { while (this.busy) await new Promise((r) => setTimeout(r, 50)); }
+
   // Owner actions
 
   setMode(mode: Mode) {
@@ -121,8 +132,10 @@ export class Engine {
   /** Something that was in the way is fixed, such as a sign-in. */
   wake() { this.d.db.set('waitUntil', 0); void this.kick(); }
 
+  /** For a single video this means that the owner has it. It can still be changed afterwards. */
   approve(id: string, edits?: Pick<Details, 'title' | 'description'>) {
     const v = this.waiting(id);
+    if (this.d.single) { this.move(v, 'finished'); void this.kick(); return; }
     if (edits && v.details) { v.details = { ...v.details, title: edits.title.trim() || v.details.title, description: edits.description }; v.title = v.details.title; }
     this.d.db.set('approvals', (this.d.db.get<number>('approvals') ?? 0) + 1);
     this.move(v, 'publishing');
@@ -142,6 +155,21 @@ export class Engine {
     void this.kick();
   }
 
+  /** Another try at a single video that was given up on. */
+  retry(id: string) {
+    const v = this.d.db.video(id);
+    if (v?.status !== 'failed') throw new Error('This video is not waiting for another try.');
+    v.attempts = 0;
+    v.error = null;
+    // Pieces that nobody managed to make are handed out again from the plan.
+    if (v.making?.step === 'scenes') v.making = { step: 'plan', pieces: [], inspection: null };
+    this.d.db.updateSettings({ paused: false });
+    this.d.db.set('failures', 0);
+    this.d.db.set('waitUntil', 0);
+    this.move(v, existsSync(join(v.dir, 'hydrogen_kit.py')) ? 'producing' : 'planned');
+    void this.kick();
+  }
+
   discard(id: string) {
     const v = this.waiting(id);
     this.move(v, 'discarded');
@@ -149,9 +177,58 @@ export class Engine {
     void this.kick();
   }
 
+  /** A new title or description for a video that waits. It goes on waiting. */
+  edit(id: string, edits: Partial<Pick<Details, 'title' | 'description'>>) {
+    const v = this.waiting(id);
+    if (!v.details) throw new Error('This video has no title yet.');
+    v.details = { ...v.details, title: edits.title?.trim() || v.details.title, description: edits.description?.trim() || v.details.description };
+    v.title = v.details.title;
+    this.d.db.saveVideo(v);
+    this.d.changed();
+  }
+
+  /** Gives up the video in the making, so that Hermes plans another one. Its idea is not used again. */
+  drop(id: string) {
+    const v = this.d.db.video(id);
+    if (!v || !['planned', 'producing', 'describing', 'publishing'].includes(v.status) || v.youtubeId) throw new Error('This video is not in the making any more.');
+    this.d.db.set('dropped', id);
+    // Whoever works on it stops first, and could still save it until then. The next step puts it away.
+    this.stop();
+    void this.kick();
+  }
+
+  nudge(text: string, videos: number | null) {
+    const t = text.trim().slice(0, 600);
+    if (t.length < 3) throw new Error('Write a few words about your idea.');
+    if (this.d.db.nudges().length >= 8) throw new Error('Eight nudges are active already. Remove one first.');
+    if (!NUDGE_LENGTHS.includes(videos)) throw new Error('Choose how long it lasts.');
+    this.d.db.addNudge(t, videos);
+    this.d.changed();
+  }
+
+  /**
+   * Starts the next video without waiting for the results of the last one, once. A usage limit, a pause and a video that is
+   * not out yet still come first. Returns why it cannot start now, or null.
+   */
+  startNext(): string | null {
+    const { db, router } = this.d;
+    const s = db.settings();
+    if (!s.onboarded) return 'Setup is not finished yet.';
+    if (s.paused) return 'Hydrogen is paused.';
+    const blocked = this.d.blocked();
+    if (blocked) return `${blocked}.`;
+    const v = db.videos('planned', 'producing', 'describing', 'publishing', 'awaiting_approval', 'scheduled')[0];
+    if (v) return `"${v.title}" ${v.status === 'awaiting_approval' ? 'is waiting for your approval' : v.status === 'scheduled' ? 'is ready and goes out first' : 'is being made already'}.`;
+    if ((db.get<number>('waitUntil') ?? 0) > this.now()) return `${(db.get<string>('waitWhy') ?? 'Hydrogen is waiting').split('. ')[0]}.`;
+    if (!router.pick('claude') || !router.pick('hermes')) return 'The usage limit of your AI is reached.';
+    db.set('startNext', this.newest()?.id ?? null);
+    void this.kick();
+    return null;
+  }
+
   private waiting(id: string): Video {
     const v = this.d.db.video(id);
-    if (v?.status !== 'awaiting_approval') throw new Error('This video is not waiting for approval any more.');
+    if (v?.status !== 'awaiting_approval' && v?.status !== 'finished') throw new Error('This video is not waiting for approval any more.');
     return v;
   }
 
@@ -159,52 +236,108 @@ export class Engine {
 
   private async step(): Promise<boolean> {
     const { db } = this.d;
+    this.putAway();
     const s = db.settings();
     if (!s.onboarded) { this.set('setup', 'Finish setup to begin'); return false; }
     if (s.paused) { this.set('paused', 'Paused'); return false; }
     const wait = db.get<number>('waitUntil') ?? 0;
-    if (wait > this.now()) { this.set('waiting', db.get<string>('waitWhy') ?? 'Waiting', wait); return false; }
+    const resting = wait > this.now();
+    const rest = () => { this.set('waiting', db.get<string>('waitWhy') ?? 'Waiting', wait); return false; };
     const blocked = this.d.blocked();
+    if (resting && (blocked || !db.get('waitForAi'))) return rest();
     if (blocked) { this.set('waiting', blocked); return false; }
 
     this.abort = new AbortController();
     let active: Video | null = null;
     try {
-      if (await this.settle()) return true;
-      if (await this.critique()) return true;
-      await this.sync();
-      if (await this.review()) return true;
+      if (!this.d.single && await this.settle()) return true;
+      if (resting) { // A usage limit stops the AIs, but a finished video still goes out.
+        active = db.videos('publishing')[0] ?? null;
+        if (!active) return rest();
+        await this.advance(active);
+        return true;
+      }
+      if (!this.d.single) {
+        if (await this.critique()) return true;
+        await this.sync();
+        if (await this.review()) return true;
+      }
 
       active = db.videos('planned', 'producing', 'describing', 'publishing')[0] ?? null;
-      if (active) { await this.advance(active); db.set('failures', 0); return true; }
+      if (active) { if (active.status !== 'publishing') await this.ready(); await this.advance(active); db.set('failures', 0); return true; }
 
+      if (this.d.single) return await this.orderStep(this.d.single.order());
+      if (await this.getFeel()) return true;
       if (db.videos('awaiting_approval').length) { this.set('waiting', 'A video is waiting for your approval'); return false; }
       const next = db.videos('scheduled')[0];
       if (next) { this.set('idle', 'The next video is ready and goes out', next.publishAt); return false; }
+      const results = this.resultsAt(s);
+      if (results) { this.set('idle', 'Hermes is waiting for the first results. The next video starts', results); return false; }
       await this.plan();
       return true;
     } catch (e) {
-      return this.recover(e as Error, active);
+      return await this.recover(e as Error, active);
     } finally { this.abort = null; }
   }
 
-  private recover(e: Error, active: Video | null): boolean {
+  /** Discards the video that the owner gave up on while it was being made. */
+  private putAway() {
+    const id = this.d.db.get<string>('dropped');
+    if (!id) return;
+    this.d.db.set('dropped', null);
+    const v = this.d.db.video(id);
+    // The upload may have been faster.
+    if (!v || v.youtubeId || !['planned', 'producing', 'describing', 'awaiting_approval', 'publishing'].includes(v.status)) return;
+    this.move(v, 'discarded');
+    this.tidy(v);
+    this.d.db.addActivity('hydrogen', `Gave up "${v.title}" because you asked for it`, v.id);
+  }
+
+  /** The video that went out last. */
+  private newest(): Video | null { return this.d.db.videos('published').reduce<Video | null>((a, v) => (a && (a.publishedAt ?? 0) > (v.publishedAt ?? 0) ? a : v), null); }
+
+  /**
+   * When the last video has its first results, while that is still ahead. The next one is planned after Hermes has learned from
+   * them. Only an owner who chose to post more often than that, such as daily, gets the next video without the wait.
+   */
+  private resultsAt(s: Settings): number | null {
+    if ((s.postsPerWeek ?? 0) > MOST_PER_WEEK) return null;
+    const last = this.newest();
+    if (!last?.publishedAt || last.id === this.d.db.get('startNext')) return null;
+    const at = last.publishedAt + CHECKPOINTS[0] * HOUR;
+    return at > this.now() ? at : null;
+  }
+
+  /** Before anything that needs an AI. Without this, work would begin on a plan that is used up, by the owner's other work for example. */
+  private async ready() {
+    const { router } = this.d;
+    if (router.pick('claude')?.id === 'claude' || router.pick('hermes')?.id === 'claude') await this.d.checkPlan?.(false);
+    for (const who of ['claude', 'hermes'] as const) if (!router.pick(who)) throw new LimitError(router.nextFree(who));
+  }
+
+  private async recover(e: Error, active: Video | null): Promise<boolean> {
     const { db } = this.d;
     if (this.abort?.signal.aborted) return false;
-    const wait = (ms: number, why: string) => { db.set('waitUntil', this.now() + ms); db.set('waitWhy', why); this.set('waiting', why, this.now() + ms); return false; };
+    const wait = (ms: number, why: string, forAi = false) => { db.set('waitUntil', this.now() + ms); db.set('waitWhy', why); db.set('waitForAi', forAi); this.set('waiting', why, this.now() + ms); return false; };
     if (e instanceof LimitError || e instanceof SignedOutError || e instanceof KeyError) {
       const { router } = this.d;
-      const id = e.route ?? 'claude';
-      if (e instanceof LimitError) router.limited(id, Math.max(this.now() + MIN, e.until));
-      if (e instanceof SignedOutError) { this.d.signedOut(); router.limited(id, this.now() + 10 * MIN); }
-      if (e instanceof KeyError) { this.d.keyRefused(id); router.limited(id, this.now() + DAY); }
+      // Without a route nobody was asked, because everyone is at a limit that the router knows already.
+      const id = e.route ?? (e instanceof LimitError ? null : 'claude');
+      if (e instanceof LimitError && id) {
+        router.limited(id, Math.max(this.now() + MIN, e.until));
+        // The words of an error do not always say when the limit ends.
+        if (id === 'claude') await this.d.checkPlan?.(true);
+        if (this.abort?.signal.aborted) return false;
+      }
+      if (e instanceof SignedOutError) { this.d.signedOut(); router.limited('claude', this.now() + 10 * MIN, 'access'); }
+      if (e instanceof KeyError) { this.d.keyRefused(e.route); router.limited(e.route, this.now() + DAY, 'access'); }
       const [maker, chief] = [router.pick('claude'), router.pick('hermes')];
       if (maker && chief) { // The backup, or the first choice again.
-        db.addActivity('hydrogen', `${maker.name} takes over`, active?.id ?? null);
+        if (id) db.addActivity('hydrogen', `${maker.name} takes over`, active?.id ?? null);
         return true;
       }
       const until = Math.max(maker ? 0 : router.nextFree('claude'), chief ? 0 : router.nextFree('hermes'));
-      return wait(Math.max(MIN, until - this.now()), e instanceof SignedOutError ? 'Claude needs you to sign in again' : e instanceof KeyError ? `${e.provider} needs a new key` : id === 'claude' ? 'Claude\'s usage limit is reached. Work continues' : 'The limit of your AI is reached. Work continues');
+      return wait(Math.max(MIN, until - this.now()), e instanceof SignedOutError ? 'Claude needs you to sign in again' : e instanceof KeyError ? `${e.provider} needs a new key` : router.limitedUntil('claude') ? 'Claude\'s usage limit is reached. Work continues' : 'The limit of your AI is reached. Work continues', e instanceof LimitError);
     }
     if (e instanceof ReconnectError) { this.d.youtubeLost(); return wait(MIN, 'YouTube needs to be connected again'); }
     if (e instanceof YouTubeError && e.temporary) return wait(/upload|quota/i.test(e.reason) ? 6 * HOUR : 15 * MIN, 'YouTube is not accepting requests right now. Trying again');
@@ -218,7 +351,8 @@ export class Engine {
       fresh.error = e.message;
       if (fresh.attempts >= 3) {
         this.move(fresh, 'failed');
-        db.addNotice('info', 'A video was given up on', `"${fresh.title}" failed three times, so Hermes moves on to the next idea. The last problem was: ${e.message}`);
+        if (this.d.single) db.addNotice('action', 'Your video could not be made', `"${fresh.title}" failed three times. The last problem was: ${e.message}`);
+        else db.addNotice('info', 'A video was given up on', `"${fresh.title}" failed three times, so Hermes moves on to the next idea. The last problem was: ${e.message}`);
       } else db.saveVideo(fresh);
     }
     if (failures >= 6) {
@@ -240,34 +374,58 @@ export class Engine {
 
   private async plan() {
     const { db } = this.d;
+    await this.ready();
     const s = db.settings();
     this.set('planning', 'Hermes is choosing the next video');
     this.soul(s);
     const made = db.videos('published', 'scheduled', 'awaiting_approval', 'discarded', 'failed');
     const trends = await this.trends(s);
     const rejected: string[] = [];
+    const references = db.references().filter((r) => r.feel);
     for (let i = 0; i < 3; i++) {
       const nudges = await this.studied(db.nudges());
       const brief: Brief = await this.ask(P.planPrompt({
-        settings: s, strategy: db.strategy(), lessons: db.lessons(), trends, now: this.now(), rejected, nudges, look: db.get<string>('look'), kept: this.d.kept.list(),
+        settings: s, strategy: db.strategy(), lessons: db.lessons(), trends, now: this.now(), rejected, nudges, references, look: db.get<string>('look'), kept: this.d.kept.list(),
         videos: this.withMetrics(db.videos('published', 'scheduled')),
       }), P.BriefSchema);
       if (s.format === 'video' || s.format === 'short') brief.format = s.format;
       brief.targetSeconds = P.targetSeconds(brief, s);
       const twin = P.tooClose(brief, made);
       if (twin) { rejected.push(`"${brief.title}" repeats "${twin.details?.title ?? twin.title}"`); continue; }
-      const id = randomUUID();
-      const v: Video = {
-        id, status: 'planned', format: brief.format, title: brief.title, brief, details: null, critique: null, dir: join(this.d.videosDir, id),
-        sessionId: null, feedback: null, youtubeId: null, uploadUrl: null, publishAt: null, publishedAt: null, reviewed: [], attempts: 0, error: null,
-        createdAt: this.now(), updatedAt: this.now(), making: { step: 'plan', pieces: [], inspection: null },
-      };
-      db.saveVideo(v);
+      const { id } = this.begin(brief, { references: references.map((r) => r.id) });
+      db.set('startNext', null);
       db.useNudges(nudges.map((n) => n.id), id);
       db.addActivity('hermes', `Planned "${brief.title}"${nudges.length ? ', following your nudge' : ''}`, id);
       return;
     }
     throw new Error('Hermes kept repeating earlier videos.');
+  }
+
+  private begin(brief: Brief, more: Pick<Video, 'order' | 'references'>): Video {
+    const id = randomUUID();
+    const v: Video = {
+      id, status: 'planned', format: brief.format, title: brief.title, brief, details: null, critique: null, dir: join(this.d.videosDir, id),
+      sessionId: null, feedback: null, youtubeId: null, uploadUrl: null, publishAt: null, publishedAt: null, reviewed: [], attempts: 0, error: null,
+      createdAt: this.now(), updatedAt: this.now(), making: { step: 'plan', pieces: [], inspection: null }, ...more,
+    };
+    this.d.db.saveVideo(v);
+    return v;
+  }
+
+  /** A single video is planned once. After that there is only the owner's word to wait for. */
+  private async orderStep(order: Order): Promise<boolean> {
+    const { db } = this.d;
+    const v = db.videos()[0];
+    if (v) { this.set(v.status === 'awaiting_approval' ? 'waiting' : 'idle', v.status === 'failed' ? 'This video did not work out' : v.status === 'finished' ? 'Your video is done' : 'Your video is ready'); return false; }
+    await this.ready();
+    this.set('planning', 'Hermes is planning your video');
+    const s = db.settings();
+    this.d.hermes.writeSoul(P.orderSoul(s));
+    const brief: Brief = await this.ask(P.orderPrompt(order, s), P.BriefSchema);
+    brief.format = order.format;
+    brief.targetSeconds = P.orderSeconds(order, brief);
+    db.addActivity('hermes', `Planned "${brief.title}"`, this.begin(brief, { order }).id);
+    return true;
   }
 
   /** Looks at the channels that nudges name, once each, so Hermes knows what "like that one" means. */
@@ -281,12 +439,7 @@ export class Engine {
       try {
         const c = await this.d.youtube.study(who);
         if (!c) { db.describeNudge(n.id, ''); db.addActivity('hydrogen', `${who} was not found on YouTube, so Hermes only has your words`); continue; }
-        const { media } = await this.d.studio();
-        const sheet = join(this.d.videosDir, `study-${n.id}.jpg`);
-        mkdirSync(this.d.videosDir, { recursive: true });
-        try { await tile(media, c.pictures, sheet); } finally { rmSync(dirname(c.pictures[0]), { recursive: true, force: true }); }
-        const looks = (await this.d.claude.look(sheet, P.STUDY, via, this.abort?.signal)).slice(0, 2000);
-        rmSync(sheet, { force: true });
+        const looks = await this.describePictures(c.pictures, n.id, P.STUDY, via);
         db.describeNudge(n.id, `${looks} Usual length: ${c.seconds} seconds. Its newest titles: ${c.titles.map((t) => `"${t}"`).join(', ')}`);
         db.addActivity('claude', `Looked at how ${who} makes its videos`);
       } catch (e) {
@@ -298,6 +451,57 @@ export class Engine {
     }
     this.set('planning', 'Hermes is choosing the next video');
     return db.nudges();
+  }
+
+  /** Has Claude describe pictures from another channel, side by side on one sheet. The pictures are deleted. */
+  private async describePictures(pictures: string[], name: string, question: string, via: Route): Promise<string> {
+    const sheet = join(this.d.videosDir, `study-${name}.jpg`);
+    try {
+      const { media } = await this.d.studio();
+      mkdirSync(this.d.videosDir, { recursive: true });
+      await tile(media, pictures, sheet);
+      return (await this.d.claude.look(sheet, question, via, this.abort?.signal)).slice(0, 2500);
+    } finally {
+      rmSync(dirname(pictures[0]), { recursive: true, force: true });
+      rmSync(sheet, { force: true });
+    }
+  }
+
+  /** The channels whose feel a video was planned with. One that was added later waits for the next video. */
+  private referencesOf(v: Video): Reference[] { return this.d.db.references().filter((r) => r.feel && v.references?.includes(r.id)); }
+
+  /** One that was read without pictures is looked at again once an AI that can see is at work. */
+  private toLookAt(via: Route | null): Reference | undefined {
+    return this.d.db.references().find((x) => (!x.feel || (!x.feel.looks && via?.sees)) && (!x.problem || this.now() - x.problem.at > 6 * HOUR));
+  }
+
+  /** Looks at one channel that the owner wants this one to feel like. False when there is none left to look at. */
+  private async getFeel(): Promise<boolean> {
+    const { db, router } = this.d;
+    if (!this.toLookAt(router.pick('claude'))) return false;
+    await this.ready();
+    const via = router.pick('claude')!;
+    const r = this.toLookAt(via);
+    if (!r) return false;
+    this.set('learning', `Getting a feel for ${r.title}`);
+    try {
+      const c = await this.d.youtube.feel(r.id);
+      if (!c) throw new Error('It has no public videos.');
+      const see = via.sees && c.pictures.length > 0;
+      if (via.sees && !see) throw new Error('Its pictures could not be loaded.');
+      if (!see && c.pictures[0]) rmSync(dirname(c.pictures[0]), { recursive: true, force: true });
+      const looks = see ? await this.describePictures(c.pictures, r.id, P.feelQuestion(c.inside), via) : '';
+      db.updateReference(r.id, { feel: { looks, length: c.length, titles: c.titles }, problem: undefined });
+      db.addActivity('claude', `Got a feel for ${r.title}`);
+    } catch (e) {
+      if (this.abort?.signal.aborted || e instanceof ReconnectError) throw e;
+      const why = router.explain(via, e as Error);
+      if (why instanceof LimitError || why instanceof SignedOutError || why instanceof KeyError) throw why;
+      db.updateReference(r.id, { problem: { at: this.now(), text: (e as Error).message } });
+      db.addActivity('hydrogen', `${r.title} could not be looked at: ${(e as Error).message}`);
+    }
+    this.d.changed();
+    return true;
   }
 
   private async trends(s: Settings): Promise<TrendItem[]> {
@@ -317,6 +521,7 @@ export class Engine {
     switch (v.status) {
       case 'planned':
         mkdirSync(v.dir, { recursive: true });
+        if (this.d.single && existsSync(this.d.single.media)) renameSync(this.d.single.media, join(v.dir, 'media'));
         copyFileSync(this.d.kit, join(v.dir, 'hydrogen_kit.py'));
         v.kept = this.d.kept.give(v.dir).map((k) => k.id);
         return this.move(v, 'producing');
@@ -348,9 +553,14 @@ export class Engine {
     const frames = await this.frames(v);
     const notesFile = join(v.dir, 'notes.md');
     const notes = existsSync(notesFile) ? readFileSync(notesFile, 'utf8').slice(0, 4000) : '';
-    v.details = await this.ask(P.detailsPrompt(v, db.lessons(), s, notes, frames || 'Nobody could look at it. Go by the notes, and only name what they say.'), P.DetailsSchema);
+    v.details = await this.ask(P.detailsPrompt(v, db.lessons(), s, notes, frames || 'Nobody could look at it. Go by the notes, and only name what they say.', this.referencesOf(v)), P.DetailsSchema);
     v.title = v.details.title;
     db.addActivity('hermes', `Titled it "${v.title}"`, v.id);
+    if (this.d.single) {
+      this.move(v, 'awaiting_approval');
+      db.addNotice('action', 'Your video is ready', `"${v.title}" is finished. Watch it, download it, or say what should change.`, { type: 'review', label: 'Watch', videoId: v.id });
+      return;
+    }
     // The mode is read again: the owner may have switched while this was running.
     if (db.settings().mode === 'auto') return this.move(v, 'publishing');
     this.move(v, 'awaiting_approval');
@@ -383,7 +593,7 @@ export class Engine {
     const { db } = this.d;
     const s = db.settings();
     const plan = db.strategy() ?? DEFAULT_STRATEGY;
-    const perWeek = s.postsPerWeek ?? plan.postsPerWeek;
+    const perWeek = s.postsPerWeek ?? Math.min(MOST_PER_WEEK, plan.postsPerWeek);
     const times = db.videos('published', 'scheduled').map((v) => v.publishAt ?? v.publishedAt ?? 0).sort((a, b) => a - b);
     if (!times.length) return null;
     const last = times[times.length - 1];
@@ -469,16 +679,18 @@ export class Engine {
     const { db } = this.d;
     const v = db.videos('published').find((x) => !x.critique && (db.get<number>(`critique:${x.id}`) ?? 0) < 2 && existsSync(join(x.dir, 'final.mp4')));
     if (!v) return false;
+    await this.ready();
     this.set('learning', 'Hermes is rating the video');
     try {
       const facts = [...frameFacts(await this.frames(v)), ...measureFacts(measuresOf(v.dir))];
       const offered = offers(v.dir);
       const look = db.get<string>('look');
+      const references = this.referencesOf(v);
       if (!facts.length) { db.set(`critique:${v.id}`, 2); this.tidy(v); return true; }
-      const r = await this.ask(P.ratePrompt(v, facts, offered, look), P.RatingSchema);
+      const r = await this.ask(P.ratePrompt(v, facts, offered, look, references), P.RatingSchema);
       this.rate(v, r, facts, 'frames');
-      // The owner's nudge can change the look later. A single video that turned out differently cannot.
-      if (r.look && (!look || db.nudges().length)) { db.set('look', r.look.slice(0, 1500)); db.addActivity('hermes', look ? 'Changed the channel\'s look' : 'Wrote down the channel\'s look', v.id); }
+      // The owner's nudge or chosen channels can change the look later. A single video that turned out differently cannot.
+      if (r.look && (!look || db.nudges().length || references.length)) { db.set('look', r.look.slice(0, 1500)); db.addActivity('hermes', look ? 'Changed the channel\'s look' : 'Wrote down the channel\'s look', v.id); }
       const names = new Set(offered.map((o) => o.name));
       const kept = this.d.kept.take(v.dir, r.keep.filter((n) => names.has(n)), v.id);
       if (kept.length) db.addActivity('hermes', `Keeps for later videos: ${kept.map((k) => k.name).join(', ')}`, v.id);
@@ -514,7 +726,7 @@ export class Engine {
   }
 
   /** Refreshes the numbers on the dashboard now. */
-  async refresh() { if (!this.d.blocked()) await this.sync(true); }
+  async refresh() { if (!this.d.single && !this.d.blocked()) await this.sync(true); }
 
   private async review(): Promise<boolean> {
     const { db, youtube } = this.d;
@@ -524,6 +736,7 @@ export class Engine {
       return passed.length ? [{ v, passed, hours: Math.round(age) }] : [];
     }).slice(0, 5);
     if (!due.length) return false;
+    await this.ready();
     this.set('learning', 'Hermes is studying the results');
     await this.sync(true);
     const s = db.settings();
@@ -542,7 +755,7 @@ export class Engine {
     }), P.ReviewSchema);
     db.retireLessons(r.retireLessonIds);
     for (const l of r.lessons) { db.addLesson(l.text, l.evidence, due[0].v.id); db.addActivity('hermes', `Learned: ${l.text}`, due[0].v.id); }
-    db.set('strategy', r.strategy);
+    db.set('strategy', { ...r.strategy, postsPerWeek: Math.min(MOST_PER_WEEK, r.strategy.postsPerWeek) });
     if (r.tellTheOwner) db.addNotice('decision', r.tellTheOwner.title, r.tellTheOwner.body);
     for (const x of r.ratings) { const d = detail[x.video - 1]; if (d) this.rate(d.video, x, d.facts, 'results'); }
     for (const { v, passed } of due) { v.reviewed.push(...passed); db.saveVideo(v); }

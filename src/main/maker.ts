@@ -14,6 +14,17 @@ import { checkPiece, fileOf, folderOf, type Plan } from './studio/pieces';
 
 export interface Studio { blender: string | null; filmcraft: string | null; media: MediaTools; encoders: string[]; gpu: boolean; craft: (dir: string) => CraftServer[] }
 
+/** What may work on this video. The owner can leave programs out of a single video, and then nobody gets them. */
+export function allowed(studio: Studio, { order }: Pick<Video, 'order'>): Studio {
+  if (!order) return studio;
+  return {
+    ...studio, blender: order.without.includes('blender') ? null : studio.blender,
+    // Left out, FilmCraft does not edit. It is still the voice, unless nobody is to speak.
+    filmcraft: order.narration ? studio.filmcraft : null,
+    craft: (dir) => studio.craft(dir).filter((c) => !order.without.includes(c.id)),
+  };
+}
+
 export interface MakerDeps {
   db: Db;
   claude: Pick<Claude, 'produce'>;
@@ -28,6 +39,8 @@ export interface MakerDeps {
   /** How many whole scenes may render side by side on this computer. */
   renders: number;
   cores: number;
+  /** The computer is short of memory. */
+  tight?: () => boolean;
   /** What Hermes said about the last videos, and what the channel keeps. */
   background: (v: Video) => { well: Point[]; badly: Point[]; look: string | null; kept: Kept[] };
   say: (text: string) => void;
@@ -67,7 +80,7 @@ export class Maker {
 
   async make(v: Video, signal: AbortSignal): Promise<void> {
     const { db } = this.d;
-    const studio = await this.d.studio();
+    const studio = allowed(await this.d.studio(), v);
     v.making ??= { step: 'assemble', pieces: [], inspection: null, begun: Boolean(v.sessionId) }; // Begun before there were teams.
     const m = v.making;
     m.pieces ??= (m.scenes ?? []).map((s) => ({ ...s, role: 'scene', needs: [] })); // Begun when there were only scenes.
@@ -123,7 +136,7 @@ export class Maker {
   private input(v: Video, studio: Studio): P.ProduceInput {
     const s: Settings = this.d.db.settings();
     const craft = studio.craft(v.dir).map((c) => nameOf(c.id));
-    return { video: v, settings: s, lessons: this.d.db.lessons(), craft, sees: this.route().sees, ...this.d.background(v) };
+    return { video: v, settings: s, lessons: this.d.db.lessons(), craft, sees: this.route().sees, blender: Boolean(studio.blender), ...this.d.background(v) };
   }
 
   /** Everything the supervisor knows, for a new conversation in the middle of the work. */
@@ -136,7 +149,7 @@ export class Maker {
     const { v, holder, piece } = w;
     const { db } = this.d;
     const via = this.route();
-    const studio = await this.d.studio();
+    const studio = allowed(await this.d.studio(), v);
     if ((holder.via ?? 'claude') !== via.id) holder.sessionId = null;
     holder.via = via.id;
     const crew = v.making!.pieces.length > 0;
@@ -146,7 +159,7 @@ export class Maker {
       job: {
         dir: v.dir, format: v.format, targetSeconds: v.brief.targetSeconds, blender: studio.blender, filmcraft: studio.filmcraft, media: studio.media, encoders: studio.encoders, gpu: studio.gpu, sees: via.sees, renders: this.d.renders,
         ...(piece ? { part: piece.id, role: piece.role } : {}),
-        ...(crew && this.d.renders > 1 ? { threads: Math.max(2, Math.floor(this.d.cores / this.d.renders)) } : {}),
+        threads: threadsFor(this.d.cores, crew ? this.d.renders : 1),
       },
       // Reading out a given text needs no big model.
       prompt: text, via: piece?.role === 'voice' ? { ...via, model: via.quick } : via, folder: piece && folderOf(piece), sessionId: holder.sessionId, craft: piece ? craftFor(piece, craft) : craft, signal: w.signal,
@@ -192,6 +205,7 @@ export class Maker {
   private oneProgram(v: Video, studio: Studio): string {
     const scenes = v.making!.pieces.filter((p) => p.role === 'scene');
     const others = sceneApps(studio.craft(v.dir).map((c) => nameOf(c.id))).slice(1);
+    if (!studio.blender) return '';
     return scenes.length < 3 || !others.length || scenes.some((p) => p.app !== 'blender') ? '' : P.ALL_BLENDER;
   }
 
@@ -206,23 +220,26 @@ export class Maker {
     const uses = [...plan.scenes.flatMap((s) => s.uses), ...(plan.thumbnail?.uses ?? [])];
     const unknown = uses.find((id) => !plan.models.some((x) => x.id === id));
     if (unknown) return `"uses" names "${unknown}", which is not in "models". Things in the folder kept belong in the task instead.`;
+    if (!studio.blender && plan.models.length) return 'There are no model builders, because Blender is not used for this video. Leave "models" and every "uses" empty, and describe what a scene shows in its own task.';
     const total = plan.scenes.reduce((n, s) => n + s.seconds, 0);
     if (total < v.brief.targetSeconds * .6 || total > v.brief.targetSeconds * 1.6) return `The scenes add up to ${total.toFixed(0)} seconds, but the video should run about ${v.brief.targetSeconds}.`;
     const lost = plan.lines.find((l) => { const s = plan.scenes.find((x) => x.id === l.scene); return !s || l.at >= s.seconds; });
     if (lost) return `The line "${lost.text.slice(0, 80)}" is not inside a scene. "at" counts from the start of its own scene.`;
-    if (!existsSync(join(v.dir, 'style.py'))) return 'It is fine, but style.py is not there.';
+    const style = P.styleFile(Boolean(studio.blender));
+    if (!existsSync(join(v.dir, style))) return `It is fine, but ${style} is not there.`;
 
     const lines = studio.filmcraft ? plan.lines : [];
-    const apps = sceneApps(studio.craft(v.dir).map((c) => nameOf(c.id)));
+    const apps = sceneApps(studio.craft(v.dir).map((c) => nameOf(c.id)), Boolean(studio.blender));
     const piece = (id: string, role: Piece['role'], name: string, task: string, needs: string[] = [], seconds = 0): Piece => ({ id, role, name: name.replace(/:\s*/g, ' ').trim(), task, needs, seconds, state: 'waiting', sessionId: null, via: null });
     v.making!.lines = lines;
     v.making!.pieces = [
       ...(lines.length ? [piece('voice', 'voice', 'Voice', 'The narration')] : []),
       // A model that nobody uses would only cost time.
       ...plan.models.filter((x) => uses.includes(x.id)).map((x) => piece(x.id, 'model', x.name, x.task)),
-      ...plan.scenes.map((x) => ({ ...piece(x.id, 'scene', x.name, x.task, x.uses, x.seconds), app: apps.includes(x.app) ? x.app : 'blender' as const })),
+      ...plan.scenes.map((x) => ({ ...piece(x.id, 'scene', x.name, x.task, x.uses, x.seconds), app: apps.includes(x.app) ? x.app : apps[0] })),
       piece('sound', 'sound', 'Sound', plan.sound, lines.length ? ['voice'] : []),
-      ...(v.format === 'video' ? [piece('thumbnail', 'thumbnail', 'Thumbnail', plan.thumbnail?.task ?? 'The strongest moment of the video.', plan.thumbnail?.uses)] : []),
+      // Without Blender the supervisor makes it at the end, from the best frame.
+      ...(v.format === 'video' && studio.blender ? [piece('thumbnail', 'thumbnail', 'Thumbnail', plan.thumbnail?.task ?? 'The strongest moment of the video.', plan.thumbnail?.uses)] : []),
     ];
     return '';
   }
@@ -244,7 +261,7 @@ export class Maker {
 
     for (;;) {
       if (!stop && !signal.aborted) {
-        const free = pieces.filter((p) => isOpen(p) && !active.has(p.id) && p.needs.every(there)).sort(sooner).slice(0, team - active.size);
+        const free = pieces.filter((p) => isOpen(p) && !active.has(p.id) && p.needs.every(there)).sort(sooner).slice(0, Math.max(0, (this.d.tight?.() ? 1 : team) - active.size));
         for (const p of free) {
           active.add(p.id);
           begin(this.specialist(v, p, i, studio, signal).finally(() => active.delete(p.id)));
@@ -265,7 +282,7 @@ export class Maker {
     }
     if (signal.aborted) throw new Error('Stopped');
     if (stop) throw stop;
-    for (const p of pieces) if (p.role === 'model' && p.state === 'done') this.offer(v, p);
+    for (const p of pieces) if (p.role === 'model' && p.state === 'done' && !v.order) this.offer(v, p);
   }
 
   /** One specialist, from its task to its report. */
@@ -412,8 +429,17 @@ export class Maker {
   }
 }
 
-/** How many whole scenes this computer can render at the same time. */
-export const renderRoom = (cores: number, memoryGb: number) => (cores >= 12 && memoryGb >= 30 ? 4 : cores >= 8 && memoryGb >= 15 ? 3 : cores >= 4 && memoryGb >= 7 ? 2 : 1);
+/** From 1 for a small computer to 4 for a big one. */
+const sizeOf = (cores: number, memoryGb: number) => (cores >= 12 && memoryGb >= 30 ? 4 : cores >= 8 && memoryGb >= 15 ? 3 : cores >= 4 && memoryGb >= 7 ? 2 : 1);
+
+/**
+ * How many whole scenes render at the same time. Never more than two: one render already uses all the cores or the whole
+ * graphics card it is given, so more of them are not done sooner, and each holds its scene in memory.
+ */
+export const renderRoom = (cores: number, memoryGb: number) => Math.min(2, sizeOf(cores, memoryGb));
+
+/** Processor threads for one of `renders` that run side by side. One or two are left for the owner. */
+export const threadsFor = (cores: number, renders: number) => Math.max(1, Math.floor((cores - (cores >= 8 ? 2 : cores >= 4 ? 1 : 0)) / renders));
 
 /**
  * How many specialists work at the same time when the owner leaves it to Hydrogen. More than can render at once:
@@ -422,7 +448,7 @@ export const renderRoom = (cores: number, memoryGb: number) => (cores >= 12 && m
 export function teamSize(chosen: number | null, via: Pick<Route, 'id'>, kind: string | null, cores: number, memoryGb: number): number {
   if (chosen) return Math.min(8, Math.max(1, chosen));
   if (kind === 'local') return 1; // The same graphics card thinks and renders.
-  const room = renderRoom(cores, memoryGb);
-  if (kind === 'free') return Math.min(2, room); // Free accounts only take a few requests a minute.
-  return [1, 3, 5, 6][room - 1];
+  const size = sizeOf(cores, memoryGb);
+  if (kind === 'free') return Math.min(2, size); // Free accounts only take a few requests a minute.
+  return [1, 3, 5, 6][size - 1];
 }

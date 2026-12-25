@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react';
-import type { Accent, Metrics, Snapshot, UpdateStatus, Video, VideoProgress } from '../../shared/types';
+import type { Metrics, Snapshot, UpdateStatus, Video, VideoProgress } from '../../shared/types';
 import { pointText } from '../../shared/types';
 import { AiSettings } from './Ai';
-import { Backdrop } from './Backdrop';
 import { h, useAction } from './bridge';
 import { ago, count, money, when } from './format';
 import { ConnectYouTube, GoogleKey } from './GoogleKey';
-import { ACCENTS, BACKGROUNDS, GRADIENTS, LANGUAGES, THEMES } from './options';
+import { LANGUAGES } from './options';
 import { MessageKinds, MessagesSetup, messagesOn } from './Messages';
 import { Rhythm } from './Rhythm';
 import { Overall, Steps } from './Steps';
+import { ThemePicker, ThemeRows } from './Themes';
 import { Button, Choices, Problem, Row, Sheet, Switch } from './ui';
 
 export function VideoSheet({ video: v, progress, onClose }: { video: Video & { metrics: Metrics | null }; progress: VideoProgress | null; onClose: () => void }) {
@@ -71,10 +71,6 @@ function Rating({ c }: { c: NonNullable<Video['critique']> }) {
   return <div className="rating"><h3>Hermes' rating: {c.score}/10</h3><p className="hint">{c.basis === 'results' ? 'From how viewers reacted.' : 'From the finished frames. Rated again when YouTube has numbers.'}</p>{list('Done well', c.strengths)}{list('Not done well', c.improvements)}</div>;
 }
 
-function Swatches({ label, list, value }: { label: string; list: { value: Accent; label: string }[]; value: Accent }) {
-  return <div className="swatches small" role="radiogroup" aria-label={label}>{list.map((a) => <button key={a.value} type="button" role="radio" aria-checked={value === a.value} aria-label={a.label} title={a.label} data-accent={a.value} onClick={() => h.settings({ accent: a.value })}><i /></button>)}</div>;
-}
-
 function updateLine(u: UpdateStatus): string {
   switch (u.phase) {
     case 'off': return 'This copy does not update itself.';
@@ -103,12 +99,12 @@ export function SettingsSheet({ s, onClose }: { s: Snapshot; onClose: () => void
   const lost = s.youtube.needsReconnect || !s.youtube.connected;
   return (
     <Sheet title="Settings" onClose={onClose}>
-      <h3>{s.channels.length > 1 ? `Channel: ${s.youtube.channel?.title ?? 'not connected'}` : 'Channel'}</h3>
+      {!s.single && <><h3>{s.channels.length > 1 ? `Channel: ${s.youtube.channel?.title ?? 'not connected'}` : 'Channel'}</h3>
       <label className="field"><span>What it is about</span><textarea rows={4} value={about} onChange={(e) => setAbout(e.target.value)} /></label>
       <Rhythm s={s.settings} />
-      {s.channels.length > 1 && <div className="rows"><Row title="Remove this channel" note={sure ? 'It stops here and is signed out. Nothing on YouTube changes. Connect it again later and Hermes still remembers it.' : undefined}>
+      {s.channels.filter((c) => !c.single).length > 1 && <div className="rows"><Row title="Remove this channel" note={sure ? 'It stops here and is signed out. Nothing on YouTube changes. Connect it again later and Hermes still remembers it.' : undefined}>
         {sure ? <Button kind="danger" busy={remove.busy} onClick={async () => { if (await remove.run(() => h.channelRemove(s.channelId))) onClose(); }}>Remove</Button> : <Button kind="quiet" onClick={() => setSure(true)}>Remove</Button>}
-      </Row><Problem text={remove.error} /></div>}
+      </Row><Problem text={remove.error} /></div>}</>}
       <h3>AI</h3>
       <AiSettings s={s} claude={<>
         <Row title="Claude plan" note={s.claude.signedIn ? `Signed in${s.claude.email ? ` as ${s.claude.email}` : ''}` : 'Signed out'}>
@@ -130,14 +126,14 @@ export function SettingsSheet({ s, onClose }: { s: Snapshot; onClose: () => void
           <Switch label="Stay awake for the backup" on={s.settings.backupKeepsAwake} onChange={(backupKeepsAwake) => set({ backupKeepsAwake })} />
         </Row>}
       </div>
-      <h3>Connections</h3>
+      {!s.single && <><h3>Connections</h3>
       <div className="rows">
         <Row title="YouTube" note={lost ? 'Not connected' : s.youtube.channel?.title}>
           {!lost && <Button kind="quiet" busy={yt.busy} onClick={() => yt.run(h.youtubeDisconnect)}>Disconnect</Button>}
         </Row>
         {lost && (s.youtube.hasClient ? <ConnectYouTube /> : <GoogleKey />)}
         <Problem text={yt.error} />
-      </div>
+      </div></>}
       <h3>Studio</h3>
       <div className="rows">
         <Row title="Hardware acceleration" note={!s.settings.hardwareAcceleration ? 'Off. Everything runs on the processor. The app window changes after a restart.' : s.hardware ? `Rendering: ${s.hardware.renderer}. Encoding: ${s.hardware.encoderName}.` : 'Checking your graphics card'}>
@@ -146,17 +142,12 @@ export function SettingsSheet({ s, onClose }: { s: Snapshot; onClose: () => void
         <Row title="Start with Windows"><Switch label="Start with Windows" on={s.settings.launchAtLogin} onChange={(launchAtLogin) => set({ launchAtLogin })} /></Row>
         {s.tools.some((t) => t.state !== 'ready') && <Row title="Missing apps" note={s.tools.filter((t) => t.state !== 'ready').map((t) => t.name).join(', ')}><Button busy={s.tools.some((t) => t.state === 'installing')} onClick={() => h.installStudio()}>Install</Button></Row>}
       </div>
-      <h3>Look</h3>
+      <h3>Theme</h3>
+      <ThemePicker s={s.settings} />
       <div className="rows">
-        <Row title="Color"><Swatches label="Color" list={ACCENTS} value={s.settings.accent} /></Row>
-        <Row title="Gradient"><Swatches label="Gradient" list={GRADIENTS} value={s.settings.accent} /></Row>
-        <Row title="Appearance"><Choices label="Appearance" value={s.settings.theme} options={THEMES} onChange={(theme) => set({ theme })} /></Row>
+        <ThemeRows s={s.settings} />
         <Row title="Language"><Choices label="Language" value={s.settings.language} options={LANGUAGES} onChange={(language) => set({ language })} /></Row>
       </div>
-      <h3>Background</h3>
-      <div className="backgrounds" role="radiogroup" aria-label="Background">{BACKGROUNDS.map((b) => (
-        <button key={b.value} type="button" role="radio" aria-checked={s.settings.background === b.value} onClick={() => set({ background: b.value })}><span className="preview"><Backdrop kind={b.value} /></span><b>{b.label}</b><span>{b.moving ? 'Moving' : 'Still'}</span></button>
-      ))}</div>
       <h3>Updates</h3>
       <div className="rows">
         <Row title={`Hydrogen ${s.update.version}`} note={updateLine(s.update)}>

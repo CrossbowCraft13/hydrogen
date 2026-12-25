@@ -56,7 +56,7 @@ interface Spark { from: string; to: string; t: number; speed: number; size: numb
 const plain = (id: string) => (isCrew(id) ? id.split(':').pop()!.replace(/-/g, ' ').replace(/^./, (x) => x.toUpperCase()) : id);
 export const sentence = (c: LiveCall, names: Map<string, string>) => `${names.get(c.from) ?? plain(c.from)} to ${names.get(c.to) ?? plain(c.to)}`;
 
-/** Everything Hydrogen talks to, as a web. Light runs along a thread while two of them are talking. */
+/** Everything Hydrogen talks to. Each floats freely, with a link to whoever it works with. Light runs along a thread while two of them are talking. */
 export function Web({ live, channels, progress }: { live: Live; channels: ChannelTab[]; progress: VideoProgress | null }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -87,9 +87,9 @@ export function Web({ live, channels, progress }: { live: Live; channels: Channe
     const list = ids.split(',');
     const at = place(list);
     const crew = list.filter(isCrew);
-    const links = [...HOME_LINKS, ...list.filter((id) => (crew.length ? isCrew(id) : !FIXED[id])).map((id) => ['claude', id] as [string, string])];
-    const rim = list.filter((id) => id !== 'hydrogen' && id !== 'claude' && !isCrew(id))
-      .sort((a, b) => Math.atan2(at[a][1], at[a][0]) - Math.atan2(at[b][1], at[b][0]));
+    const tools = list.filter((id) => !FIXED[id] && !isCrew(id));
+    /** One link for everything: a program hangs on the specialist who used it last, or else on Claude. */
+    const linksNow = (recent: LiveCall[]) => [...HOME_LINKS, ...crew.map((id) => ['claude', id] as [string, string]), ...tools.map((id) => [recent.find((x) => x.to === id && crew.includes(x.from))?.from ?? 'claude', id] as [string, string])];
     const still = lessMotion();
     // Who stays, stays where it is. A new specialist comes out of Claude.
     const bodies = everyone.current;
@@ -98,11 +98,10 @@ export function Web({ live, channels, progress }: { live: Live; channels: Channe
     let sparks: Spark[] = [];
     let seen = seenCall.current ?? now.current.recent[0]?.id ?? 0;
     let w = 0, H = 0, frame = 0, last = performance.now(), feed = 0;
-    let colors: Record<string, string> = {}, ink = '';
+    let colors: Record<string, string> = {};
 
     const paint = () => { // Theme colors are read again now and then, so a new theme shows without a reload.
       const css = getComputedStyle(document.documentElement);
-      ink = css.getPropertyValue('--ink').trim();
       const accent = css.getPropertyValue('--accent').trim();
       colors = Object.fromEntries(list.map((id) => [id, look(id).color.startsWith('var') ? accent : look(id).color]));
     };
@@ -148,22 +147,7 @@ export function Web({ live, channels, progress }: { live: Live; channels: Channe
       }
 
       g.clearRect(0, 0, w, H);
-      const mid = bodies.get('hydrogen')!;
-      // The spiral of the web: threads between neighbours, at three distances from the middle.
-      g.strokeStyle = ink;
-      g.lineWidth = 1;
-      for (const [k, alpha] of [[.36, .07], [.68, .08], [1, .1]] as const) {
-        g.globalAlpha = alpha;
-        g.beginPath();
-        rim.forEach((id, i) => {
-          const a = bodies.get(id)!, b = bodies.get(rim[(i + 1) % rim.length])!;
-          const p = [mid.x + (a.x - mid.x) * k, mid.y + (a.y - mid.y) * k], q = [mid.x + (b.x - mid.x) * k, mid.y + (b.y - mid.y) * k];
-          const cx = (p[0] + q[0]) / 2, cy = (p[1] + q[1]) / 2;
-          g.moveTo(p[0], p[1]);
-          g.quadraticCurveTo(cx + (mid.x - cx) * .12, cy + (mid.y - cy) * .12, q[0], q[1]);
-        });
-        g.stroke();
-      }
+      const links = linksNow(recent);
       const used = active.map((x) => [x.from, x.to] as [string, string]).filter(([a, b]) => !links.some(([c, d]) => (c === a && d === b) || (c === b && d === a)));
       for (const [a, b] of [...links, ...used]) {
         const A = bodies.get(a), B = bodies.get(b);
@@ -174,9 +158,9 @@ export function Web({ live, channels, progress }: { live: Live; channels: Channe
         g.beginPath();
         g.moveTo(A.x, A.y);
         g.quadraticCurveTo((A.x + B.x) / 2 - (B.y - A.y) * s, (A.y + B.y) / 2 + (B.x - A.x) * s, B.x, B.y);
-        g.strokeStyle = on || lit ? colors[b] : ink;
+        g.strokeStyle = colors[b];
         if (on) { g.globalAlpha = .16; g.lineWidth = 8; g.stroke(); }
-        g.globalAlpha = on ? .9 : lit ? .6 : .2;
+        g.globalAlpha = on ? .9 : lit ? .7 : .32;
         g.lineWidth = on ? 1.8 : 1.2;
         g.stroke();
       }
@@ -241,7 +225,7 @@ export function Web({ live, channels, progress }: { live: Live; channels: Channe
           </div>
         )}
       </div>
-      {channels.length > 1 && <p className="hint">Shows all {channels.length} channels together.</p>}
+      {channels.length > 1 && <p className="hint">Shows the work of all {channels.length} tabs together.</p>}
     </section>
   );
 }

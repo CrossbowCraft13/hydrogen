@@ -16,12 +16,31 @@ export class KeyError extends Error {
 }
 
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/**
+ * When a limit ends, from words such as "resets 3:45pm (America/New_York)" or "resets Dec 26 at 5pm". Claude Code writes
+ * them in this computer's own time zone. Hermes passes on only these words, so there is no better source for its limits.
+ */
+export function resetIn(message: string, now: number): number | null {
+  const m = /\bresets?\s+(?:at\s+)?(?:([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:,?\s+at|,)?\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b/i.exec(message);
+  if (!m) return null;
+  const month = m[1] ? MONTHS.indexOf(m[1].toLowerCase()) : null;
+  if (month === -1) return null;
+  const d = new Date(now);
+  if (month !== null) d.setMonth(month, Number(m[2]));
+  d.setHours((Number(m[3]) % 12) + (m[5].toLowerCase() === 'p' ? 12 : 0), Number(m[4] ?? 0), 0, 0);
+  if (d.getTime() <= now) { if (month === null) d.setDate(d.getDate() + 1); else if (now - d.getTime() > 180 * DAY) d.setFullYear(d.getFullYear() + 1); }
+  // Limits of a plan last a week at most. Anything else was read wrongly.
+  return d.getTime() > now && d.getTime() < now + 8 * DAY ? d.getTime() : null;
+}
 
 /** Turns an agent's error text into a limit or sign-in error when it is one. */
 export function classify(message: string, now: number, resetsAt?: number): Error {
   if (/not logged in|please run \/login|logged[ -]?out|authentication_error|invalid (?:bearer|authentication)|oauth token (?:has )?(?:expired|revoked)/i.test(message)) return new SignedOutError();
-  if (resetsAt || /(?:usage|session|weekly|rate|5-hour|plan)[ -]limit|hit your limit|limit reached|\b429\b|too many requests/i.test(message)) {
-    return new LimitError(resetsAt && resetsAt > now ? resetsAt : now + HOUR);
+  if (resetsAt || /(?:usage|session|weekly|rate|5-hour|plan|spend)[ -]limit|hit your (?:[\w-]+ )?limit|limit reached|out of usage credits|\b429\b|too many requests/i.test(message)) {
+    return new LimitError(resetsAt && resetsAt > now ? resetsAt : resetIn(message, now) ?? now + HOUR);
   }
   return new Error(message.trim().slice(0, 600) || 'The agent stopped without an answer.');
 }

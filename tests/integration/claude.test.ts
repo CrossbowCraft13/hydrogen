@@ -59,6 +59,16 @@ hk.lights()
 hk.still('thumb-src.png', 1)
 hk.music('audio/bed.wav', ${sceneSeconds})
 print('hello from blender')
+import os
+if os.name == 'nt':
+    import ctypes
+    k = ctypes.windll.kernel32
+    k.GetCurrentProcess.restype = ctypes.c_void_p
+    k.GetPriorityClass.argtypes = [ctypes.c_void_p]
+    back = k.GetPriorityClass(k.GetCurrentProcess()) == 0x4000
+else:
+    back = os.getpriority(os.PRIO_PROCESS, 0) >= 10
+print('the owner goes first', back)
 `;
 
 it.skipIf(!real.claude)('says when a saved conversation is gone, so that the work can start again', async () => {
@@ -97,6 +107,7 @@ describe.skipIf(!real.claude || !real.blender || !real.ffmpeg || !real.filmcraft
     expect(results[0]).toContain('scene.py');
     expect(results[0]).not.toMatch(/denied|permission/i);
     expect(results[1]).toContain('hello from blender');
+    expect(results[1]).toContain('the owner goes first True');
     expect(results[2]).toMatch(/line\.wav: \d/);
     expect(results[5]).toContain('image');
     expect(results[6]).toContain('Passed');
@@ -199,7 +210,7 @@ describe.skipIf(!real.claude)('the real Claude Code', () => {
   });
   it('sees that nobody is signed in', async () => {
     const c = new Claude(() => real.claude, { command: '', args: [], env: {} }, { CLAUDE_CONFIG_DIR: join(work, 'empty') });
-    expect((await c.account()).signedIn).toBe(false);
+    expect((await c.account())?.signedIn).toBe(false);
   });
   it('starts the browser sign-in and hands over the address', async () => {
     const c = new Claude(() => real.claude, { command: '', args: [], env: {} }, { CLAUDE_CONFIG_DIR: join(work, 'login'), BROWSER: 'true' });

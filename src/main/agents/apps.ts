@@ -40,14 +40,15 @@ export function appsOf(p: Pick<Piece, 'role' | 'app'>): string[] {
 export const craftFor = <T extends { id: string }>(p: Pick<Piece, 'role' | 'app'>, craft: T[]) => craft.filter((c) => appsOf(p).includes(nameOf(c.id)));
 
 /** The part of the instructions about the connected apps. */
-export function appList(craft: string[], dir: string): string {
+export function appList(craft: string[], dir: string, blender = true): string {
+  const others = blender ? 'Blender or ffmpeg' : 'ffmpeg';
   return craft.length ? `
 # The ArtCraft apps
-They are connected and yours to use, as much as Blender. Each does its own job better and faster than Blender or ffmpeg would. "a > b" means first a, then b. Files need their full path inside ${dir}. When a command refuses, its answer names the right parameters, and each app can list its commands.
+They are connected and yours to use${blender ? ', as much as Blender' : ''}. Each does its own job better and faster than ${others} would. "a > b" means first a, then b. Files need their full path inside ${dir}. When a command refuses, its answer names the right parameters, and each app can list its commands.
 ${craft.flatMap((c) => (HOW[c] ? [`- ${HOW[c]}`] : [])).join('\n')}
-If one of them does not start or fails twice at the same step, do that step with Blender or ffmpeg.
+If one of them does not start or fails twice at the same step, do that step with ${others}.
 ` : '';
 }
 
 /** Which programs can make a scene here. */
-export const sceneApps = (craft: string[]): NonNullable<Piece['app']>[] => ['blender', ...(craft.includes('EffectCraft') ? ['effectcraft' as const] : []), ...(craft.includes('AniCraft') ? ['anicraft' as const] : [])];
+export const sceneApps = (craft: string[], blender = true): NonNullable<Piece['app']>[] => [...(blender ? ['blender' as const] : []), ...(craft.includes('EffectCraft') ? ['effectcraft' as const] : []), ...(craft.includes('AniCraft') ? ['anicraft' as const] : [])];

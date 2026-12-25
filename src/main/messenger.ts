@@ -6,7 +6,7 @@ import type { ChildProcess } from 'node:child_process';
 import type { ChatPlatform, Messaging } from '../shared/types';
 import { agentEnv, killTree, run, start } from './proc';
 
-/** The plugin that hands every incoming message to Hydrogen. Nothing ever reaches a language model on this way. */
+/** The plugin that hands every incoming message to Hydrogen, and to nothing else. Hydrogen decides what Hermes gets to read. */
 const PLUGIN = `import json, os, time
 
 
@@ -201,7 +201,7 @@ export class Messenger {
       this.stop();
       this.d.save({ ...s, owner: { user: m.user, chat: m.chat, name: m.name } });
       this.listen();
-      await this.send('Connected. Hydrogen writes to you here. Send "status" at any time to see what it is doing.').catch(() => {});
+      await this.send('Connected. Hydrogen writes to you here, and you can write back as you would to a person. Ask what is going on, or say what should change.').catch(() => {});
       return;
     }
     if (m.user !== s.owner.user || m.chat !== s.owner.chat) return;
@@ -214,6 +214,17 @@ export class Messenger {
     const mine = this.sending.catch(() => {}).then(() => this.deliver(text, picture));
     this.sending = mine;
     return mine;
+  }
+
+  /** Shows the owner that an answer is on its way. Slack has no such sign for bots like this one. */
+  typing(): boolean {
+    const s = this.d.load();
+    if (!s?.owner || s.platform === 'slack') return false;
+    const chat = encodeURIComponent(s.owner.chat);
+    const [url, headers] = s.platform === 'telegram' ? [`${this.d.config ? String(this.d.config.base_url) : 'https://api.telegram.org/bot'}${s.token}/sendChatAction?chat_id=${chat}&action=typing`, {}]
+      : [`https://discord.com/api/v10/channels/${chat}/typing`, { authorization: `Bot ${s.token}` }];
+    void fetch(url, { method: 'POST', headers, signal: AbortSignal.timeout(4000) }).then((r) => r.body?.cancel(), () => {});
+    return true;
   }
 
   /** Sends news now, or as soon as it is possible. */
@@ -266,22 +277,30 @@ export class Messenger {
     this.state = { platform: null, phase: 'off', code: null, to: null, link: null, message: '' };
     this.d.changed();
     await gone;
-    // What stays behind when a file is still in use holds no token, and the next connection uses it again.
-    await rm(this.d.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).catch(() => {});
+    // What Hermes started itself can outlive it for a while, and holds its files or writes new ones. A new connection uses the folder again.
+    for (const end = Date.now() + 60_000; ;) {
+      await rm(this.d.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).catch(() => {});
+      await new Promise((r) => setTimeout(r, 500));
+      // What stays behind after that holds no token.
+      if (this.d.load() || !existsSync(this.d.home) || Date.now() > end) return;
+    }
   }
 }
 
 export type Command = { type: 'status' | 'help' | 'pause' | 'resume' } | { type: 'approve' | 'discard'; n: number | null } | { type: 'change'; n: number | null; text: string };
 
-/** Understands what the owner wrote. Anything that is not clear is not guessed. */
-export function parseCommand(text: string): Command | null {
+/**
+ * Understands the exact commands. Everything else is conversation, and nothing is guessed.
+ * A plain yes means approval only when that was asked just before.
+ */
+export function parseCommand(text: string, asked = false): Command | null {
   const t = text.trim().replace(/^\//, '');
   const simple = /^(status|help|pause|resume)[.!]?$/i.exec(t);
   if (simple) return { type: simple[1].toLowerCase() as 'status' };
-  const yes = /^(approve|approved|publish|yes|ok|okay|post it)(?: #?(\d+))?[.!]?$/i.exec(t);
+  const yes = (asked ? /^(approve|approved|publish|post it|yes|ok|okay)(?: #?(\d+))?[.!]?$/i : /^(approve|approved|publish|post it)(?: #?(\d+))?[.!]?$/i).exec(t);
   if (yes) return { type: 'approve', n: yes[2] ? Number(yes[2]) : null };
   const no = /^discard(?: #?(\d+))?[.!]?$/i.exec(t);
   if (no) return { type: 'discard', n: no[1] ? Number(no[1]) : null };
-  const change = /^change(?: #?(\d+))?\s*[:,]?\s+([\s\S]{3,1500})$/i.exec(t);
+  const change = /^change(?: #?(\d+))?\s*[:,]\s*([\s\S]{3,1500})$/i.exec(t);
   return change ? { type: 'change', n: change[1] ? Number(change[1]) : null, text: change[2].trim() } : null;
 }

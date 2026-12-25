@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import type {
-  Activity, ChannelDay, Lesson, Metrics, Notice, NoticeAction, Nudge, Settings, Strategy, Video, VideoStatus,
+  Activity, ChannelDay, Lesson, Metrics, Notice, NoticeAction, Nudge, Reference, Settings, Skin, Strategy, Video, VideoStatus,
 } from '../shared/types';
 import { DEFAULT_SETTINGS, nudgeLength } from '../shared/types';
 
@@ -16,6 +16,14 @@ CREATE TABLE IF NOT EXISTS lessons (id INTEGER PRIMARY KEY, at INTEGER NOT NULL,
 CREATE TABLE IF NOT EXISTS notices (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, action TEXT, read INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, video_id TEXT, actor TEXT NOT NULL, text TEXT NOT NULL);
 `;
+
+/** Up to 1.4.1 there were a color and a background instead of a theme. The closest theme takes their place. */
+function withTheme({ accent, background, ...saved }: Partial<Settings> & { accent?: string; background?: string }): Partial<Settings> {
+  if (saved.skin || !(accent || background)) return saved;
+  const colors: Record<string, Skin> = { teal: 'aurora', aurora: 'aurora', ocean: 'ocean', sunset: 'sunset', rose: 'orchid', orchid: 'orchid', amber: 'ember', ember: 'ember', neon: 'neon', violet: 'cosmos', graphite: 'graphite' };
+  const backgrounds: Record<string, Skin> = { neon: 'neon', shapes: 'neon', stars: 'cosmos', aurora: 'aurora' };
+  return { ...saved, skin: colors[accent ?? ''] ?? backgrounds[background ?? ''] ?? 'hydrogen' };
+}
 
 export class Db {
   private readonly db: DatabaseSync;
@@ -36,7 +44,7 @@ export class Db {
     this.db.prepare('INSERT INTO kv VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
   }
 
-  settings(): Settings { return { ...DEFAULT_SETTINGS, ...(this.get<Partial<Settings>>('settings') ?? {}) }; }
+  settings(): Settings { return { ...DEFAULT_SETTINGS, ...withTheme(this.get<Partial<Settings>>('settings') ?? {}) }; }
 
   updateSettings(patch: Partial<Settings>): Settings {
     const next = { ...this.settings(), ...patch };
@@ -64,6 +72,17 @@ export class Db {
   useNudges(ids: string[], videoId: string) {
     this.set('nudges', this.nudges().map((n) => (ids.includes(n.id) ? { ...n, videoIds: [...n.videoIds, videoId] } : n)).filter((n) => n.videoIds.length < (nudgeLength(n) ?? Infinity)));
   }
+
+  // References: other channels whose feel the owner wants
+
+  references(): Reference[] { return this.get<Reference[]>('references') ?? []; }
+
+  addReference(c: Pick<Reference, 'id' | 'title' | 'avatar'>) { this.set('references', [...this.references(), { id: c.id, title: c.title, avatar: c.avatar, at: this.now() }]); }
+
+  /** Does nothing when the owner has removed it in the meantime. */
+  updateReference(id: string, patch: Partial<Reference>) { this.set('references', this.references().map((r) => (r.id === id ? { ...r, ...patch } : r))); }
+
+  removeReference(id: string) { this.set('references', this.references().filter((r) => r.id !== id)); }
 
   // Videos
 

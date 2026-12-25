@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { ProviderView, Snapshot } from '../../shared/types';
+import type { ProviderView, Snapshot, ToolStatus } from '../../shared/types';
 import { Connect, Connected, Model } from './Ai';
 import { h, useAction } from './bridge';
 import { ChannelTabs } from './Channels';
 import { ConnectYouTube, GoogleKey } from './GoogleKey';
-import { ACCENTS, GRADIENTS, LANGUAGES, THEMES } from './options';
+import { LANGUAGES } from './options';
 import { MessageKinds, messagesOn, MessagesReady, MessagesSetup } from './Messages';
 import { fit, fromSvg, readFile } from './pictures';
 import { Rhythm } from './Rhythm';
+import { ThemePicker, ThemeRows } from './Themes';
 import { Button, Choices, Icon, Mark, Problem, Row, Select, Switch } from './ui';
 
 interface StepProps { s: Snapshot; next: () => void }
@@ -18,35 +19,40 @@ export function Wizard({ s }: { s: Snapshot }) {
   const at = Math.min(s.settings.wizardStep, steps.length - 1);
   const go = (n: number) => void h.settings({ wizardStep: n });
   const Step = steps[at];
-  const heading = useRef<HTMLDivElement>(null);
-  useEffect(() => { heading.current?.focus(); }, [at]);
   return (
     <>
     {s.channels.length > 1 && <header className="top"><Mark size={26} /><ChannelTabs channels={s.channels} at={s.channelId} />
-      <Button kind="quiet" busy={leaving} onClick={() => { setLeaving(true); void h.channelRemove(s.channelId); }}>Cancel this channel</Button></header>}
-    <main className="wizard">
-      <div className="wizard-top">
-        {at > 0 ? <button type="button" className="icon-button" aria-label="Back" onClick={() => go(at - 1)}><Icon name="back" /></button> : <span />}
-        <div className="progress" role="progressbar" aria-label="Setup" aria-valuemin={1} aria-valuemax={steps.length} aria-valuenow={at + 1}><i style={{ transform: `scaleX(${(at + 1) / steps.length})` }} /></div>
-        <span />
-      </div>
-      <div className="step" key={at} ref={heading} tabIndex={-1}><Step s={s} next={() => go(at + 1)} /></div>
-    </main>
+      {s.channels.filter((c) => !c.single).length > 1 && <Button kind="quiet" busy={leaving} onClick={() => { setLeaving(true); void h.channelRemove(s.channelId); }}>Cancel this channel</Button>}</header>}
+    <Pages at={at} count={steps.length} go={go}><Step s={s} next={() => go(at + 1)} /></Pages>
     </>
   );
 }
 
-function Frame({ title, lead, children, action }: { title: string; lead?: ReactNode; children?: ReactNode; action?: ReactNode }) {
+/** One question at a time, with the way back and how far it is. */
+export function Pages({ at, count, go, children }: { at: number; count: number; go: (n: number) => void; children: ReactNode }) {
+  const heading = useRef<HTMLDivElement>(null);
+  useEffect(() => { heading.current?.focus(); }, [at]);
+  return (
+    <main className="wizard">
+      <div className="wizard-top">
+        {at > 0 ? <button type="button" className="icon-button" aria-label="Back" onClick={() => go(at - 1)}><Icon name="back" /></button> : <span />}
+        <div className="progress" role="progressbar" aria-label="Setup" aria-valuemin={1} aria-valuemax={count} aria-valuenow={at + 1}><i style={{ transform: `scaleX(${(at + 1) / count})` }} /></div>
+        <span />
+      </div>
+      <div className="step panel" key={at} ref={heading} tabIndex={-1}>{children}</div>
+    </main>
+  );
+}
+
+export function Frame({ title, lead, children, action }: { title: string; lead?: ReactNode; children?: ReactNode; action?: ReactNode }) {
   return <><h1>{title}</h1>{lead && <p className="lead">{lead}</p>}<div className="step-body">{children}</div>{action && <div className="step-action">{action}</div>}</>;
 }
 
 function Look({ s, next }: StepProps) {
   return (
-    <Frame title="Pick your color" action={<Button kind="main" onClick={next}>Continue</Button>}>
-      <div className="swatches" role="radiogroup" aria-label="Color">
-        {[...ACCENTS, ...GRADIENTS].map((a) => <button key={a.value} type="button" role="radio" aria-checked={s.settings.accent === a.value} aria-label={a.label} data-accent={a.value} onClick={() => h.settings({ accent: a.value })}><i /></button>)}
-      </div>
-      <Choices label="Appearance" value={s.settings.theme} options={THEMES} onChange={(theme) => h.settings({ theme })} />
+    <Frame title="Pick your theme" action={<Button kind="main" onClick={next}>Continue</Button>}>
+      <ThemePicker s={s.settings} />
+      <div className="rows"><ThemeRows s={s.settings} short /></div>
     </Frame>
   );
 }
@@ -161,6 +167,7 @@ function YouTubeStep({ s, next }: StepProps) {
   return (
     <Frame title={missing ? 'Create your channel' : 'Connect your YouTube channel'} action={channel && <Button kind="main" onClick={next}>Continue</Button>}>
       {!hasClient && <GoogleKey />}
+      {!connected && s.channels.length === 1 && <button type="button" className="link" onClick={() => a.run(h.singleAdd)}>No channel? Make a single video without one</button>}
       {hasClient && !connected && <><p className="hint">Have more than one channel? Google asks which one to use.</p><ConnectYouTube /></>}
       {missing && <div className="stack">
         <p>This account has no channel yet. YouTube only allows creating one on its own site, and it takes a few seconds.</p>
@@ -247,6 +254,18 @@ function RhythmStep({ s, next }: StepProps) {
   return <Frame title="How should it post?" lead="Leave anything on automatic and Hermes decides, then adjusts as it learns." action={<Button kind="main" onClick={next}>Continue</Button>}><Rhythm s={s.settings} /></Frame>;
 }
 
+/** The programs, and how far the ones being installed are. */
+export function ToolList({ tools }: { tools: ToolStatus[] }) {
+  return <ul className="tools">
+    {tools.map((t) => (
+      <li key={t.id} data-state={t.state}><span>{t.name}</span>
+        <span className="tool-state">{t.state === 'ready' ? <><Icon name="check" /> Ready</> : t.state === 'installing' ? `${t.detail}${t.progress ? ` ${Math.round(t.progress * 100)}%` : ''}` : t.state === 'error' ? t.detail : 'Not installed'}</span>
+        {t.state === 'installing' && <i className="bar" style={{ transform: `scaleX(${t.progress ?? 0.02})` }} />}
+      </li>
+    ))}
+  </ul>;
+}
+
 function Ready({ s }: StepProps) {
   const a = useAction();
   const [failed, setFailed] = useState<string[]>([]);
@@ -260,14 +279,7 @@ function Ready({ s }: StepProps) {
     <Frame title={missing.length ? 'Last step: the studio' : 'Everything is ready'} lead={missing.length ? 'Claude makes your videos with Blender and the ArtCraft apps. Hydrogen downloads what is missing, about 1 GB, from their official sites.' : 'Claude and Hermes start on your first video now. It can take a few hours, and you can close the window.'}
       action={<div className="stack"><Button kind="main" busy={a.busy} onClick={begin}>{a.busy ? 'Getting ready' : missing.length ? 'Install and start' : 'Start Hydrogen'}</Button>
         {failed.length > 0 && essential && !a.busy && <button type="button" className="link" onClick={() => a.run(h.finish)}>Start without the rest</button>}</div>}>
-      <ul className="tools">
-        {s.tools.map((t) => (
-          <li key={t.id} data-state={t.state}><span>{t.name}</span>
-            <span className="tool-state">{t.state === 'ready' ? <><Icon name="check" /> Ready</> : t.state === 'installing' ? `${t.detail}${t.progress ? ` ${Math.round(t.progress * 100)}%` : ''}` : t.state === 'error' ? t.detail : 'Not installed'}</span>
-            {t.state === 'installing' && <i className="bar" style={{ transform: `scaleX(${t.progress ?? 0.02})` }} />}
-          </li>
-        ))}
-      </ul>
+      <ToolList tools={s.tools} />
       <div className="rows"><Row title="Start with Windows" note="Hydrogen has to be running to make videos."><Switch label="Start with Windows" on={s.settings.launchAtLogin} onChange={(launchAtLogin) => h.settings({ launchAtLogin })} /></Row>
         {!s.power.problem && <Row title="Sleep when everything is done" note="The computer wakes by itself for the next piece of work."><Switch label="Sleep when everything is done" on={s.settings.powerControl} onChange={(powerControl) => h.settings({ powerControl })} /></Row>}</div>
       <Problem text={a.error} />

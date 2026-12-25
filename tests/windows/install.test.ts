@@ -20,7 +20,7 @@ describe.skipIf(process.platform !== 'win32')('a clean Windows computer', () => 
     await tools.installClaude();
     share('HYDROGEN_CLAUDE', tools.claude()!);
     const claude = new Claude(tools.claude, { command: process.execPath, args: [], env: {} });
-    expect((await claude.account()).signedIn).toBe(false);
+    expect((await claude.account())?.signedIn).toBe(false);
     const url = await new Promise<string>((ok, no) => { const s = claude.signIn((u) => { ok(u); s.cancel(); }); s.done.catch(no); });
     expect(new URL(url).hostname).toMatch(/(claude\.ai|claude\.com|anthropic\.com)$/);
   });

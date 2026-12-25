@@ -1,6 +1,4 @@
-import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Db } from '../../src/main/db';
 import { Eta, playThrough, rest } from '../../src/main/eta';
@@ -8,7 +6,8 @@ import { ProgressMeter } from '../../src/main/progress';
 import type { EngineStatus, Piece, Role, Video } from '../../src/shared/types';
 
 const MIN = 60_000;
-const file = () => join(mkdtempSync(join(tmpdir(), 'hydrogen-eta-')), 'a.db');
+/** Kept in memory: these videos are saved thousands of times, which takes minutes on a slow disk. */
+const file = () => ':memory:';
 const piece = (id: string, role: Role, more: Partial<Piece> = {}): Piece => ({ id, role, name: id, task: '', seconds: role === 'scene' ? 8 : 0, needs: [], state: 'waiting', sessionId: null, via: null, ...more });
 const video = (id: string, pieces: Piece[] = [], o: Partial<Video> = {}): Video => ({
   id, status: 'planned', format: 'video', title: id, dir: tmpdir(), sessionId: null, feedback: null, youtubeId: null, uploadUrl: null, publishAt: null, publishedAt: null, details: null, critique: null,
