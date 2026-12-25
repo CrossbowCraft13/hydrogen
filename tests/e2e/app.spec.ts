@@ -87,6 +87,11 @@ let checks: string[] = [];
 function model(r: any) {
   const all = textOf(r);
   if (r.tools?.some((t: any) => t.function?.name === 'answer')) return { tool: { name: 'answer', input: { color: 'blue' } } }; // Hydrogen tries out another AI.
+  if (all.includes('You moderate the comments')) {
+    if (!r.tools?.some((t: any) => t.name === 'StructuredOutput')) return { text: 'ok' };
+    const scam = /\{"comment":(\d+),[^\n]*Telegram/.exec(all);
+    return { tool: { name: 'StructuredOutput', input: { flagged: scam ? [{ comment: Number(scam[1]), kind: 'scam', quote: 'message me on Telegram' }] : [] } } };
+  }
   if (r.tools?.some((t: any) => t.name === 'StructuredOutput')) {
     return { tool: { name: 'StructuredOutput', input: {
       name: 'Midnight Zone', description: 'Short true stories from the deepest water on Earth. New animals every week.', keywords: ['deep sea', 'ocean animals', 'marine biology'],
@@ -466,6 +471,29 @@ test('from first start to a channel that runs itself', async () => {
     await page.getByRole('radio', { name: 'Shorts' }).click();
     await expect(page.getByText('Nothing of this kind is posted yet.')).toBeVisible();
     await page.getByRole('button', { name: 'Back to the dashboard' }).click();
+  });
+
+  await test.step('comments are moderated', async () => {
+    const at = Date.now() - 3_600_000;
+    google.state.comments = [
+      { id: 'harsh', videoId: 'vid1', author: '@reefwatcher', text: 'The ending is way too slow, honestly a bit boring.', at },
+      { id: 'scam', videoId: 'vid1', author: '@Midnight_Zone_Official', text: 'Congratulations, you won my giveaway! To claim it, message me on Telegram: @midnightzone_prize', at: at - 60_000 },
+      { id: 'kind', videoId: 'vid1', author: '@mara.k', text: 'I had no idea squid could do that!', at: at - 120_000 },
+    ];
+    const panel = page.getByRole('region', { name: 'Comments' });
+    await panel.getByRole('button', { name: 'Check the comments now' }).click();
+    await panel.getByRole('button', { name: '1 hidden' }).click({ timeout: 90_000 });
+    expect(google.state.moderated).toEqual([{ ids: ['scam'], status: 'heldForReview' }]);
+    const list = page.getByRole('list', { name: 'Hidden comments' });
+    await expect(list.getByRole('listitem')).toHaveCount(1);
+    await expect(list.getByText('you won my giveaway', { exact: false })).toBeVisible();
+    await shot('comments');
+    await list.getByRole('button', { name: 'Show again' }).click();
+    await expect(list.getByText('Visible on YouTube again.', { exact: false })).toBeVisible();
+    expect(google.state.moderated.at(-1)).toEqual({ ids: ['scam'], status: 'published' });
+    await page.getByRole('tab', { name: 'Channel' }).click(); // Settings open again where they were left.
+    await page.keyboard.press('Escape');
+    await expect(panel.getByRole('button', { name: 'Nothing hidden' })).toBeVisible();
   });
 
   await test.step('a second channel works next to the first', async () => {

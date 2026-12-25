@@ -53,6 +53,11 @@ export interface UploadRequest {
 
 export interface Upload { id: string; title: string; publishedAt: number; seconds: number; thumbnail: string }
 
+/** One comment of a viewer. `parent` is the text it replies to. `updated` changes when it is edited. */
+export interface Comment { id: string; videoId: string; author: string; authorId: string; text: string; at: number; updated: string; parent: string | null }
+/** A comment with the replies that YouTube sends along, which are not always all of them. The comment itself comes first. */
+export interface Thread { id: string; videoId: string; replies: number; comments: Comment[] }
+
 export interface TrendItem { title: string; channel: string; views: number; publishedAt: string; seconds: number }
 
 /** Reads Google's downloaded client file, or returns null when it is not one for a desktop app. */
@@ -405,6 +410,46 @@ export class YouTube {
     return (r?.items ?? []).map((c: any) => String(c.snippet.topLevelComment.snippet.textDisplay).slice(0, 300));
   }
 
+  /** The newest comments on all videos of a channel, in pages of 100. */
+  async threads(channelId: string, pages: number): Promise<Thread[]> {
+    const out: Thread[] = [];
+    let page: string | undefined = '';
+    for (let n = 0; n < pages && page !== undefined; n++) {
+      let r;
+      try {
+        r = await this.get('commentThreads', { part: 'snippet,replies', allThreadsRelatedToChannelId: channelId, order: 'time', maxResults: '100', textFormat: 'plainText', ...(page ? { pageToken: page } : {}) });
+      } catch (e) {
+        if (e instanceof YouTubeError && e.reason === 'commentsDisabled') return out;
+        throw e;
+      }
+      for (const t of r.items ?? []) {
+        const { videoId, topLevelComment: top } = t.snippet;
+        if (!videoId) continue;
+        const first = readComment(top, videoId, null);
+        out.push({ id: t.id, videoId, replies: Number(t.snippet.totalReplyCount ?? 0), comments: [first, ...(t.replies?.comments ?? []).map((c: any) => readComment(c, videoId, first.text))] });
+      }
+      page = r.nextPageToken;
+    }
+    return out;
+  }
+
+  /** The replies to one comment, up to 500. */
+  async replies(thread: string, videoId: string, parent: string): Promise<Comment[]> {
+    const out: Comment[] = [];
+    let page: string | undefined = '';
+    for (let n = 0; n < 5 && page !== undefined; n++) {
+      const r: any = await this.get('comments', { part: 'snippet', parentId: thread, maxResults: '100', textFormat: 'plainText', ...(page ? { pageToken: page } : {}) });
+      out.push(...(r.items ?? []).map((c: any) => readComment(c, videoId, parent)));
+      page = r.nextPageToken;
+    }
+    return out;
+  }
+
+  /** Hides comments from viewers, shows them again, or rejects them. At most 50 at a time. */
+  async moderate(ids: string[], status: 'heldForReview' | 'published' | 'rejected'): Promise<void> {
+    await this.json(`${this.at.api}/comments/setModerationStatus?${new URLSearchParams({ id: ids.join(','), moderationStatus: status })}`, { method: 'POST' });
+  }
+
   /** The channel's public videos, newest first, including those made without Hydrogen. */
   async uploads(max = 200): Promise<Upload[]> {
     const list = (await this.get('channels', { part: 'contentDetails', mine: 'true' })).items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
@@ -499,6 +544,11 @@ export class YouTube {
       title: v.snippet.title, channel: v.snippet.channelTitle, views: Number(v.statistics.viewCount ?? 0), publishedAt: v.snippet.publishedAt.slice(0, 10), seconds: isoSeconds(v.contentDetails.duration),
     }));
   }
+}
+
+function readComment(c: any, videoId: string, parent: string | null): Comment {
+  const s = c.snippet;
+  return { id: c.id, videoId, author: String(s.authorDisplayName ?? ''), authorId: String(s.authorChannelId?.value ?? ''), text: String(s.textDisplay ?? ''), at: Date.parse(s.publishedAt), updated: String(s.updatedAt ?? s.publishedAt), parent };
 }
 
 /** A refused report means the numbers do not exist for this channel. Anything else is a real problem. */

@@ -24,6 +24,9 @@ export interface Settings {
   videoMinutes: number | null;
   shortSeconds: number | null;
   madeForKids: boolean;
+  /** Hide comments that do not belong under the videos. */
+  moderateComments: boolean;
+  commentRules: CommentRules;
   model: 'opus' | 'sonnet';
   launchAtLogin: boolean;
   /** Use the graphics card for rendering, encoding and the interface. */
@@ -78,6 +81,8 @@ export const DEFAULT_SETTINGS: Settings = {
   videoMinutes: null,
   shortSeconds: null,
   madeForKids: false,
+  moderateComments: true,
+  commentRules: 'abuse',
   model: 'opus',
   launchAtLogin: true,
   hardwareAcceleration: true,
@@ -366,6 +371,20 @@ export interface UpdateStatus {
   next: string | null; progress: number; checkedAt: number | null; message: string;
 }
 
+/** What a hidden comment is. */
+export const COMMENT_KINDS = ['scam', 'spam', 'abuse', 'rude'] as const;
+export type CommentKind = (typeof COMMENT_KINDS)[number];
+/** How much is hidden. Each choice covers the ones before it. */
+export type CommentRules = 'spam' | 'abuse' | 'strict';
+export interface HiddenComment {
+  id: string; videoId: string; author: string; text: string; at: number; hiddenAt: number; kind: CommentKind;
+  /** The words of the comment that led to it. */
+  proof: string;
+  /** `public` when the owner let it back in, `failed` when YouTube did not hide it. */
+  state: 'hidden' | 'public' | 'failed';
+}
+export interface CommentCare { busy: boolean; checkedAt: number | null; /** Comments read so far. */ read: number; /** Why new comments have to wait. */ problem: string | null; /** Newest first. */ hidden: HiddenComment[] }
+
 /** A video that is live on the channel, whether Hydrogen made it or not. */
 export interface LibraryItem {
   youtubeId: string;
@@ -429,6 +448,7 @@ export interface Snapshot {
   channels: ChannelTab[];
   nudges: Nudge[];
   references: Reference[];
+  comments: CommentCare;
   progress: VideoProgress | null;
   showcase: { newest: VideoWithMetrics | null; viral: VideoWithMetrics | null };
   live: Live;

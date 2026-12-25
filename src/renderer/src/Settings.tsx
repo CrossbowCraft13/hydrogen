@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import type { NoticeAction, Snapshot, UpdateStatus } from '../../shared/types';
 import { AiSettings } from './Ai';
 import { h, useAction } from './bridge';
+import { CommentsTab } from './Comments';
 import { ago } from './format';
 import { ConnectYouTube, GoogleKey } from './GoogleKey';
 import { MessageKinds, MessagesSetup } from './Messages';
@@ -25,6 +26,7 @@ interface Tab {
 /** The tabs, in their order at the side. A new group of settings is one more line here. */
 const TABS = [
   { id: 'channel', label: 'Channel', icon: 'film', shown: (s) => !s.single, title: (s) => (s.channels.length > 1 ? `Channel: ${s.youtube.channel?.title ?? 'not connected'}` : 'Channel'), body: ChannelTab },
+  { id: 'comments', label: 'Comments', icon: 'chat', shown: (s) => !s.single, body: CommentsTab },
   { id: 'ai', label: 'AI', icon: 'spark', body: AiTab },
   { id: 'messages', label: 'Messages', icon: 'phone', body: MessagesTab },
   { id: 'power', label: 'Power', icon: 'power', body: PowerTab },
