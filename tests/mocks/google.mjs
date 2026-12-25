@@ -10,6 +10,8 @@ export function startGoogle(port = 0) {
     /** With `multi`, each sign-in stays with the channel that was chosen for it. */
     /** Other people's channels, by handle, for nudges that name one. */
     known: new Map(), deleted: [], /** YouTube has no pictures from inside the videos. */ noFrames: false,
+    /** Comments of viewers, newest first: {id, videoId, author, authorId, text, at, updated, status, replies: []}. */
+    comments: [], moderated: [], commentsOff: false, refuse: new Set(), reads: 0,
     multi: false, signedIn: new Map(), others: [], revokes: 0,
   };
   const server = createServer(async (req, res) => {
@@ -97,6 +99,26 @@ export function startGoogle(port = 0) {
       return json({ items });
     }
     if (p === '/api/search') return json({ items: [{ id: { videoId: 'trend1' } }, { id: { videoId: 'trend2' } }] });
+    const written = (c) => ({ id: c.id, snippet: { videoId: c.videoId, authorDisplayName: c.author, authorChannelId: { value: c.authorId ?? `UC-${c.author}` }, textDisplay: c.text, publishedAt: new Date(c.at).toISOString(), updatedAt: new Date(c.updated ?? c.at).toISOString() } });
+    const open = (list) => (list ?? []).filter((c) => (c.status ?? 'published') === 'published');
+    if (p === '/api/commentThreads' && u.searchParams.has('allThreadsRelatedToChannelId')) {
+      if (s.commentsOff) return error(403, 'commentsDisabled');
+      s.reads++;
+      const from = Number(u.searchParams.get('pageToken') ?? 0), max = Number(u.searchParams.get('maxResults'));
+      const all = open(s.comments).filter((c) => (c.channel ?? 'UC1') === u.searchParams.get('allThreadsRelatedToChannelId'));
+      return json({ items: all.slice(from, from + max).map((c) => { const r = open(c.replies); return { id: c.id, snippet: { videoId: c.videoId, topLevelComment: written(c), totalReplyCount: r.length }, ...(r.length ? { replies: { comments: r.slice(-5).map(written) } } : {}) }; }), ...(from + max < all.length ? { nextPageToken: String(from + max) } : {}) });
+    }
+    if (p === '/api/comments/setModerationStatus' && req.method === 'POST') {
+      if (s.quota) return error(403, 'quotaExceeded');
+      const ids = u.searchParams.get('id').split(','), status = u.searchParams.get('moderationStatus');
+      const all = s.comments.flatMap((c) => [c, ...(c.replies ?? [])]);
+      if (ids.length > 50 || ids.some((id) => s.refuse.has(id))) return error(400, 'processingFailure');
+      if (ids.some((id) => !all.some((c) => c.id === id))) return error(404, 'commentNotFound');
+      for (const c of all) if (ids.includes(c.id)) c.status = status;
+      s.moderated.push({ ids, status });
+      res.statusCode = 204; res.end(); return;
+    }
+    if (p === '/api/comments') return json({ items: open(s.comments.find((c) => c.id === u.searchParams.get('parentId'))?.replies).map(written) });
     if (p === '/api/commentThreads') return json({ items: [{ snippet: { topLevelComment: { snippet: { textDisplay: 'The ending was too slow' } } } }] });
     if (p === '/analytics/reports') {
       const metrics = u.searchParams.get('metrics').split(',');

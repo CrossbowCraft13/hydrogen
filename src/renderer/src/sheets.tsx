@@ -3,6 +3,7 @@ import type { Metrics, Snapshot, UpdateStatus, Video, VideoProgress } from '../.
 import { pointText } from '../../shared/types';
 import { AiSettings } from './Ai';
 import { h, useAction } from './bridge';
+import { CommentRows } from './Comments';
 import { ago, count, money, when } from './format';
 import { ConnectYouTube, GoogleKey } from './GoogleKey';
 import { LANGUAGES } from './options';
@@ -102,6 +103,7 @@ export function SettingsSheet({ s, onClose }: { s: Snapshot; onClose: () => void
       {!s.single && <><h3>{s.channels.length > 1 ? `Channel: ${s.youtube.channel?.title ?? 'not connected'}` : 'Channel'}</h3>
       <label className="field"><span>What it is about</span><textarea rows={4} value={about} onChange={(e) => setAbout(e.target.value)} /></label>
       <Rhythm s={s.settings} />
+      <CommentRows s={s.settings} />
       {s.channels.filter((c) => !c.single).length > 1 && <div className="rows"><Row title="Remove this channel" note={sure ? 'It stops here and is signed out. Nothing on YouTube changes. Connect it again later and Hermes still remembers it.' : undefined}>
         {sure ? <Button kind="danger" busy={remove.busy} onClick={async () => { if (await remove.run(() => h.channelRemove(s.channelId))) onClose(); }}>Remove</Button> : <Button kind="quiet" onClick={() => setSure(true)}>Remove</Button>}
       </Row><Problem text={remove.error} /></div>}</>}

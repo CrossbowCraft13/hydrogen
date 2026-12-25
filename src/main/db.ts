@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import type {
-  Activity, ChannelDay, Lesson, Metrics, Notice, NoticeAction, Nudge, Reference, Settings, Skin, Strategy, Video, VideoStatus,
+  Activity, ChannelDay, CommentKind, HiddenComment, Lesson, Metrics, Notice, NoticeAction, Nudge, Reference, Settings, Skin, Strategy, Video, VideoStatus,
 } from '../shared/types';
 import { DEFAULT_SETTINGS, nudgeLength } from '../shared/types';
 
@@ -15,7 +15,13 @@ CREATE TABLE IF NOT EXISTS days (date TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lessons (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, text TEXT NOT NULL, evidence TEXT NOT NULL, video_id TEXT, active INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS notices (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, action TEXT, read INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, video_id TEXT, actor TEXT NOT NULL, text TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, version TEXT NOT NULL, state TEXT NOT NULL, hidden_at INTEGER NOT NULL, data TEXT);
+CREATE INDEX IF NOT EXISTS comments_state ON comments(state);
+CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, replies INTEGER NOT NULL);
 `;
+
+/** `due` is to be hidden, `removed` is gone from YouTube. */
+export type CommentState = HiddenComment['state'] | 'ok' | 'due' | 'removed';
 
 /** Up to 1.4.1 there were a color and a background instead of a theme. The closest theme takes their place. */
 function withTheme({ accent, background, ...saved }: Partial<Settings> & { accent?: string; background?: string }): Partial<Settings> {
@@ -103,6 +109,40 @@ export class Db {
     const rows = this.db.prepare(`SELECT data FROM videos ${where} ORDER BY created_at, rowid`).all(...statuses) as { data: string }[];
     return rows.map((r) => JSON.parse(r.data));
   }
+
+  // Viewers' comments. Only the words of hidden ones are kept, so the owner can judge the decision.
+
+  /** Remembers that a comment was judged. `hit` is set when it has to be hidden. */
+  saveComment(c: Pick<HiddenComment, 'id' | 'videoId' | 'author' | 'text' | 'at'> & { updated: string }, hit: { kind: CommentKind; proof: string; state: CommentState } | null) {
+    const data = hit && JSON.stringify({ id: c.id, videoId: c.videoId, author: c.author, text: c.text.slice(0, 2000), at: c.at, kind: hit.kind, proof: hit.proof });
+    this.db.prepare('INSERT OR REPLACE INTO comments VALUES (?, ?, ?, ?, ?)').run(c.id, c.updated, hit?.state ?? 'ok', this.now(), data);
+  }
+
+  comment(id: string): { version: string; state: CommentState; hiddenAt: number } | null {
+    const r = this.db.prepare('SELECT version, state, hidden_at FROM comments WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    return r ? { version: String(r.version), state: r.state as CommentState, hiddenAt: Number(r.hidden_at) } : null;
+  }
+
+  setCommentState(id: string, state: CommentState, hiddenAt?: number) {
+    this.db.prepare('UPDATE comments SET state = ?, hidden_at = COALESCE(?, hidden_at) WHERE id = ?').run(state, hiddenAt ?? null, id);
+  }
+
+  private commentRows(where: string, limit: number): HiddenComment[] {
+    const rows = this.db.prepare(`SELECT state, hidden_at, data FROM comments WHERE data IS NOT NULL AND ${where} ORDER BY hidden_at DESC, rowid DESC LIMIT ?`).all(limit) as Record<string, unknown>[];
+    return rows.map((r) => ({ ...JSON.parse(String(r.data)), state: r.state, hiddenAt: Number(r.hidden_at) }));
+  }
+
+  commentsDue(): HiddenComment[] { return this.commentRows("state = 'due'", 1000); }
+
+  hiddenComments(limit = 100): HiddenComment[] { return this.commentRows("state IN ('hidden', 'public', 'failed')", limit); }
+
+  /** Drops the words of comments that were hidden before then. That they were judged stays known. */
+  forgetComments(before: number) { this.db.prepare("UPDATE comments SET data = NULL WHERE data IS NOT NULL AND state <> 'due' AND hidden_at < ?").run(before); }
+
+  /** How many replies a comment had when they were last judged. */
+  repliesOf(thread: string): number | null { return (this.db.prepare('SELECT replies FROM threads WHERE id = ?').get(thread) as { replies: number } | undefined)?.replies ?? null; }
+
+  saveReplies(thread: string, replies: number) { this.db.prepare('INSERT OR REPLACE INTO threads VALUES (?, ?)').run(thread, replies); }
 
   // Performance data
 

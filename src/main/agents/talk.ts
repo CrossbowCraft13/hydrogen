@@ -72,6 +72,8 @@ export const TALK_SETTINGS: Partial<Record<keyof Settings, { name: string; value
     postsPerWeek: { name: 'Posts per week', values: '1 to 14, or auto', read: number(1, 14) },
     videoMinutes: { name: 'Video length in minutes', values: '1 to 10, or auto', read: number(1, 10) },
     shortSeconds: { name: 'Short length in seconds', values: '15 to 60, or auto', read: number(15, 60) },
+    moderateComments: { name: 'Hide comments that do not belong there', values: 'on or off', read: yes },
+    commentRules: { name: 'Which comments are hidden', values: 'spam (spam and scams), abuse (also hate, threats and harassment) or strict (also insults)', read: oneOf('spam', 'abuse', 'strict') },
     language: { name: 'Language', values: 'en-US or en-GB', read: oneOf('en-US', 'en-GB') },
     model: { name: 'Claude model', values: 'opus (better) or sonnet (uses less of the plan)', read: oneOf('opus', 'sonnet') },
     effort: { name: 'How long the AI thinks', values: 'auto, low, medium, high, xhigh or max', app: true, read: oneOf('auto', 'low', 'medium', 'high', 'xhigh', 'max') },
@@ -86,6 +88,13 @@ export const TALK_SETTINGS: Partial<Record<keyof Settings, { name: string; value
 })();
 export const plainValue = (v: unknown) => (v === null || v === 'auto' ? 'automatic' : v === true ? 'on' : v === false ? 'off' : String(v));
 const settingLines = (s: Settings, app: boolean) => Object.entries(TALK_SETTINGS).filter(([, x]) => Boolean(x!.app) === app).map(([k, x]) => `- ${k} (${x!.name}): ${cut(plainValue(s[k as keyof Settings]), 2000)}. Can be ${x!.values}.`).join('\n');
+
+/** What was hidden lately, in numbers only. The words of strangers have no place next to what the owner says. */
+function comments(db: Db, now: number): string {
+  const week = db.hiddenComments().filter((c) => c.state === 'hidden' && now - c.hiddenAt < 7 * 86_400_000);
+  const kinds = [...new Set(week.map((c) => c.kind))].map((k) => `${week.filter((c) => c.kind === k).length} ${k}`);
+  return `${db.get<number>('commentsRead') ?? 0} read so far. Hidden in the last 7 days: ${week.length}${kinds.length ? ` (${kinds.join(', ')})` : ''}. The owner sees them in the window under Comments and can bring each one back there.`;
+}
 
 /** Everything about one channel, in words. Fills in the labels on the way. */
 export function subject(s: Subject, i: number, labels: Labels, now: number): string {
@@ -124,6 +133,7 @@ export function subject(s: Subject, i: number, labels: Labels, now: number): str
     ['The owner\'s nudges', db.nudges().map((n) => { const l = `N${labels.nudges.size + 1}`; labels.nudges.set(l, { channel: i, id: n.id }); const last = nudgeLength(n); return `- ${l} (${last === null ? 'every video' : `used for ${n.videoIds.length} of ${last}`}): ${cut(n.text, 300)}`; }).join('\n')],
     ['The channels every video should feel like', db.references().map((r) => `- ${r.title}${r.feel ? '' : r.problem ? `: could not be looked at. ${cut(r.problem.text, 150)}` : ': not looked at yet'}`).join('\n')],
     ['The look every video keeps', cut(db.get<string>('look') ?? '', 1500)],
+    ['Comments', s.single ? '' : comments(db, now)],
     ['Kept for later videos', s.kept.map((k) => k.name).join(', ')],
     ['Settings of this channel', s.single ? '' : settingLines(set, false)],
     ['Waiting for the owner in the window', notices.map((n) => `- ${n.title}: ${cut(n.body, 200)}`).join('\n')],
@@ -193,11 +203,11 @@ Put these in "actions". Hydrogen carries them out and adds a line about each one
 - look: replaces the look every video keeps. "text" is the complete new look.
 - set: changes one of the settings listed below. "setting" is its key, "value" the new value.
 ${singles ? '- A single video belongs to no channel, and the owner downloads it in Hydrogen. Of all this, only pause, resume, approve (the owner is happy with it), change, edit and picture work for it. Change also works after they have it.\n' : ''}- picture: sends the thumbnail of "video", or an overview of its frames when there is none.
-Only possible in Hydrogen's window: deleting a published video, connecting or removing a channel, the channels that the videos should feel like (the Style button), ordering, downloading or deleting a single video, an AI or an account, keys, "made for kids", and watching a video before it is published. Say so when they ask for it.
+Only possible in Hydrogen's window: deleting a published video, connecting or removing a channel, the channels that the videos should feel like (the Style button), ordering, downloading or deleting a single video, an AI or an account, keys, "made for kids", reading, bringing back or removing a hidden comment, and watching a video before it is published. Say so when they ask for it.
 "lookUp" gets you more before you answer: the label of a video for its brief, description, rating and history, or "numbers" for fresh numbers from YouTube. Then you are asked again.
 
 # How Hydrogen works
-You plan each video from the results, your lessons, the owner's nudges and what works in the niche. A Claude, the supervisor, writes the script and hands out jobs to specialists: voice, model builders, an animator for each scene, sound, thumbnail. They work in Blender, EffectCraft, AniCraft, SoundCraft, PhotoCraft and FilmCraft. Claude revises the finished video once, you inspect it once and write the title and description. In manual mode it then waits for the owner. Hydrogen uploads it and schedules it for the best time. You rate every published video, and study YouTube's numbers after 2 days, 1 week and 4 weeks. The next video is planned once the last one has been out for 2 days and you have learned from it, or right away when the owner chose to post daily. At a usage limit the work waits until it ends, or the backup AI takes over.
+You plan each video from the results, your lessons, the owner's nudges and what works in the niche. A Claude, the supervisor, writes the script and hands out jobs to specialists: voice, model builders, an animator for each scene, sound, thumbnail. They work in Blender, EffectCraft, AniCraft, SoundCraft, PhotoCraft and FilmCraft. Claude revises the finished video once, you inspect it once and write the title and description. In manual mode it then waits for the owner. Hydrogen uploads it and schedules it for the best time. You rate every published video, and study YouTube's numbers after 2 days, 1 week and 4 weeks. The next video is planned once the last one has been out for 2 days and you have learned from it, or right away when the owner chose to post daily. Every half hour Hydrogen looks at the new comments on all videos and hides spam, scams and abuse, but never criticism. At a usage limit the work waits until it ends, or the backup AI takes over.
 
 # The app
 ${i.app.map((l) => `- ${l}`).join('\n')}

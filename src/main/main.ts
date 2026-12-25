@@ -11,10 +11,11 @@ import { Hermes } from './agents/hermes';
 import { identityPrompt, IdentitySchema } from './agents/prompts';
 import { clock, type Said } from './agents/talk';
 import { Chat } from './chat';
+import { Moderator } from './comments';
 import { Db } from './db';
 import { Engine } from './engine';
 import { KeptLibrary } from './keep';
-import { forgetPost, readLibrary, refreshLibrary } from './library';
+import { forgetPost, postTitle, readLibrary, refreshLibrary } from './library';
 import { crewNode, LiveLog, watchClaude, watchHermes, watchYouTube } from './live';
 import { renderRoom, teamSize } from './maker';
 import { CHAT_HELP, CHAT_NAMES, Messenger, type News, type Saved as SavedChat } from './messenger';
@@ -118,7 +119,7 @@ async function studio() {
 // Channels. Each one has its own database, Hermes memory, YouTube sign-in and engine, and they all run at once.
 // A single video is the same without the YouTube part: its engine makes one video and stops.
 
-interface Slot { id: string; single: boolean; dir: string; db: Db; hermes: Hermes; kept: KeptLibrary; youtube: YouTube; engine: Engine; meter: ProgressMeter; connecting: AbortController | null; hermesSetup: Promise<void> | null; lastNotice: number }
+interface Slot { id: string; single: boolean; dir: string; db: Db; hermes: Hermes; kept: KeptLibrary; youtube: YouTube; engine: Engine; comments: Moderator; meter: ProgressMeter; connecting: AbortController | null; hermesSetup: Promise<void> | null; lastNotice: number }
 
 function openSlot(id: string): Slot {
   const dir = registry.dir(id);
@@ -129,6 +130,10 @@ function openSlot(id: string): Slot {
   const hermes = new Hermes(tools.hermes, single ? join(root, 'singles', 'hermes') : join(dir, 'hermes'), tools.claude, test?.hermesEnv);
   const youtube = watchYouTube(new YouTube({ client: googleClient, tokens: () => unseal<Tokens>(db, 'googleTokens'), save: (t) => seal(db, 'googleTokens', t) }, test?.google), live, id, () => ['learning', 'planning'].includes(engine.status().phase));
   const alreadyAsked = (type: string) => db.notices(10).some((n) => !n.read && n.action?.type === type);
+  const youtubeLost = () => {
+    db.set('youtubeLost', true);
+    if (!alreadyAsked('connect-youtube')) db.addNotice('action', 'YouTube is disconnected', 'Google ended the connection. Connect again so videos can be published.', { type: 'connect-youtube', label: 'Connect' });
+  };
   const kept = new KeptLibrary(join(dir, 'kept'), db);
   const engine = new Engine({
     ...(single ? { single: { order: () => orderOf(db), media: join(dir, 'media') } } : {}),
@@ -148,12 +153,14 @@ function openSlot(id: string): Slot {
     keyRefused: (id) => {
       if (!slots.some((s) => s.db.notices(10).some((n) => !n.read && n.action?.type === 'connect-ai'))) db.addNotice('action', `${preset(id)?.name ?? 'Your AI'} no longer accepts the key`, 'Paste a new one in the settings so work can continue.', { type: 'connect-ai', label: 'Settings' });
     },
-    youtubeLost: () => {
-      db.set('youtubeLost', true);
-      if (!alreadyAsked('connect-youtube')) db.addNotice('action', 'YouTube is disconnected', 'Google ended the connection. Connect again so videos can be published.', { type: 'connect-youtube', label: 'Connect' });
-    },
+    youtubeLost,
   });
-  return { id, single, dir, db, hermes, kept, youtube, engine, meter: new ProgressMeter(db, Date.now, appDb), connecting: null, hermesSetup: null, lastNotice: db.notices(1)[0]?.id ?? 0 };
+  const comments = new Moderator({
+    db, youtube, claude: watchClaude(claude, live, id), router, checkPlan: () => checkPlan(false), youtubeLost, changed: () => changed(),
+    channel: () => { const c = db.get<Channel>('channel'); return c && !single && youtube.connected && !db.get('youtubeLost') && tools.claude() && !router.missing() ? { id: c.id, title: c.title } : null; },
+    titleOf: (videoId) => postTitle(db, videoId),
+  });
+  return { id, single, dir, db, hermes, kept, youtube, engine, comments, meter: new ProgressMeter(db, Date.now, appDb), connecting: null, hermesSetup: null, lastNotice: db.notices(1)[0]?.id ?? 0 };
 }
 
 const orderOf = (db: Db): Order => ({ ...EMPTY_ORDER, ...db.get<Order>('order') });
@@ -402,6 +409,7 @@ function snapshot(): Snapshot {
     }),
     nudges: db.nudges(),
     references: db.references(),
+    comments: at.comments.status(),
     progress: progress.get(at) ?? null,
     showcase: showcase(db, all),
     live: live.view(nodes().filter((n) => !at.single || !['youtube', 'analytics'].includes(n.id))),
@@ -748,6 +756,10 @@ const api: Api = {
   },
   referenceRemove: async (id) => { active().db.removeReference(id); changed(); },
 
+  commentsCheck: () => active().comments.check(),
+  commentShow: (id) => active().comments.show(String(id)),
+  commentRemove: (id) => active().comments.remove(String(id)),
+
   system: async () => {
     const now = cpus().reduce((a, c) => { const t = c.times; return { idle: a.idle + t.idle, all: a.all + t.user + t.nice + t.sys + t.irq + t.idle }; }, { idle: 0, all: 0 });
     const all = now.all - cpuBefore.all;
@@ -862,7 +874,7 @@ void app.whenReady().then(async () => {
   }
   if (tools.blender()) void studio();
   for (const s of slots) void s.engine.kick();
-  setInterval(() => { for (const s of slots) void s.engine.kick(); }, 60_000);
+  setInterval(() => { for (const s of slots) { void s.engine.kick(); s.comments.tick(); } }, 60_000);
   // Frames are counted in another process, so progress is read again while something is being made.
   setInterval(() => { if (win?.isVisible() && slots.some(working)) changed(); }, 1500);
   // Power: the computer may only sleep when all is done, and picks up at once when it wakes.

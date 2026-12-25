@@ -5,6 +5,7 @@ import { lessMotion } from './Backdrop';
 import { h, useAction } from './bridge';
 import { TrendChart } from './chart';
 import { ChannelTabs, NudgeButton } from './Channels';
+import { CommentsPanel } from './Comments';
 import { ago, count, took, when } from './format';
 import { Library } from './Library';
 import { MEASURES, type Key } from './measures';
@@ -47,6 +48,7 @@ export function Dashboard({ s }: { s: Snapshot }) {
           <Now s={s} waiting={waiting ?? null} onReview={setOpen} />
           {view === 'advanced' && <><Web live={s.live} channels={s.channels} progress={s.progress} /><div className="pair"><CallLog s={s} /><Services s={s} /></div></>}
           {view === 'advanced' && s.days.length > 1 ? <AllNumbers s={s} /> : <Numbers s={s} />}
+          <CommentsPanel s={s} />
           {view === 'advanced' ? <>
             <div className="pair thirds"><Queue s={s} onOpen={setOpen} /><Strategy s={s} /><Computer s={s} /></div>
             <VideoTable s={s} onOpen={setOpen} />
