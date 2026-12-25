@@ -32,6 +32,10 @@ describe.skipIf(!real.hermes)('the real Hermes Agent', () => {
     expect(config).toMatch(/memory_char_limit: '?12000/);
   });
 
+  it('can be set up again in the same folder, as every next single video does', async () => {
+    await new Hermes(() => real.hermes, home, () => real.claude).configure();
+  }, 700_000);
+
   it('knows the channel brief, remembers, repairs a bad answer, and has no shell', async () => {
     // The model is swapped for a stand-in here. Everything else is Hermes itself.
     for (const [k, v] of [['model.provider', 'custom'], ['model.base_url', `${llm.url}/v1`], ['model.default', 'mock'], ['model.api_key', 'x']]) {
