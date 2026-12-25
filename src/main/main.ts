@@ -106,6 +106,9 @@ const media = () => {
   return { ffmpeg: file('ffmpeg'), ffprobe: file('ffprobe') };
 };
 
+/** During the setup, the last step installs yt-dlp. After that Hydrogen looks after it, if anybody wants it. */
+const freshen = () => { if (!test && slots.some((s) => s.db.settings().onboarded && (s.single || s.db.settings().footage))) void tools.freshYtdlp(); };
+
 async function studio() {
   const s = appDb.settings();
   const key = `${tools.blender()}|${s.hardwareAcceleration}`;
@@ -586,6 +589,7 @@ const api: Api = {
     if (mine.length < Object.keys(clean).length) appDb.updateSettings(Object.fromEntries(Object.entries(clean).filter(([k]) => (APP_SETTINGS as readonly string[]).includes(k))));
     if ('launchAtLogin' in clean) login();
     if ('hardwareAcceleration' in clean) void studio();
+    if (clean.footage && !tools.ytdlp()) freshen();
     if ('powerPriority' in clean) shift();
     if ('powerControl' in clean) { if (clean.powerControl) void power.look(); else void power.off(); }
     if (['provider', 'hermesProvider', 'fallback'].some((k) => k in clean)) { for (const s of slots) if (tools.hermes()) setUpHermes(s).catch(() => {}); wakeAll(); }
@@ -661,7 +665,7 @@ const api: Api = {
     if (existsSync(file) && !test) shell.showItemInFolder(file);
   },
 
-  installStudio: async () => { const r = await tools.installStudio(active().single ? notNeeded(orderOf(active().db)) : []); void studio(); return r; },
+  installStudio: async () => { const r = await tools.installStudio(active().single ? notNeeded(orderOf(active().db)) : active().db.settings().footage ? [] : ['ytdlp']); void studio(); return r; },
   finish: async () => {
     const s = active();
     if (!s.db.settings().about.trim()) throw new Error('Tell Hydrogen what the channel is about first.');
@@ -931,8 +935,6 @@ void app.whenReady().then(async () => {
   if (appDb.settings().powerControl) void power.look();
   setInterval(() => { for (const s of slots) if (working(s)) s.meter.read(s.engine.status(), s.db.settings().mode); void power.tick().catch((e) => { if (Date.now() - powerTold > 6 * 3_600_000) { powerTold = Date.now(); active().db.addNotice('info', 'The computer could not be put to sleep', (e as Error).message); changed(); } }); }, 10_000);
   powerMonitor.on('resume', () => { void power.woke().then(() => reporter.awake()); for (const s of slots) void s.engine.kick(); holdAwake(); });
-  // During the setup, the last step installs it.
-  const freshen = () => { if (!test && slots.some((s) => s.db.settings().onboarded)) void tools.freshYtdlp(); };
   freshen();
   setInterval(freshen, 24 * 3_600_000);
   setInterval(() => updater.tick(), test?.updates ? 1000 : 60_000);

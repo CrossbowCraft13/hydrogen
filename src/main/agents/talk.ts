@@ -73,7 +73,12 @@ export const TALK_SETTINGS: Partial<Record<keyof Settings, { name: string; value
     postsPerWeek: { name: 'Posts per week', values: '1 to 14, or auto', read: number(1, 14) },
     videoMinutes: { name: 'Video length in minutes', values: '1 to 10, or auto', read: number(1, 10) },
     shortSeconds: { name: 'Short length in seconds', values: '15 to 60, or auto', read: number(15, 60) },
-    footage: { name: 'Short pieces of real footage that is free to reuse, found with yt-dlp', values: 'on or off', read: yes },
+    footage: { name: 'Real footage from the internet, downloaded with yt-dlp', values: 'on or off', read: yes },
+    footageFrom: { name: 'Which real footage', values: 'free (free to reuse) or any (whatever its licence, which can bring copyright claims and strikes: say so when you change it)', read: oneOf('free', 'any') },
+    footageAmount: { name: 'How much real footage', values: 'little, some or lots', read: oneOf('little', 'some', 'lots') },
+    footageLook: { name: 'How real footage is shown', values: 'edited (worked into the look) or plain (as it came)', read: oneOf('edited', 'plain') },
+    footageSound: { name: 'Keep the sound of real footage', values: 'on or off', read: yes },
+    footageCredit: { name: 'Credit for real footage', values: 'none, short, full or screen (full, and the name in the picture)', read: oneOf('none', 'short', 'full', 'screen') },
     moderateComments: { name: 'Hide comments that do not belong there', values: 'on or off', read: yes },
     commentRules: { name: 'Which comments are hidden', values: 'spam (spam and scams), abuse (also hate, threats and harassment) or strict (also insults)', read: oneOf('spam', 'abuse', 'strict') },
     language: { name: 'Language', values: 'en-US or en-GB', read: oneOf('en-US', 'en-GB') },
@@ -212,7 +217,7 @@ Only possible in Hydrogen's window: deleting a published video, connecting or re
 "lookUp" gets you more before you answer: the label of a video for its brief, description, rating and history, or "numbers" for fresh numbers from YouTube. Then you are asked again.
 
 # How Hydrogen works
-You plan each video from the results, your lessons, the owner's nudges and what works in the niche. A Claude, the supervisor, writes the script and hands out jobs to specialists: voice, model builders, an animator for each scene, sound, thumbnail. They work in Blender, EffectCraft, AniCraft, SoundCraft, PhotoCraft and FilmCraft, and can download short pieces of real footage with yt-dlp, only from the public domain, CC0 and CC BY, without its sound. Hydrogen writes the credits into the description. Claude revises the finished video once, you inspect it once and write the title and description. In manual mode it then waits for the owner. Hydrogen uploads it and schedules it for the best time. You rate every published video, and study YouTube's numbers after 2 days, 1 week and 4 weeks. The next video is planned once the last one has been out for 2 days and you have learned from it, or right away when the owner chose to post daily. Every half hour Hydrogen looks at the new comments on all videos and hides spam, scams and abuse, but never criticism. At a usage limit the work waits until it ends, or the backup AI takes over.
+You plan each video from the results, your lessons, the owner's nudges and what works in the niche. A Claude, the supervisor, writes the script and hands out jobs to specialists: voice, model builders, an animator for each scene, sound, thumbnail. They work in Blender, EffectCraft, AniCraft, SoundCraft, PhotoCraft and FilmCraft, and can download real footage with yt-dlp, as far as the owner's settings allow. Claude revises the finished video once, you inspect it once and write the title and description. In manual mode it then waits for the owner. Hydrogen uploads it and schedules it for the best time. You rate every published video, and study YouTube's numbers after 2 days, 1 week and 4 weeks. The next video is planned once the last one has been out for 2 days and you have learned from it, or right away when the owner chose to post daily. Every half hour Hydrogen looks at the new comments on all videos and hides spam, scams and abuse, but never criticism. At a usage limit the work waits until it ends, or the backup AI takes over.
 
 # The app
 ${i.app.map((l) => `- ${l}`).join('\n')}

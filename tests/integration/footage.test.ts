@@ -5,8 +5,9 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { fetchFootage, reach } from '../../src/main/studio/footage';
+import { fetchFootage, reach, rulesOf } from '../../src/main/studio/footage';
 import { probe } from '../../src/main/studio/media';
+import { DEFAULT_SETTINGS } from '../../src/shared/types';
 import { real } from './find';
 
 /** The real yt-dlp, with exactly what Hydrogen tells it. The website is a stand-in. */
@@ -25,7 +26,7 @@ it.skipIf(!real.ytdlp || !real.ffmpeg || !real.ffprobe)('yt-dlp downloads all of
   }).listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const get = (name: string, more = {}) => fetchFootage(reach(real.ytdlp!, media), { dir, media, encoders: ['libx264', 'h264_mf', 'libopenh264'], targetSeconds: 60, links: [`${at}/${name}.mp4`] }, { url: `${at}/${name}.mp4`, ...more });
+  const get = (name: string, more = {}) => fetchFootage(reach(real.ytdlp!, media), { dir, media, encoders: ['libx264', 'h264_mf', 'libopenh264'], targetSeconds: 60, links: [`${at}/${name}.mp4`], rules: rulesOf(DEFAULT_SETTINGS) }, { url: `${at}/${name}.mp4`, ...more });
   try {
     const whole = await get('short');
     expect(whole.file).toBe('footage/short.mp4');

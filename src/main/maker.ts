@@ -10,7 +10,7 @@ import * as P from './agents/prompts';
 import type { Db } from './db';
 import type { Route, Router } from './providers/router';
 import { checkVideo, type Measures, type MediaTools } from './studio/media';
-import { linksOf } from './studio/footage';
+import { linksOf, rulesOf } from './studio/footage';
 import { checkPiece, fileOf, folderOf, type Plan } from './studio/pieces';
 
 export interface Studio { blender: string | null; filmcraft: string | null; /** Missing or null means that there is no real footage. */ ytdlp?: string | null; media: MediaTools; encoders: string[]; gpu: boolean; craft: (dir: string) => CraftServer[] }
@@ -161,7 +161,7 @@ export class Maker {
     const run = (text: string) => this.d.claude.produce({
       job: {
         dir: v.dir, format: v.format, targetSeconds: v.brief.targetSeconds, blender: studio.blender, filmcraft: studio.filmcraft, media: studio.media, encoders: studio.encoders, gpu: studio.gpu, sees: via.sees, renders: this.d.renders,
-        ...(studio.ytdlp ? { footage: { ytdlp: studio.ytdlp, links: linksOf(v) } } : {}),
+        ...(studio.ytdlp ? { footage: { ytdlp: studio.ytdlp, links: linksOf(v), rules: rulesOf(db.settings()) } } : {}),
         ...(piece ? { part: piece.id, role: piece.role } : {}),
         threads: threadsFor(this.d.cores, crew ? this.d.renders : 1), cores: this.d.cores, gear: this.d.gear,
       },

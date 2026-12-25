@@ -7,6 +7,7 @@ import { ago } from './format';
 import { ConnectYouTube, GoogleKey } from './GoogleKey';
 import { MessageKinds, MessagesSetup } from './Messages';
 import { LANGUAGES } from './options';
+import { Footage } from './Footage';
 import { Rhythm } from './Rhythm';
 import { ThemePicker, ThemeRows } from './Themes';
 import { Button, Choices, Icon, Problem, Row, Switch, type IconName } from './ui';
@@ -97,6 +98,8 @@ function ChannelTab({ s, onClose }: TabProps) {
     <About value={s.settings.about} />
     <Rhythm s={s.settings} />
     <div className="rows more"><Language s={s} /></div>
+    <h3>Real footage</h3>
+    <Footage s={s.settings} />
     {s.channels.filter((c) => !c.single).length > 1 && <><h3>Remove</h3><div className="rows"><Row title="Remove this channel" note={sure ? 'It stops here and is signed out. Nothing on YouTube changes. Connect it again later and Hermes still remembers it.' : undefined}>
       {sure ? <Button kind="danger" busy={remove.busy} onClick={async () => { if (await remove.run(() => h.channelRemove(s.channelId))) onClose(); }}>Remove</Button> : <Button kind="quiet" onClick={() => setSure(true)}>Remove</Button>}
     </Row><Problem text={remove.error} /></div></>}
@@ -175,7 +178,7 @@ function updateLine(u: UpdateStatus): string {
 
 function AppTab({ s }: TabProps) {
   const update = useAction();
-  const missing = s.tools.filter((t) => t.state !== 'ready');
+  const missing = s.tools.filter((t) => t.state !== 'ready' && (t.id !== 'ytdlp' || s.single || s.settings.footage));
   return <>
     <div className="rows">
       <Row title="Start with Windows"><Switch label="Start with Windows" on={s.settings.launchAtLogin} onChange={(launchAtLogin) => h.settings({ launchAtLogin })} /></Row>

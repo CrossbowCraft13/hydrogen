@@ -568,7 +568,7 @@ export class Engine {
     const notesFile = join(v.dir, 'notes.md');
     const notes = existsSync(notesFile) ? readFileSync(notesFile, 'utf8').slice(0, 4000) : '';
     v.details = await this.ask(P.detailsPrompt(v, db.lessons(), s, notes, frames || 'Nobody could look at it. Go by the notes, and only name what they say.', this.referencesOf(v)), P.DetailsSchema);
-    v.details.description = withCredits(v.details.description, v.dir);
+    v.details.description = withCredits(v.details.description, v.dir, s.footageCredit);
     v.title = v.details.title;
     db.addActivity('hermes', `Titled it "${v.title}"`, v.id);
     if (this.d.single) {
@@ -632,7 +632,7 @@ export class Engine {
       if (!v.uploadUrl) { v.publishAt = this.nextSlot(); db.saveVideo(v); }
       try {
         v.youtubeId = await youtube.upload({
-          file: join(v.dir, 'final.mp4'), details: { ...v.details!, description: withCredits(v.details!.description, v.dir) }, madeForKids: s.madeForKids, language: s.language, publishAt: v.publishAt, uploadUrl: v.uploadUrl, signal: this.abort!.signal,
+          file: join(v.dir, 'final.mp4'), details: { ...v.details!, description: withCredits(v.details!.description, v.dir, s.footageCredit) }, madeForKids: s.madeForKids, language: s.language, publishAt: v.publishAt, uploadUrl: v.uploadUrl, signal: this.abort!.signal,
           onUploadUrl: (u) => { v.uploadUrl = u; db.saveVideo(v); },
           onProgress: (f) => this.set('publishing', `Uploading to YouTube, ${Math.round(f * 100)}%`),
         });

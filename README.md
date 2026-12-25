@@ -53,17 +53,23 @@ It has its own tab and works next to your channels. Hydrogen uses copies of your
 
 ### Real footage
 
-Where the real thing shows more than an animation could, Claude can download a short piece of real footage with [yt-dlp](https://github.com/yt-dlp/yt-dlp). Hydrogen publishes on its own, so it does not let Claude download just anything:
+Claude can download real footage with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and put pieces of it into a video. The setup asks how you want it, and you can change it at any time in Settings, under Channel. Each channel has its own answer, and so does each [single video](#one-video-without-a-channel).
 
-- **Only what is free to reuse.** Claude searches Wikimedia Commons and the Creative Commons videos on YouTube. Before a download Hydrogen reads the licence itself, and takes only the public domain, CC0 and CC BY. Without a clear licence it refuses. It also refuses music, games, sports, films and shows from YouTube, whatever their licence says.
-- **Never the sound**, because music is what is claimed most often.
-- **Short pieces.** At most 15 seconds each, 8 pieces, and a third of the video. Claude is told to use far less and to edit every piece, because YouTube does not pay for videos that mostly reuse the footage of others, even with permission.
-- **Credits.** Hydrogen writes title, author, licence and link into the description.
-- **Links in a single video.** A video you link in the order for a [single video](#one-video-without-a-channel) is taken as it is, with its sound and whatever its licence. That is your choice, and nothing is uploaded. A link in a nudge for a channel still has to be free to reuse.
+| | Choices | At first |
+| --- | --- | --- |
+| **Which** | None, free to reuse, or anything | Free to reuse |
+| **How much** | Little: 4 pieces of up to 8 seconds, 15% of the video. Some: 8 pieces of up to 15 seconds, a third of it. A lot: 40 pieces of up to a minute, 90% of it | Some |
+| **How it is shown** | Worked in: cropped, colored to match, with words and animation on it. As it is: only cut to the right moment | Worked in |
+| **Its sound** | On or off | Off |
+| **Credit** | None. Short: name and link in one line of the description. Full: title, name, licence and link. On screen too: the name in the picture as well | Full |
 
-> **What is left.** Someone can put a free licence on a video that is not theirs. Then a claim or a strike is still possible, and the licence does not help. YouTube's terms also do not allow downloading from it without permission. yt-dlp never uses your account. To be safe from both, turn off **Real footage** in Settings, under Channel, or approve every video yourself.
+- **Free to reuse** means the public domain, CC0 and CC BY, from Wikimedia Commons and YouTube. Hydrogen reads the licence itself before a download, and without a clear one it refuses. It also refuses music, games, sports, films and shows from YouTube, whatever their licence says. CC BY asks for a credit, so with no credit Claude only gets the public domain and CC0.
+- **Anything** means every public website that yt-dlp can read, whatever the licence, and with no credit if you want none. Hydrogen checks no rights then. Only videos for adults and live streams stay out.
+- **Links in a single video.** A video you link in the order is taken as it is, with its sound and whatever its licence. A link in a nudge for a channel follows the choices above.
 
-yt-dlp has to be recent to work, so Hydrogen looks for a new version once a day and checks it against its published checksum.
+> **What it can cost.** With **Anything**, the owner of a video can take the income of yours, have it removed, or give your channel a [copyright strike](https://support.google.com/youtube/answer/2814000). Three strikes can end a channel, and a credit does not prevent one. With **Free to reuse** that is unlikely but possible, because someone can put a free licence on a video that is not theirs. YouTube does not pay for videos that mostly [reuse the footage of others](https://support.google.com/youtube/answer/1311392), even with permission, and its terms do not allow downloading from it without permission. yt-dlp never uses your account.
+
+yt-dlp has to be recent to work. While real footage is on, Hydrogen looks for a new version once a day and checks it against its published checksum.
 
 ## The window
 

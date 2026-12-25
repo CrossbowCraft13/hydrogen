@@ -7,6 +7,7 @@ import { ConnectYouTube, GoogleKey } from './GoogleKey';
 import { LANGUAGES } from './options';
 import { MessageKinds, messagesOn, MessagesReady, MessagesSetup } from './Messages';
 import { fit, fromSvg, readFile } from './pictures';
+import { Footage } from './Footage';
 import { Rhythm } from './Rhythm';
 import { ThemePicker, ThemeRows } from './Themes';
 import { Button, Choices, Icon, Mark, Problem, Row, Select, Switch } from './ui';
@@ -254,6 +255,10 @@ function RhythmStep({ s, next }: StepProps) {
   return <Frame title="How should it post?" lead="Leave anything on automatic and Hermes decides, then adjusts as it learns." action={<Button kind="main" onClick={next}>Continue</Button>}><Rhythm s={s.settings} /></Frame>;
 }
 
+function FootageStep({ s, next }: StepProps) {
+  return <Frame title="May it use real footage?" lead="Hydrogen can download videos from the internet with yt-dlp, and Claude puts pieces of them into yours. You can change all of this later in the settings." action={<Button kind="main" onClick={next}>Continue</Button>}><Footage s={s.settings} /></Frame>;
+}
+
 /** The programs, and how far the ones being installed are. */
 export function ToolList({ tools }: { tools: ToolStatus[] }) {
   return <ul className="tools">
@@ -269,17 +274,18 @@ export function ToolList({ tools }: { tools: ToolStatus[] }) {
 function Ready({ s }: StepProps) {
   const a = useAction();
   const [failed, setFailed] = useState<string[]>([]);
-  const missing = s.tools.filter((t) => t.state !== 'ready');
+  const tools = s.tools.filter((t) => t.id !== 'ytdlp' || s.settings.footage);
+  const missing = tools.filter((t) => t.state !== 'ready');
   const essential = s.tools.filter((t) => t.id === 'blender' || t.id === 'filmcraft').every((t) => t.state === 'ready');
   const begin = () => a.run(async () => {
     if (missing.length) { const r = await h.installStudio(); setFailed(r.failed); if (r.failed.length) return; }
     await h.finish();
   });
   return (
-    <Frame title={missing.length ? 'Last step: the studio' : 'Everything is ready'} lead={missing.length ? 'Claude makes your videos with Blender and the ArtCraft apps, and finds real footage with yt-dlp. Hydrogen downloads what is missing, about 1 GB, from their official sites.' : 'Claude and Hermes start on your first video now. It can take a few hours, and you can close the window.'}
+    <Frame title={missing.length ? 'Last step: the studio' : 'Everything is ready'} lead={missing.length ? 'Claude makes your videos with Blender and the ArtCraft apps. Hydrogen downloads what is missing, about 1 GB, from their official sites.' : 'Claude and Hermes start on your first video now. It can take a few hours, and you can close the window.'}
       action={<div className="stack"><Button kind="main" busy={a.busy} onClick={begin}>{a.busy ? 'Getting ready' : missing.length ? 'Install and start' : 'Start Hydrogen'}</Button>
         {failed.length > 0 && essential && !a.busy && <button type="button" className="link" onClick={() => a.run(h.finish)}>Start without the rest</button>}</div>}>
-      <ToolList tools={s.tools} />
+      <ToolList tools={tools} />
       <div className="rows"><Row title="Start with Windows" note="Hydrogen has to be running to make videos."><Switch label="Start with Windows" on={s.settings.launchAtLogin} onChange={(launchAtLogin) => h.settings({ launchAtLogin })} /></Row>
         {!s.power.problem && <Row title="Sleep when everything is done" note="The computer wakes by itself for the next piece of work."><Switch label="Sleep when everything is done" on={s.settings.powerControl} onChange={(powerControl) => h.settings({ powerControl })} /></Row>}</div>
       <Problem text={a.error} />
@@ -287,6 +293,6 @@ function Ready({ s }: StepProps) {
   );
 }
 
-const STEPS = [Look, AiStep, ConnectStep, Language, ModeStep, YouTubeStep, Identity, About, RhythmStep, MessagesStep, Ready];
+const STEPS = [Look, AiStep, ConnectStep, Language, ModeStep, YouTubeStep, Identity, About, RhythmStep, FootageStep, MessagesStep, Ready];
 /** A further channel only needs what belongs to the channel. */
-const EXTRA_STEPS = [YouTubeStep, Identity, About, RhythmStep, ModeStep, Ready];
+const EXTRA_STEPS = [YouTubeStep, Identity, About, RhythmStep, FootageStep, ModeStep, Ready];

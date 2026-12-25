@@ -5,6 +5,7 @@ import { CallLog, Computer, Services } from './Advanced';
 import { h, useAction } from './bridge';
 import { ChannelTabs } from './Channels';
 import { took } from './format';
+import { Footage } from './Footage';
 import { Steps } from './Steps';
 import { Button, Choices, Icon, Mark, Problem, Row, Switch } from './ui';
 import { Web } from './Web';
@@ -20,7 +21,7 @@ const LENGTHS: Record<Order['format'], { value: number | null; label: string }[]
   short: [{ value: null, label: 'Automatic' }, { value: 15, label: '15 s' }, { value: 30, label: '30 s' }, { value: 60, label: '1 min' }, { value: 90, label: '90 s' }],
 };
 const PROGRAMS: Record<string, string> = {
-  blender: 'Anything with depth: 3D scenes, light, a moving camera.', ytdlp: 'Downloads real footage: videos you linked, and short pieces that are free to reuse.', effectcraft: 'Words, numbers, charts, maps, and your pictures and clips in motion.', anicraft: 'Drawn characters and cartoons.',
+  blender: 'Anything with depth: 3D scenes, light, a moving camera.', ytdlp: 'Downloads real footage: videos you linked, and what Claude finds.', effectcraft: 'Words, numbers, charts, maps, and your pictures and clips in motion.', anicraft: 'Drawn characters and cartoons.',
   soundcraft: 'Music and the mix.', photocraft: 'The preview picture.', filmcraft: 'The editing table. The narrator\'s voice comes from it too, and stays when this is off.',
 };
 
@@ -84,6 +85,7 @@ function ProgramStep({ s, order, next }: StepProps) {
   return (
     <Frame title="Which programs may work on it?" lead="Claude picks the best one for each scene. Turn off what you do not want used." action={<Button kind="main" disabled={none} onClick={next}>Continue</Button>}>
       <div className="rows">{s.tools.map((t) => <Row key={t.id} title={t.name} note={PROGRAMS[t.id]}><Switch label={t.name} on={!off.has(t.id)} onChange={(on) => turn(t.id, on)} /></Row>)}</div>
+      {!off.has('ytdlp') && s.tools.some((t) => t.id === 'ytdlp') && <><h3>Which real footage?</h3><Footage s={s.settings} single /></>}
       {none && <p className="problem" role="alert">Leave Blender, EffectCraft or AniCraft on. One of them has to make the pictures.</p>}
     </Frame>
   );

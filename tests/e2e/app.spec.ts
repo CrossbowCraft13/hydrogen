@@ -284,6 +284,16 @@ test('from first start to a channel that runs itself', async () => {
     await page.getByRole('radio', { name: 'Videos', exact: true }).click();
     await expect(page.getByText('Short length')).toBeHidden();
     await next();
+    await expect(page.getByRole('heading', { name: 'May it use real footage?' })).toBeVisible();
+    await expect(page.getByRole('radio', { name: /^Free to reuse/ })).toBeChecked();
+    await page.getByRole('radio', { name: /^Anything/ }).click();
+    await expect(page.getByText('Three strikes can end a channel.')).toBeVisible();
+    await page.getByRole('radio', { name: 'None', exact: true }).click(); // The credit.
+    await expect(page.getByText('Nobody is named.')).toBeVisible();
+    await shot('footage');
+    await page.getByRole('radio', { name: /^Free to reuse/ }).click();
+    await page.getByRole('radio', { name: 'Full', exact: true }).click();
+    await next();
   });
 
   await test.step('messages on the phone', async () => {
@@ -534,7 +544,7 @@ test('from first start to a channel that runs itself', async () => {
     await page.getByRole('tab', { name: /Tiny Robots/ }).click();
     await next(); await next(); await next();
     await page.getByRole('textbox', { name: 'What the channel is about' }).fill('Little robots that repair things nobody notices.');
-    await next(); await next(); await next();
+    await next(); await next(); await next(); await next();
     await shot('second-ready');
     await page.getByRole('button', { name: /Start Hydrogen|Install and start/ }).click();
     const rest = page.getByRole('button', { name: 'Start without the rest' });
