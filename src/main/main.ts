@@ -284,7 +284,7 @@ const chat = new Chat({
       `The videos are made with ${ai('claude')}. You think with ${ai('hermes')}.${a.fallback ? ` The backup is ${preset(a.fallback)?.name ?? 'the Claude plan'}.` : ' There is no backup AI.'}`,
       ...limits, ...(router.missing() ? [`${router.missing()}.`] : []), ...(missing.length ? [`Programs that are not ready: ${missing.join(', ')}.`] : []),
       `The computer has ${cpus().length} processor threads and ${gb(totalmem())} of memory, ${gb(freemem())} free. ${gb(disk.bavail * disk.bsize)} of disk space are free. ${hardware ? `Rendering on ${hardware.renderer}, encoding with ${hardware.encoderName}.` : ''}`,
-      ...(a.powerControl ? [p.problem ?? `Power control is on.${p.wakeAt ? ` If the computer slept now, it would wake ${clock(p.wakeAt)}.` : ''}`] : []),
+      ...(a.powerControl ? [p.problem ?? `Power control is on.${p.wakeAt ? ` If the computer slept now, it would wake ${clock(p.wakeAt)}.` : ''}${p.held ? ` It wanted to sleep at ${clock(p.held.at)}, but another program ${p.held.background ? 'asked Windows to stay on, so it waits for 30 minutes without input instead of 5' : 'was keeping the screen on, as for a film'}. Windows does not say which. The setting sleepAnyway does not wait for other programs.` : ''}`] : []),
     ];
   },
 });
@@ -314,6 +314,7 @@ const ASK_EVERY = 45 * 60_000;
 const power = new Power({
   system: WIN && (!test || test.power) ? windowsPower(process.execPath) : null,
   on: () => appDb.settings().powerControl,
+  anyway: () => appDb.settings().sleepAnyway,
   working: () => slots.some(working) || chat.busy || Boolean(signIn) || slots.some((s) => s.connecting) || tools.statuses().some((t) => t.state === 'installing') || !settled() || updater.status().phase === 'downloading',
   next: () => {
     const times = slots.flatMap((s) => s.engine.nextWork() ?? []);

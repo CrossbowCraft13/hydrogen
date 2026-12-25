@@ -96,6 +96,18 @@ function PowerButton({ s }: { s: Snapshot }) {
   );
 }
 
+/** Says why the computer is still on, because a lit button that does nothing explains nothing. */
+function StillOn({ s }: { s: Snapshot }) {
+  const a = useAction();
+  const { problem, wakeBlocked, wakeAt, sleepAt, held } = s.power;
+  if (!s.settings.powerControl || sleepAt || !['idle', 'waiting'].includes(s.engine.phase)) return null;
+  const [text, label, act] = problem ? [`The computer stays on. ${problem}`]
+    : wakeBlocked ? ['The computer stays on, because Windows is set never to wake up by itself.', 'Allow waking up', h.powerAllowWake] as const
+      : held ? [held.background ? 'Another program asks Windows to stay awake, so the computer sleeps after 30 minutes without mouse or keyboard instead of 5.' : `Another program kept the screen on, as for a film, so the computer did not sleep. Hydrogen last tried ${when(held.at)}.`, 'Sleep anyway', () => h.settings({ sleepAnyway: true })] as const
+        : [`The computer sleeps after 5 minutes without mouse or keyboard${wakeAt ? ' and wakes in time for the next piece of work' : ''}.`];
+  return <div className="still-on"><Icon name="power" /><p>{text}</p>{act && <Button busy={a.busy} onClick={() => a.run(act)}>{label}</Button>}<Problem text={a.error} /></div>;
+}
+
 /** The last minute before the computer sleeps. */
 function Countdown({ at }: { at: number }) {
   const [now, setNow] = useState(Date.now());
@@ -131,6 +143,7 @@ function Now({ s, waiting, onReview }: { s: Snapshot; waiting: Video | null; onR
       {s.progress && working && <Overall progress={s.progress} />}
       <Button onClick={() => h.pause(!s.settings.paused)}><Icon name={s.settings.paused ? 'play' : 'pause'} />{s.settings.paused ? 'Resume' : 'Pause'}</Button>
       </div>
+      <StillOn s={s} />
       {s.progress && <Steps progress={s.progress} deep={s.settings.view === 'advanced'} />}
     </section>
   );

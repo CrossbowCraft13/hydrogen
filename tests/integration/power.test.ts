@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { windowsPower } from '../../src/main/power';
 import { run } from '../../src/main/proc';
+import { ask, gone } from './hold';
 
 const ps = async (script: string) => (await run('powershell.exe', ['-NoProfile', '-Command', script], { env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() !== 'psmodulepath')), timeoutMs: 60_000 })).stdout.trim();
 
@@ -12,7 +13,15 @@ describe.skipIf(process.platform !== 'win32')('power control on Windows', () => 
     console.log('Power abilities:', can);
     expect(typeof can.sleep).toBe('boolean');
     expect(typeof can.modern).toBe('boolean');
-    expect(typeof await power.busy()).toBe('boolean');
+  });
+
+  it('tells a request in the background from one for the screen', async () => {
+    expect(await power.busy()).toBe('no');
+    for (const [flags, what] of [['0x80000001', 'background'], ['0x80000003', 'yes']] as const) {
+      const holder = await ask(flags);
+      try { expect(await power.busy()).toBe(what); } finally { await gone(holder); }
+    }
+    expect(await power.busy()).toBe('no');
   });
 
   it('may wake the computer once it is allowed to', async () => {
