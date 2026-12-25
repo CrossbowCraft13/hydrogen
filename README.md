@@ -59,6 +59,8 @@ It has its own tab and works next to your channels. Hydrogen uses copies of your
 - **Channels.** The + beside the channel's name adds another one, or [a single video](#one-video-without-a-channel). Each has its own videos, Hermes memory and settings, and they work at the same time. A removed channel keeps its files, and comes back when it is connected again.
 - **Nudge.** An idea or a style for the next video, the next 3, 10 or 25, or all of them. Name a channel, such as @somechannel, and Hydrogen looks at its newest preview pictures so that Hermes can follow its look and format. It never takes over characters, footage or titles. The video being made now does not change.
 - **Style.** Paste up to six other channels, as links or @names, and every video from the next plan on is made to feel like them. A link to one of their videos works too. Hydrogen looks at their most watched recent videos, at the preview pictures and at moments from inside them, and at their titles and usual length. Hermes plans with that, Claude gets it for the pictures, and the channel's own look moves toward it. Under **What Hydrogen saw** you can read what it goes by. It never takes over characters, footage, titles or ideas, and it cannot hear them. A nudge still comes first.
+- **Comments.** See [Comments](#comments).
+- **Settings.** The page takes the whole window, with its groups at the side: Channel, Comments, AI, Messages, Power, Theme and App. Escape goes back.
 - **Power.** See [Power control](#power-control).
 - **Themes.** Nine of them, for light and dark: Hydrogen, Aurora, Ocean, Sunset, Ember, Orchid, Neon, Cosmos and Graphite. Each has its own background, gradient and surfaces. The background is live: the graphics card moves it, in small steps while a video is being made, and not at all while another window is in front. You can turn that off. Without hardware acceleration it is a picture.
 - **Liquid glass.** Off at first. Panels let the background through and bend it at their edges, and a slider sets how see-through they are.
@@ -94,13 +96,27 @@ The program keeps your DeepAI sign-in in `%APPDATA%\Hydrogen\deepai`, not encryp
 
 ## Power control
 
-The power button in the top bar. When it is lit, the computer goes to sleep once everything is done or every AI is at its limit, and wakes by itself for the next piece of work. It does not sleep while someone uses the computer, while another program is busy, or when Windows could not wake it again. There is a one-minute countdown first.
+The power button in the top bar. When it is lit, the computer goes to sleep once everything is done or every AI is at its limit, and wakes by itself for the next piece of work. It does not sleep while someone uses the computer, while another program keeps the screen on, as for a film, or when Windows could not wake it again. Many programs ask Windows to stay awake without a pause, such as audio tools and games. Music and downloads do too. For those it waits for 30 minutes without mouse or keyboard instead of 5. The dashboard says what it is waiting for. In Settings you can let it sleep without waiting for other programs. There is a one-minute countdown first.
 
 In Settings you choose whether a backup AI keeps the computer awake at your Claude limit, or whether it sleeps until the limit ends. While a video waits for your answer from the phone, the computer wakes every 45 minutes to look for it.
 
+## Comments
+
+Hydrogen looks at the new comments and replies on all videos of the channel every half hour, also on those it did not make, and hides the ones that do not belong there. The first look goes back 30 days.
+
+- **What is hidden.** Spam, scams and people who pretend to be you, hate, threats and harassment. In Settings you can choose spam only, or plain insults too. Criticism stays, however harsh.
+- **Nothing is lost.** Hidden means held for review, as in YouTube Studio, where you find them too. Settings lists each one, under Comments. **Show again** brings it back, and Hydrogen then leaves it alone. YouTube keeps hidden comments for up to 60 days.
+- **Only you remove a comment for good.** Hydrogen never does that by itself. It also never answers viewers or blocks anyone.
+- **How it decides.** Claude, or the AI you chose, reads the comments without any tools, and has to quote the words that are the problem. Hydrogen ignores a verdict whose quote is not in the comment. It can still be wrong now and then, so look at the list once in a while.
+- It uses a little of your plan, and only when there is something new. At a usage limit and while Hydrogen is paused, new comments wait.
+
+It is on for every channel, with a switch in Settings.
+
 ## On your phone
 
-Hermes can write to you on Telegram, Discord or Slack through a bot of your own: when a video is out, when it needs your word, when something is wrong, or when the computer sleeps and wakes. You choose which. The bot only listens to you. It knows you by a code from the setup.
+Hermes can write to you on Telegram, Discord or Slack through a bot of your own. The bot only listens to you. It knows you by a code from the setup.
+
+You choose how much it writes on its own. **Only what needs me** is decisions and problems. **Normal** adds published videos, and when the computer is about to sleep, wakes or turns on. **Everything** adds the next idea, uploads, results, usage limits and updates. Each of these also has its own switch in Settings, and there is a daily summary at an hour you pick. You can change all of it from the phone too, such as "stop telling me when the computer sleeps".
 
 Write back as you would to a person. Hermes knows what is being made and by whom, every video with its numbers and its rating, what it has learned, your settings, and how the computer is doing. Some examples:
 
@@ -130,13 +146,24 @@ On by default, with a switch in Settings. Blender renders on the graphics card (
 
 ## Using the computer meanwhile
 
-Blender, Claude Code, ffmpeg and the ArtCraft apps run with a lower priority in Windows, so your own programs go first. Hydrogen leaves you one or two processor threads, and keeps a quarter of the memory free: when less than that is left, the next Blender and the next specialist wait until another is done. The graphics card has no such priority, so a game and a render on the same card still slow each other down. Pause Hydrogen for that.
+Blender, Claude Code, ffmpeg and the ArtCraft apps run with a lower priority in Windows, so your own programs go first. Hydrogen leaves you one or two processor threads, and keeps a quarter of the memory free: when less than that is left, the next Blender and the next specialist wait until another is done. A graphics card shares itself out less strictly, so a game and a render on the same card can still slow each other down. Power priority helps with that, and pausing Hydrogen ends it.
+
+**Power priority**, in Settings and on at first, goes by what you are doing:
+
+| | When | What Hydrogen takes |
+| --- | --- | --- |
+| Low | Its window is minimized or closed to the tray, or another app is fullscreen over it | A quarter of the processor threads, at the lowest priority. One Blender at a time, which rests between frames so that the graphics card is free two thirds of the time |
+| Normal | The window is open, also when you click into another app | All but one or two threads |
+| Full | The computer is locked, or nobody has used it for 5 minutes | Every thread, at normal priority |
+
+It changes within two seconds, for work that is already running too. A film, or a game played with a controller, counts as you being there. Work takes longer in low, and its time limits stretch with it. The quarter of the memory stays free in all three, because a render cannot give memory back when you return.
 
 ## What it can reach
 
 - Claude Code gets the video's own folder, Blender, ffmpeg and the ArtCraft apps. It has no shell and no web access. The ffmpeg tool refuses paths outside the folder.
 - The scripts Claude writes for Blender are ordinary Python programs. Blender does not sandbox them, so they run with your user's rights.
 - Hermes gets its memory and skills only, in its own folder, separate from any other Hermes on the computer. Messages arrive in a second folder without any AI. Hydrogen passes on only what you wrote yourself. In a conversation Hermes can only name what should be done, from a fixed list, and Hydrogen checks it and does it.
+- The AI that reads viewers' comments has no tools and no memory. It can only name comments to hide. Hydrogen keeps the words of hidden comments for 60 days, and of the others only that they were read.
 - Google's tokens, AI keys and the bot's token are encrypted with your Windows account.
 - Everything is stored in `%APPDATA%\Hydrogen`.
 

@@ -1,7 +1,7 @@
 {
   "name": "hydrogen",
   "productName": "Hydrogen",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "A YouTube channel that runs itself.",
   "author": "CrossbowCraft13",
   "private": true,
@@ -75,5 +75,8 @@
     "vite": "^8.4.5",
     "vitest": "^5.1.2",
     "zod": "^4.6.7"
+  },
+  "dependencies": {
+    "koffi": "^3.5.1"
   }
 }

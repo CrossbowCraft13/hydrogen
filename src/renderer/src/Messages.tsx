@@ -1,7 +1,8 @@
 import { useState } from 'react';
+import { amountOf, amountSettings, hourName, NEWS, type Amount } from '../../shared/news';
 import type { ChatPlatform, Snapshot } from '../../shared/types';
 import { h, useAction } from './bridge';
-import { Button, Choices, Icon, Problem, Row, Switch } from './ui';
+import { Button, Choices, Icon, Problem, Row, Select, Switch } from './ui';
 
 const NAMES: Record<ChatPlatform, string> = { telegram: 'Telegram', discord: 'Discord', slack: 'Slack' };
 const HOW: Record<ChatPlatform, string[]> = {
@@ -49,11 +50,33 @@ export function MessagesSetup({ s }: { s: Snapshot }) {
   );
 }
 
-/** What is worth a message. */
-export function MessageKinds({ s }: { s: Snapshot }) {
+const HOURS = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: hourName(h) }));
+const AMOUNTS: { value: Amount; label: string }[] = [{ value: 'little', label: 'Only what needs me' }, { value: 'normal', label: 'Normal' }, { value: 'everything', label: 'Everything' }];
+
+/** What Hermes writes about on its own. `brief` leaves out the single switches. */
+export function MessageKinds({ s, brief }: { s: Snapshot; brief?: boolean }) {
   const set = s.settings;
-  const rows = [['tellNeedsYou', 'Hydrogen needs your decision'], ['tellPosted', 'A video is published'], ['tellProblems', 'Something needs fixing'], ['tellPower', 'The computer sleeps or wakes']] as const;
-  return <div className="rows">{rows.map(([k, title]) => <Row key={k} title={title}><Switch label={title} on={set[k]} onChange={(v) => h.settings({ [k]: v })} /></Row>)}</div>;
+  const amount = amountOf(set);
+  const how = <Row title="How much Hermes writes" note={brief ? 'You can choose each message in the settings.' : amount ? 'Or choose each message below.' : 'Your own choice.'}>
+    <Choices label="How much Hermes writes" value={amount} options={AMOUNTS as { value: Amount | null; label: string }[]} onChange={(a) => a && h.settings(amountSettings(a))} />
+  </Row>;
+  if (brief) return <div className="rows">{how}</div>;
+  return <>
+    <div className="rows">{how}</div>
+    {s.messaging.to === null && s.messaging.phase !== 'on' && <p className="hint">Hermes writes once your phone is connected.</p>}
+    {[...new Set(NEWS.map((n) => n.group))].map((g) => <section key={g} className="news-group" aria-label={g}>
+      <h4>{g}</h4>
+      <div className="rows">
+        {NEWS.filter((n) => n.group === g).map((n) => <Row key={n.key} title={n.title} note={n.note}><Switch label={n.title} on={set[n.key]} onChange={(v) => h.settings({ [n.key]: v })} /></Row>)}
+      </div>
+    </section>)}
+    <section className="news-group" aria-label="Summary">
+      <h4>Summary</h4>
+      <div className="rows"><Row title="Daily summary" note="What went out, what comes next and the last 7 days. If the computer is asleep then, it comes when it wakes.">
+        <Select label="Daily summary" value={set.tellDaily === null ? '' : String(set.tellDaily)} options={[{ value: '', label: 'Off' }, ...HOURS]} onChange={(v) => h.settings({ tellDaily: v === '' ? null : Number(v) })} />
+      </Row></div>
+    </section>
+  </>;
 }
 
 export const messagesOn = (s: Snapshot) => s.messaging.phase === 'on';

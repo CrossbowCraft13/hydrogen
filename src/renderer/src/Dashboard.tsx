@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Metrics, Notice, Snapshot, Video, VideoProgress } from '../../shared/types';
+import { flushSync } from 'react-dom';
 import { AllNumbers, CallLog, Computer, Evidence, KeptThings, Queue, Services, Strategy, VideoTable } from './Advanced';
 import { lessMotion } from './Backdrop';
 import { h, useAction } from './bridge';
 import { TrendChart } from './chart';
 import { ChannelTabs, NudgeButton } from './Channels';
+import { CommentsPanel } from './Comments';
 import { ago, count, took, when } from './format';
 import { Library } from './Library';
 import { MEASURES, type Key } from './measures';
 import { StyleButton } from './References';
-import { SettingsSheet, VideoSheet } from './sheets';
+import { SettingsPage, tabFor, type SettingsTab } from './Settings';
+import { VideoSheet } from './sheets';
 import { Overall, Steps } from './Steps';
 import { Showcase } from './Showcase';
 import { SingleMain } from './Single';
@@ -21,10 +24,14 @@ const WORKING = new Set(['planning', 'producing', 'describing', 'publishing', 'l
 export function Dashboard({ s }: { s: Snapshot }) {
   const [open, setOpen] = useState<string | null>(null);
   const [settings, setSettings] = useState(false);
+  const [tab, setTab] = useState<SettingsTab>('channel'); // Opens again where it was left.
+  const gear = useRef<HTMLButtonElement>(null);
+  const closeSettings = () => { flushSync(() => setSettings(false)); gear.current?.focus(); };
   const [library, setLibrary] = useState(false);
   const waiting = s.videos.find((v) => v.status === 'awaiting_approval');
   const video = s.videos.find((v) => v.id === open) ?? [s.showcase.newest, s.showcase.viral].find((v) => v?.id === open);
   const { view } = s.settings;
+  if (settings) return <SettingsPage s={s} at={tab} onTab={setTab} onClose={closeSettings} />;
   return (
     <>
       <header className="top">
@@ -38,8 +45,8 @@ export function Dashboard({ s }: { s: Snapshot }) {
           <StyleButton key={`style-${s.channelId}`} s={s} />
           <Choices label="Mode" value={s.settings.mode} options={[{ value: 'manual', label: 'Manual' }, { value: 'auto', label: 'Automatic' }]} onChange={(m) => h.mode(m)} /></>}
           <PowerButton s={s} />
-          <Bell notices={s.notices} onReview={s.single ? () => {} : setOpen} onSettings={() => setSettings(true)} />
-          <button type="button" className="icon-button gear" aria-label="Settings" onClick={() => setSettings(true)}><Icon name="gear" /></button>
+          <Bell notices={s.notices} onReview={s.single ? () => {} : setOpen} onSettings={(to) => { if (to) setTab(to); setSettings(true); }} />
+          <button type="button" ref={gear} className="icon-button gear" aria-label="Settings" onClick={() => setSettings(true)}><Icon name="gear" /></button>
         </div>
       </header>
       {s.single ? <SingleMain key={s.channelId} s={s} order={s.single} now={<Now s={s} waiting={null} onReview={setOpen} />} /> : library ? <Library key={s.channelId} s={s} onOpen={setOpen} onClose={() => setLibrary(false)} /> : <main className={`dash ${view}`} key={`${s.channelId}-${view}`}>
@@ -47,6 +54,7 @@ export function Dashboard({ s }: { s: Snapshot }) {
           <Now s={s} waiting={waiting ?? null} onReview={setOpen} />
           {view === 'advanced' && <><Web live={s.live} channels={s.channels} progress={s.progress} /><div className="pair"><CallLog s={s} /><Services s={s} /></div></>}
           {view === 'advanced' && s.days.length > 1 ? <AllNumbers s={s} /> : <Numbers s={s} />}
+          <CommentsPanel s={s} onOpen={() => { setTab('comments'); setSettings(true); }} />
           {view === 'advanced' ? <>
             <div className="pair thirds"><Queue s={s} onOpen={setOpen} /><Strategy s={s} /><Computer s={s} /></div>
             <VideoTable s={s} onOpen={setOpen} />
@@ -62,7 +70,6 @@ export function Dashboard({ s }: { s: Snapshot }) {
         <Showcase s={s} onOpen={setOpen} />
       </main>}
       {video && <VideoSheet key={video.id} video={video} progress={s.progress?.videoId === video.id ? s.progress : null} onClose={() => setOpen(null)} />}
-      {settings && <SettingsSheet s={s} onClose={() => setSettings(false)} />}
     </>
   );
 }
@@ -89,6 +96,18 @@ function PowerButton({ s }: { s: Snapshot }) {
       </div>}
     </div>
   );
+}
+
+/** Says why the computer is still on, because a lit button that does nothing explains nothing. */
+function StillOn({ s }: { s: Snapshot }) {
+  const a = useAction();
+  const { problem, wakeBlocked, wakeAt, sleepAt, held } = s.power;
+  if (!s.settings.powerControl || sleepAt || !['idle', 'waiting'].includes(s.engine.phase)) return null;
+  const [text, label, act] = problem ? [`The computer stays on. ${problem}`]
+    : wakeBlocked ? ['The computer stays on, because Windows is set never to wake up by itself.', 'Allow waking up', h.powerAllowWake] as const
+      : held ? [held.background ? 'Another program asks Windows to stay awake, so the computer sleeps after 30 minutes without mouse or keyboard instead of 5.' : `Another program kept the screen on, as for a film, so the computer did not sleep. Hydrogen last tried ${when(held.at)}.`, 'Sleep anyway', () => h.settings({ sleepAnyway: true })] as const
+        : [`The computer sleeps after 5 minutes without mouse or keyboard${wakeAt ? ' and wakes in time for the next piece of work' : ''}.`];
+  return <div className="still-on"><Icon name="power" /><p>{text}</p>{act && <Button busy={a.busy} onClick={() => a.run(act)}>{label}</Button>}<Problem text={a.error} /></div>;
 }
 
 /** The last minute before the computer sleeps. */
@@ -126,6 +145,7 @@ function Now({ s, waiting, onReview }: { s: Snapshot; waiting: Video | null; onR
       {s.progress && working && <Overall progress={s.progress} />}
       <Button onClick={() => h.pause(!s.settings.paused)}><Icon name={s.settings.paused ? 'play' : 'pause'} />{s.settings.paused ? 'Resume' : 'Pause'}</Button>
       </div>
+      <StillOn s={s} />
       {s.progress && <Steps progress={s.progress} deep={s.settings.view === 'advanced'} />}
     </section>
   );
@@ -211,7 +231,7 @@ function Videos({ videos, progress, onOpen }: { videos: (Video & { metrics: Metr
   );
 }
 
-function Bell({ notices, onReview, onSettings }: { notices: Notice[]; onReview: (id: string) => void; onSettings: () => void }) {
+function Bell({ notices, onReview, onSettings }: { notices: Notice[]; onReview: (id: string) => void; onSettings: (tab: SettingsTab | null) => void }) {
   const a = useAction();
   const unread = notices.filter((n) => !n.read).length;
   const { open, setOpen, box } = usePopover(() => { if (unread) void h.noticesRead(); });
@@ -222,7 +242,8 @@ function Bell({ notices, onReview, onSettings }: { notices: Notice[]; onReview: 
     if (x.type === 'review') onReview(x.videoId);
     if (x.type === 'set-mode') void h.mode(x.mode);
     if (x.type === 'resume') void h.pause(false);
-    if (x.type === 'connect-youtube' || x.type === 'connect-claude' || x.type === 'connect-ai') onSettings();
+    const tab = tabFor(x.type);
+    if (tab) onSettings(tab);
   };
   return (
     <div className="pop-anchor bell" ref={box}>

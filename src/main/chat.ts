@@ -343,7 +343,7 @@ export class Chat {
     let value: unknown;
     try { value = s.read(a.value); } catch (e) { throw new Error(`${s.name} stays as it is, because ${(e as Error).message}.`); }
     const patch = { [key]: value } as Partial<Settings>;
-    if (s.app) return { ask: null, run: async () => { const was = this.d.settings()[key]; await this.d.setApp(patch); return `${s.name}: ${plainValue(value)}. It was ${plainValue(was)}.`; } };
+    if (s.app) return { ask: null, run: async () => { const was = this.d.settings()[key]; await this.d.setApp(patch); const show = s.show ?? plainValue; return `${s.name}: ${show(value)}. It was ${show(was)}.`; } };
     const c = channel();
     const where = this.d.channels().length > 1 ? `${c.name}: ` : '';
     if (key === 'mode') {

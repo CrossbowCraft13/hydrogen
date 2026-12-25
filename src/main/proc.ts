@@ -48,13 +48,18 @@ export function start(cmd: string, args: string[], opts: { cwd?: string; env?: N
  */
 export function stepBack(pid = 0) { try { setPriority(pid, constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* It has ended already. */ } }
 
+/** Set once by each process: how fast time limits run, and who takes in the programs that are started. */
+let pace = () => 1;
+let takeIn = (_pid: number) => {};
+export function govern(how: { pace?: () => number; takeIn?: (pid: number) => void }) { pace = how.pace ?? pace; takeIn = how.takeIn ?? takeIn; }
+
 /** Runs a program in the background and waits for its end. */
 export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise<RunResult> {
   return new Promise((resolve, reject) => {
     if (opts.signal?.aborted) { reject(new Error('Stopped')); return; }
     const max = opts.maxOutput ?? 4_000_000;
     const child = start(cmd, args, opts);
-    if (child.pid) stepBack(child.pid);
+    if (child.pid) { stepBack(child.pid); takeIn(child.pid); }
     const buf = { out: '', err: '' };
     const partial = { out: '', err: '' };
     let timedOut = false;
@@ -69,7 +74,13 @@ export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise
     child.stdout.setEncoding('utf8').on('data', take('out'));
     child.stderr.setEncoding('utf8').on('data', take('err'));
 
-    const timer = opts.timeoutMs ? setTimeout(() => { timedOut = true; killTree(child); }, opts.timeoutMs) : null;
+    let timer: NodeJS.Timeout | null = null;
+    const limit = (left: number) => {
+      const rate = pace();
+      const step = Math.min(left / rate, 5000); // The rate can change on the way.
+      timer = setTimeout(() => { if (left - step * rate > 1) limit(left - step * rate); else { timedOut = true; killTree(child); } }, step);
+    };
+    if (opts.timeoutMs) limit(opts.timeoutMs);
     const abort = () => killTree(child);
     opts.signal?.addEventListener('abort', abort);
     const done = () => { if (timer) clearTimeout(timer); opts.signal?.removeEventListener('abort', abort); };

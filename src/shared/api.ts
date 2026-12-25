@@ -58,6 +58,12 @@ export interface Api {
   /** Adds every channel in a pasted text. Returns the parts that are not a channel, or that YouTube does not know. */
   referenceAdd(text: string): Promise<{ missed: string[] }>;
   referenceRemove(id: string): Promise<void>;
+  /** Looks at the new comments now. */
+  commentsCheck(): Promise<void>;
+  /** Lets everyone see a hidden comment again. */
+  commentShow(id: string): Promise<void>;
+  /** Takes a hidden comment off YouTube for good. Only ever called by the owner's own click. */
+  commentRemove(id: string): Promise<void>;
   system(): Promise<SystemStats>;
   updateCheck(): Promise<void>;
   updateInstall(): Promise<void>;
@@ -83,7 +89,7 @@ export interface Api {
 export const API_NAMES = [
   'state', 'settings', 'claudeSignIn', 'claudeCode', 'claudeCancel', 'googleClient', 'youtubeConnect', 'youtubeCancel', 'youtubeDisconnect', 'youtubeCheck',
   'identityDraft', 'identityPicture', 'identityApply', 'finishOnYouTube', 'installStudio', 'finish', 'mode', 'pause', 'approve', 'change', 'discard', 'noticesRead',
-  'refresh', 'link', 'openUrl', 'showFiles', 'channelAdd', 'channelSelect', 'channelRemove', 'singleAdd', 'singleOrder', 'singleMedia', 'singleMediaRemove', 'singleStart', 'singleRetry', 'singleRemove', 'download', 'library', 'libraryDelete', 'nudge', 'nudgeRemove', 'referenceAdd', 'referenceRemove', 'system', 'updateCheck', 'updateInstall',
+  'refresh', 'link', 'openUrl', 'showFiles', 'channelAdd', 'channelSelect', 'channelRemove', 'singleAdd', 'singleOrder', 'singleMedia', 'singleMediaRemove', 'singleStart', 'singleRetry', 'singleRemove', 'download', 'library', 'libraryDelete', 'nudge', 'nudgeRemove', 'referenceAdd', 'referenceRemove', 'commentsCheck', 'commentShow', 'commentRemove', 'system', 'updateCheck', 'updateInstall',
   'providerConnect', 'providerForget', 'providerCheck', 'providerKeyPage', 'agentsSetUp', 'messagingConnect', 'messagingHelp', 'messagingTest', 'messagingDisconnect',
   'powerAllowWake', 'stayAwake', 'keptRemove', 'styleSet',
 ] as const satisfies readonly (keyof Api)[];

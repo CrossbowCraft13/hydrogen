@@ -111,8 +111,9 @@ const PIECES: [RegExp, string][] = [[/^scenes\//, 'Animating'], [/^models\//, 'B
 export const crewNode = (dir: string, piece: string) => `crew:${basename(dir)}:${piece}`;
 const pieceText = (folder: string) => { const [start, text] = PIECES.find(([r]) => r.test(folder)) ?? [/^/, 'Making']; return folder.includes('/') ? `${text} ${folder.replace(start, '').replace(/-/g, ' ')}` : text; };
 
-export function watchClaude(c: Claude, live: LiveLog, channel: string): Pick<Claude, 'produce' | 'look'> {
+export function watchClaude(c: Claude, live: LiveLog, channel: string): Pick<Claude, 'produce' | 'look' | 'ask'> {
   return {
+    ask: (...a) => live.track('hydrogen', 'claude', 'Judging comments', channel, () => c.ask(...a)),
     look: (...a) => live.track('hydrogen', 'claude', 'Looking at pictures', channel, () => c.look(...a)),
     produce: async (o: ProduceOptions) => {
       // Claude reports when it starts a tool, not when the tool ends. The next one starting means the last one is done.
@@ -141,7 +142,7 @@ const CALLS: Partial<Record<keyof YouTube, [NodeId, string]>> = {
   channel: ['youtube', 'Reading the channel'], updateChannel: ['youtube', 'Updating the channel'], setBanner: ['youtube', 'Sending the banner'],
   uploads: ['youtube', 'Listing the posted videos'],
   study: ['youtube', 'Looking at another channel'], feel: ['youtube', 'Looking at another channel'], find: ['youtube', 'Looking for a channel'], deleteVideo: ['youtube', 'Deleting a video'],
-  comments: ['youtube', 'Reading comments'], niche: ['youtube', 'Looking at what is popular'],
+  comments: ['youtube', 'Reading comments'], threads: ['youtube', 'Reading new comments'], replies: ['youtube', 'Reading replies'], moderate: ['youtube', 'Moderating comments'], niche: ['youtube', 'Looking at what is popular'],
   videoMetrics: ['analytics', 'Reading video results'], channelDays: ['analytics', 'Reading channel results'], retention: ['analytics', 'Reading where viewers leave'],
 };
 

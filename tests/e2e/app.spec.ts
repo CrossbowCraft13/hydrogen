@@ -87,6 +87,11 @@ let checks: string[] = [];
 function model(r: any) {
   const all = textOf(r);
   if (r.tools?.some((t: any) => t.function?.name === 'answer')) return { tool: { name: 'answer', input: { color: 'blue' } } }; // Hydrogen tries out another AI.
+  if (all.includes('You moderate the comments')) {
+    if (!r.tools?.some((t: any) => t.name === 'StructuredOutput')) return { text: 'ok' };
+    const scam = /\{"comment":(\d+),[^\n]*Telegram/.exec(all);
+    return { tool: { name: 'StructuredOutput', input: { flagged: scam ? [{ comment: Number(scam[1]), kind: 'scam', quote: 'message me on Telegram' }] : [] } } };
+  }
   if (r.tools?.some((t: any) => t.name === 'StructuredOutput')) {
     return { tool: { name: 'StructuredOutput', input: {
       name: 'Midnight Zone', description: 'Short true stories from the deepest water on Earth. New animals every week.', keywords: ['deep sea', 'ocean animals', 'marine biology'],
@@ -172,13 +177,21 @@ test.beforeAll(async () => {
   phone = await startTelegram();
   standIn(join(home, 'hermes'));
   await launch();
+  // How much of the computer the app took, and when. It explains a slow run.
+  const from = Date.now();
+  let last = '';
+  watch = setInterval(() => {
+    const gear = existsSync(join(home, 'gear')) ? readFileSync(join(home, 'gear'), 'utf8') : '';
+    if (gear && gear !== last) console.log(`gear after ${Math.round((Date.now() - from) / 1000)} s: ${last = gear}`);
+  }, 1000);
 });
 /** Points one channel's Hermes at the stand-in model. */
 function standIn(h: string) {
   mkdirSync(h, { recursive: true });
   for (const [k, v] of [['model.provider', 'custom'], ['model.base_url', `${llm.url}/v1`], ['model.default', 'mock'], ['model.api_key', 'x']]) execFileSync(real.hermes!, ['config', 'set', k, v], { env: { ...process.env, HERMES_HOME: h } });
 }
-test.afterAll(async () => { await app?.close(); google?.close(); llm?.close(); phone?.close(); });
+let watch: NodeJS.Timeout | undefined;
+test.afterAll(async () => { clearInterval(watch); await app?.close(); google?.close(); llm?.close(); phone?.close(); });
 
 test('from first start to a channel that runs itself', async () => {
   // Each step has its own limit. This one is for all of them, on a computer that renders half as fast as most.
@@ -274,6 +287,7 @@ test('from first start to a channel that runs itself', async () => {
     await shot('messages-code');
     phone.say(`/start ${await code.innerText()}`);
     await expect(page.getByText('Telegram is connected.')).toBeVisible({ timeout: 120_000 });
+    await expect(page.getByRole('radio', { name: 'Normal' })).toHaveAttribute('aria-checked', 'true');
     await shot('messages-on');
     await next();
   });
@@ -468,6 +482,29 @@ test('from first start to a channel that runs itself', async () => {
     await page.getByRole('button', { name: 'Back to the dashboard' }).click();
   });
 
+  await test.step('comments are moderated', async () => {
+    const at = Date.now() - 3_600_000;
+    google.state.comments = [
+      { id: 'harsh', videoId: 'vid1', author: '@reefwatcher', text: 'The ending is way too slow, honestly a bit boring.', at },
+      { id: 'scam', videoId: 'vid1', author: '@Midnight_Zone_Official', text: 'Congratulations, you won my giveaway! To claim it, message me on Telegram: @midnightzone_prize', at: at - 60_000 },
+      { id: 'kind', videoId: 'vid1', author: '@mara.k', text: 'I had no idea squid could do that!', at: at - 120_000 },
+    ];
+    const panel = page.getByRole('region', { name: 'Comments' });
+    await panel.getByRole('button', { name: 'Check the comments now' }).click();
+    await panel.getByRole('button', { name: '1 hidden' }).click({ timeout: 90_000 });
+    expect(google.state.moderated).toEqual([{ ids: ['scam'], status: 'heldForReview' }]);
+    const list = page.getByRole('list', { name: 'Hidden comments' });
+    await expect(list.getByRole('listitem')).toHaveCount(1);
+    await expect(list.getByText('you won my giveaway', { exact: false })).toBeVisible();
+    await shot('comments');
+    await list.getByRole('button', { name: 'Show again' }).click();
+    await expect(list.getByText('Visible on YouTube again.', { exact: false })).toBeVisible();
+    expect(google.state.moderated.at(-1)).toEqual({ ids: ['scam'], status: 'published' });
+    await page.getByRole('tab', { name: 'Channel' }).click(); // Settings open again where they were left.
+    await page.keyboard.press('Escape');
+    await expect(panel.getByRole('button', { name: 'Nothing hidden' })).toBeVisible();
+  });
+
   await test.step('a second channel works next to the first', async () => {
     const main = () => page.getByRole('tab', { name: 'Midnight Zone' });
     await addChannel();
@@ -525,9 +562,41 @@ test('from first start to a channel that runs itself', async () => {
 
   await test.step('settings, dark mode and hardware acceleration', async () => {
     await page.getByRole('button', { name: 'Settings' }).click();
+    const settings = page.getByRole('main', { name: 'Settings' });
+    const tab = (name: string) => settings.getByRole('tab', { name, exact: true }).click();
+    await expect(settings).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Power control' })).toHaveCount(0); // The page has the window to itself.
+    // Leaving right after typing keeps what was typed.
+    const about = settings.getByLabel('What it is about');
+    await tab('Channel');
+    const before = await about.inputValue();
+    await about.fill(`${before} And the people who study them.`);
+    await tab('App');
+    await tab('Channel');
+    await expect(about).toHaveValue(`${before} And the people who study them.`);
+    await about.fill(before);
+    await shot('settings-channel');
+    for (const name of ['Messages', 'Power']) { await tab(name); await expect(settings.getByRole('heading', { level: 2, name })).toBeVisible(); await shot(`settings-${name.toLowerCase()}`); }
+    const priority = settings.getByRole('switch', { name: 'Power priority' });
+    await expect(priority).toBeChecked();
+    if (process.platform === 'win32') { // It needs functions of Windows that only the installed app can show to be there.
+      const gear = () => readFileSync(join(home, 'gear'), 'utf8');
+      const minimize = (yes: boolean) => app.evaluate(({ BrowserWindow }, on) => { const [w] = BrowserWindow.getAllWindows(); if (on) w.minimize(); else w.restore(); }, yes);
+      await expect(settings.getByText(/Hydrogen takes little while it is minimized/)).toBeVisible();
+      await minimize(true);
+      await expect.poll(gear).toMatch(/low|full/); // Full where nobody has touched the computer for a while, as on a test server.
+      await minimize(false);
+      await priority.click();
+      await expect.poll(gear).toBe('normal');
+      await priority.click();
+    } else await expect(settings.getByText('Power priority works on Windows.')).toBeVisible();
+    await tab('App');
     await expect(page.getByText(/Rendering: .+\. Encoding: .+\./)).toBeVisible({ timeout: 60_000 });
+    await shot('settings-app');
+    await tab('Theme');
     await page.getByRole('radio', { name: 'Dark' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await tab('AI');
     await shot('settings');
     const team = page.getByRole('switch', { name: 'Claude team' });
     await expect(team).toBeChecked();
@@ -550,18 +619,21 @@ test('from first start to a channel that runs itself', async () => {
     await shot('settings-backup');
     await page.getByRole('button', { name: 'Disconnect Another address' }).click();
     await expect(page.getByLabel('Backup', { exact: true })).toHaveValue('');
+    await tab('Theme');
     await page.getByRole('radio', { name: 'Ocean' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-skin', 'ocean');
     await expect(page.locator('.backdrop')).toHaveCSS('background-image', /ocean-dark/);
     await page.getByRole('switch', { name: 'Liquid glass' }).click();
-    await expect(page.locator('.sheet')).toHaveCSS('backdrop-filter', /blur.*url\(.*#bend-/);
+    await expect(page.locator('.settings-pane')).toHaveCSS('backdrop-filter', /blur.*url\(.*#bend-/);
     await page.getByRole('slider', { name: 'Transparency' }).fill('80');
     await expect(page.locator('html')).toHaveAttribute('style', /--clear: 0\.8/);
     await shot('themes');
+    await tab('App');
     await page.getByRole('switch', { name: 'Hardware acceleration' }).click();
     await expect(page.getByText('Off. Everything runs on the processor.', { exact: false })).toBeVisible();
     await page.getByRole('switch', { name: 'Hardware acceleration' }).click();
     await page.keyboard.press('Escape');
+    await expect(settings).toBeHidden();
     await shot('dashboard-dark');
     await page.getByRole('button', { name: 'Pause' }).click();
     await expect(page.getByRole('heading', { name: 'Paused' })).toBeVisible();
@@ -664,7 +736,8 @@ test('one video for someone without a channel', async () => {
     await expect(page.getByRole('region', { name: 'Live connections' })).toBeVisible();
     await shot('single-advanced');
     await page.getByRole('button', { name: 'Settings' }).click();
-    await expect(page.getByRole('dialog').getByText('What it is about')).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: 'AI', exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Channel', exact: true })).toHaveCount(0);
     await page.keyboard.press('Escape');
   });
 

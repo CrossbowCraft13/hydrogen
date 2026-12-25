@@ -110,7 +110,7 @@ function Backup({ s }: { s: Snapshot }) {
 function MessagesStep({ s, next }: StepProps) {
   const on = messagesOn(s);
   return <Frame title="Get news on your phone" lead="Hermes writes to you when a video is out or needs your word, and you can answer from anywhere." action={<Button kind={on ? 'main' : 'plain'} onClick={next}>{on ? 'Continue' : 'Skip for now'}</Button>}>
-    {on ? <><MessagesReady s={s} /><MessageKinds s={s} /></> : <MessagesSetup s={s} />}
+    {on ? <><MessagesReady s={s} /><MessageKinds s={s} brief /></> : <MessagesSetup s={s} />}
   </Frame>;
 }
 

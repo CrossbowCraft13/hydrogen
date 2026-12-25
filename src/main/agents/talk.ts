@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { ChannelDay, EngineStatus, Kept, Metrics, Order, Settings, Video, VideoProgress } from '../../shared/types';
+import { hourName, NEWS } from '../../shared/news';
 import { nudgeLength, pointText } from '../../shared/types';
 import type { Db } from '../db';
 
@@ -26,7 +27,7 @@ export const TalkSchema = z.object({
   lookUp: z.array(z.string()).max(6).default([]).describe('Video labels, or "numbers". Only when you need more than is written here. Leave everything else empty then.'),
   reply: z.string().max(6000).default(''),
   confirmed: z.boolean().default(false).describe('True only when Hydrogen asked the owner a question and the new message clearly says yes to it.'),
-  actions: z.array(DeedSchema).max(8).default([]),
+  actions: z.array(DeedSchema).max(12).default([]),
 });
 export type Talk = z.infer<typeof TalkSchema>;
 
@@ -43,19 +44,19 @@ export const clock = (at: number) => new Date(at).toLocaleString('en-US', { week
 const span = (ms: number) => { const m = Math.max(1, Math.round(ms / 60_000)); return m < 60 ? `${m} min` : m < 2880 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.round(m / 1440)} days`; };
 const cut = (t: string, n: number) => { const s = t.replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 
-const numbers = (m: Metrics | null) => (m ? [
+export const numbers = (m: Metrics | null) => (m ? [
   `${m.views} views`, `${m.likes} likes`, `${m.comments} comments`, m.averageViewPercentage !== undefined && `${m.averageViewPercentage.toFixed(0)}% watched`,
   m.clickRate !== undefined && `${m.clickRate.toFixed(1)}% click rate`, m.subscribersGained !== undefined && `+${m.subscribersGained} subscribers`, m.revenue !== undefined && `$${m.revenue.toFixed(2)}`,
 ].filter(Boolean).join(', ') : 'no numbers from YouTube yet');
 
-function total(days: ChannelDay[]): string {
+export function total(days: ChannelDay[]): string {
   if (!days.length) return 'nothing yet';
   const sum = (f: (d: ChannelDay) => number) => Math.round(days.reduce((n, d) => n + f(d), 0) * 100) / 100;
   return `${sum((d) => d.views)} views, ${sum((d) => d.minutes)} minutes watched, ${sum((d) => d.subscribers)} new subscribers${days.some((d) => d.revenue !== null) ? `, $${sum((d) => d.revenue ?? 0).toFixed(2)}` : ''}`;
 }
 
 /** What may be changed from the phone, and what counts as a value. Settings of the app itself have `app`. */
-export const TALK_SETTINGS: Partial<Record<keyof Settings, { name: string; values: string; app?: true; read: (v: unknown) => unknown }>> = (() => {
+export const TALK_SETTINGS: Partial<Record<keyof Settings, { name: string; values: string; app?: true; read: (v: unknown) => unknown; /** How a value reads, where the usual way would mislead. */ show?: (v: unknown) => string }>> = (() => {
   const oneOf = (...o: string[]) => (v: unknown) => { const s = String(v ?? 'auto').toLowerCase(); const hit = o.find((x) => x.toLowerCase() === s); if (!hit) throw new Error(`it has to be one of ${o.join(', ')}`); return hit; };
   const number = (min: number, max: number) => (v: unknown) => {
     if (v === null || v === undefined || /^(auto|automatic|null)$/i.test(String(v))) return null;
@@ -72,20 +73,32 @@ export const TALK_SETTINGS: Partial<Record<keyof Settings, { name: string; value
     postsPerWeek: { name: 'Posts per week', values: '1 to 14, or auto', read: number(1, 14) },
     videoMinutes: { name: 'Video length in minutes', values: '1 to 10, or auto', read: number(1, 10) },
     shortSeconds: { name: 'Short length in seconds', values: '15 to 60, or auto', read: number(15, 60) },
+    moderateComments: { name: 'Hide comments that do not belong there', values: 'on or off', read: yes },
+    commentRules: { name: 'Which comments are hidden', values: 'spam (spam and scams), abuse (also hate, threats and harassment) or strict (also insults)', read: oneOf('spam', 'abuse', 'strict') },
     language: { name: 'Language', values: 'en-US or en-GB', read: oneOf('en-US', 'en-GB') },
     model: { name: 'Claude model', values: 'opus (better) or sonnet (uses less of the plan)', read: oneOf('opus', 'sonnet') },
     effort: { name: 'How long the AI thinks', values: 'auto, low, medium, high, xhigh or max', app: true, read: oneOf('auto', 'low', 'medium', 'high', 'xhigh', 'max') },
     agents: { name: 'Specialists at the same time', values: '1 to 8, or auto', app: true, read: number(1, 8) },
     powerControl: { name: 'Power control, sleep when there is nothing to do', values: 'on or off', app: true, read: yes },
+    sleepAnyway: { name: 'Sleep even when another program keeps Windows awake', values: 'on or off', app: true, read: yes },
+    powerPriority: { name: 'Power priority, take little of the computer while the owner uses another app and all of it while nobody is there', values: 'on or off', app: true, read: yes },
     backupKeepsAwake: { name: 'Work on with the backup AI at the limit', values: 'on or off', app: true, read: yes },
-    tellPosted: { name: 'Message when a video is out', values: 'on or off', app: true, read: yes },
-    tellNeedsYou: { name: 'Message when a decision is needed', values: 'on or off', app: true, read: yes },
-    tellProblems: { name: 'Message when something is wrong', values: 'on or off', app: true, read: yes },
-    tellPower: { name: 'Message when the computer sleeps or wakes', values: 'on or off', app: true, read: yes },
+    ...Object.fromEntries(NEWS.map((n) => [n.key, { name: `Message "${n.title}"`, values: 'on or off', app: true as const, read: yes }])),
+    tellDaily: {
+      name: 'Daily summary as a message', values: 'an hour from 0 to 23, or off', app: true, show: (v) => (v === null ? 'off' : `at ${hourName(Number(v))}`),
+      read: (v) => { if (/^(off|no|none|false|null)$/i.test(String(v))) return null; const n = typeof v === 'boolean' || v === '' ? NaN : Number(v); if (!Number.isInteger(n) || n < 0 || n > 23) throw new Error('it has to be a full hour from 0 to 23, or off'); return n; },
+    },
   };
 })();
 export const plainValue = (v: unknown) => (v === null || v === 'auto' ? 'automatic' : v === true ? 'on' : v === false ? 'off' : String(v));
-const settingLines = (s: Settings, app: boolean) => Object.entries(TALK_SETTINGS).filter(([, x]) => Boolean(x!.app) === app).map(([k, x]) => `- ${k} (${x!.name}): ${cut(plainValue(s[k as keyof Settings]), 2000)}. Can be ${x!.values}.`).join('\n');
+const settingLines = (s: Settings, app: boolean) => Object.entries(TALK_SETTINGS).filter(([, x]) => Boolean(x!.app) === app).map(([k, x]) => `- ${k} (${x!.name}): ${cut((x!.show ?? plainValue)(s[k as keyof Settings]), 2000)}. Can be ${x!.values}.`).join('\n');
+
+/** What was hidden lately, in numbers only. The words of strangers have no place next to what the owner says. */
+function comments(db: Db, now: number): string {
+  const week = db.hiddenComments().filter((c) => c.state === 'hidden' && now - c.hiddenAt < 7 * 86_400_000);
+  const kinds = [...new Set(week.map((c) => c.kind))].map((k) => `${week.filter((c) => c.kind === k).length} ${k}`);
+  return `${db.get<number>('commentsRead') ?? 0} read so far. Hidden in the last 7 days: ${week.length}${kinds.length ? ` (${kinds.join(', ')})` : ''}. The owner sees them in the window under Comments and can bring each one back there.`;
+}
 
 /** Everything about one channel, in words. Fills in the labels on the way. */
 export function subject(s: Subject, i: number, labels: Labels, now: number): string {
@@ -124,6 +137,7 @@ export function subject(s: Subject, i: number, labels: Labels, now: number): str
     ['The owner\'s nudges', db.nudges().map((n) => { const l = `N${labels.nudges.size + 1}`; labels.nudges.set(l, { channel: i, id: n.id }); const last = nudgeLength(n); return `- ${l} (${last === null ? 'every video' : `used for ${n.videoIds.length} of ${last}`}): ${cut(n.text, 300)}`; }).join('\n')],
     ['The channels every video should feel like', db.references().map((r) => `- ${r.title}${r.feel ? '' : r.problem ? `: could not be looked at. ${cut(r.problem.text, 150)}` : ': not looked at yet'}`).join('\n')],
     ['The look every video keeps', cut(db.get<string>('look') ?? '', 1500)],
+    ['Comments', s.single ? '' : comments(db, now)],
     ['Kept for later videos', s.kept.map((k) => k.name).join(', ')],
     ['Settings of this channel', s.single ? '' : settingLines(set, false)],
     ['Waiting for the owner in the window', notices.map((n) => `- ${n.title}: ${cut(n.body, 200)}`).join('\n')],
@@ -193,11 +207,11 @@ Put these in "actions". Hydrogen carries them out and adds a line about each one
 - look: replaces the look every video keeps. "text" is the complete new look.
 - set: changes one of the settings listed below. "setting" is its key, "value" the new value.
 ${singles ? '- A single video belongs to no channel, and the owner downloads it in Hydrogen. Of all this, only pause, resume, approve (the owner is happy with it), change, edit and picture work for it. Change also works after they have it.\n' : ''}- picture: sends the thumbnail of "video", or an overview of its frames when there is none.
-Only possible in Hydrogen's window: deleting a published video, connecting or removing a channel, the channels that the videos should feel like (the Style button), ordering, downloading or deleting a single video, an AI or an account, keys, "made for kids", and watching a video before it is published. Say so when they ask for it.
+Only possible in Hydrogen's window: deleting a published video, connecting or removing a channel, the channels that the videos should feel like (the Style button), ordering, downloading or deleting a single video, an AI or an account, keys, "made for kids", reading, bringing back or removing a hidden comment, and watching a video before it is published. Say so when they ask for it.
 "lookUp" gets you more before you answer: the label of a video for its brief, description, rating and history, or "numbers" for fresh numbers from YouTube. Then you are asked again.
 
 # How Hydrogen works
-You plan each video from the results, your lessons, the owner's nudges and what works in the niche. A Claude, the supervisor, writes the script and hands out jobs to specialists: voice, model builders, an animator for each scene, sound, thumbnail. They work in Blender, EffectCraft, AniCraft, SoundCraft, PhotoCraft and FilmCraft. Claude revises the finished video once, you inspect it once and write the title and description. In manual mode it then waits for the owner. Hydrogen uploads it and schedules it for the best time. You rate every published video, and study YouTube's numbers after 2 days, 1 week and 4 weeks. The next video is planned once the last one has been out for 2 days and you have learned from it, or right away when the owner chose to post daily. At a usage limit the work waits until it ends, or the backup AI takes over.
+You plan each video from the results, your lessons, the owner's nudges and what works in the niche. A Claude, the supervisor, writes the script and hands out jobs to specialists: voice, model builders, an animator for each scene, sound, thumbnail. They work in Blender, EffectCraft, AniCraft, SoundCraft, PhotoCraft and FilmCraft. Claude revises the finished video once, you inspect it once and write the title and description. In manual mode it then waits for the owner. Hydrogen uploads it and schedules it for the best time. You rate every published video, and study YouTube's numbers after 2 days, 1 week and 4 weeks. The next video is planned once the last one has been out for 2 days and you have learned from it, or right away when the owner chose to post daily. Every half hour Hydrogen looks at the new comments on all videos and hides spam, scams and abuse, but never criticism. At a usage limit the work waits until it ends, or the backup AI takes over.
 
 # The app
 ${i.app.map((l) => `- ${l}`).join('\n')}

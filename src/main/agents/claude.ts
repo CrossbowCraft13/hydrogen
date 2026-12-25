@@ -30,7 +30,8 @@ export interface ProduceOptions {
 const QUIET = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };
 const MIN = 60_000;
 const HOUR = 60 * MIN;
-const LONG = String(6 * HOUR);
+/** The tools have limits of their own, and those run slower while Hydrogen holds back. */
+const LONG = String(48 * HOUR);
 
 /** Automatic leaves the choice to Claude Code, which has a good default for every model. */
 const effortArgs = (via: Route) => (via.effort === 'auto' ? [] : ['--effort', via.effort]);

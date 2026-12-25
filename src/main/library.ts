@@ -32,6 +32,11 @@ export function forgetPost(db: Db, youtubeId: string) {
   db.addActivity('hydrogen', `You deleted "${v.title}" from YouTube`, v.id);
 }
 
+/** The title of a post, when Hydrogen knows it. */
+export function postTitle(db: Db, youtubeId: string): string | null {
+  return db.get<{ items: Upload[] }>('uploads')?.items.find((i) => i.id === youtubeId)?.title ?? db.videos('published').find((v) => v.youtubeId === youtubeId)?.title ?? null;
+}
+
 export function readLibrary(db: Db, now = Date.now()): LibraryItem[] {
   const made = new Map(db.videos('published').filter((v) => v.youtubeId).map((v) => [v.youtubeId!, v]));
   const uploads = db.get<{ items: Upload[] }>('uploads')?.items ?? [];

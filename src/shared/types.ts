@@ -7,6 +7,8 @@ export type View = 'simple' | 'advanced';
 
 /** Who answers for Claude Code and Hermes. `claude` is the owner's own Claude plan; the others are listed in main/providers/presets.ts. */
 export type ProviderId = 'claude' | (string & {});
+/** How much of the computer Hydrogen takes. See main/gear.ts. */
+export type Gear = 'low' | 'normal' | 'full';
 export type Effort = 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface Settings {
@@ -24,6 +26,9 @@ export interface Settings {
   videoMinutes: number | null;
   shortSeconds: number | null;
   madeForKids: boolean;
+  /** Hide comments that do not belong under the videos. */
+  moderateComments: boolean;
+  commentRules: CommentRules;
   model: 'opus' | 'sonnet';
   launchAtLogin: boolean;
   /** Use the graphics card for rendering, encoding and the interface. */
@@ -51,17 +56,31 @@ export interface Settings {
   agents: number | null;
   /** Put the computer to sleep when there is nothing to do, and wake it when there is. */
   powerControl: boolean;
+  /** Sleep even when another program asks Windows to stay awake. */
+  sleepAnyway: boolean;
+  /** Take little while the owner uses another app, and as much as it needs while nobody is there. */
+  powerPriority: boolean;
   /** Whether the backup AI keeps the computer awake while the first choice is at its limit. */
   backupKeepsAwake: boolean;
-  tellPower: boolean;
-  tellPosted: boolean;
+  /** What Hermes writes about on its own. Listed with its words in shared/news.ts. */
   tellNeedsYou: boolean;
+  tellPlanned: boolean;
+  tellUploaded: boolean;
+  tellPosted: boolean;
+  tellResults: boolean;
+  tellSleep: boolean;
+  tellWake: boolean;
   tellProblems: boolean;
+  tellLimit: boolean;
+  tellUpdates: boolean;
+  /** The hour of the daily summary, from 0 to 23. null means none. */
+  tellDaily: number | null;
 }
 
 /** Settings of the app itself. All the others belong to one channel. */
 export const APP_SETTINGS = ['skin', 'theme', 'launchAtLogin', 'hardwareAcceleration', 'view', 'liveBackground', 'glass', 'glassClear', 'showcase', 'autoUpdate',
-  'provider', 'hermesProvider', 'fallback', 'models', 'effort', 'agents', 'powerControl', 'backupKeepsAwake', 'tellPower', 'tellPosted', 'tellNeedsYou', 'tellProblems'] as const satisfies readonly (keyof Settings)[];
+  'provider', 'hermesProvider', 'fallback', 'models', 'effort', 'agents', 'powerControl', 'sleepAnyway', 'powerPriority', 'backupKeepsAwake',
+  'tellNeedsYou', 'tellPlanned', 'tellUploaded', 'tellPosted', 'tellResults', 'tellSleep', 'tellWake', 'tellProblems', 'tellLimit', 'tellUpdates', 'tellDaily'] as const satisfies readonly (keyof Settings)[];
 
 export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
@@ -76,6 +95,8 @@ export const DEFAULT_SETTINGS: Settings = {
   videoMinutes: null,
   shortSeconds: null,
   madeForKids: false,
+  moderateComments: true,
+  commentRules: 'abuse',
   model: 'opus',
   launchAtLogin: true,
   hardwareAcceleration: true,
@@ -94,11 +115,20 @@ export const DEFAULT_SETTINGS: Settings = {
   effort: 'auto',
   agents: null,
   powerControl: false,
+  sleepAnyway: false,
+  powerPriority: true,
   backupKeepsAwake: true,
-  tellPower: false,
-  tellPosted: true,
   tellNeedsYou: true,
+  tellPlanned: false,
+  tellUploaded: false,
+  tellPosted: true,
+  tellResults: false,
+  tellSleep: true,
+  tellWake: true,
   tellProblems: true,
+  tellLimit: false,
+  tellUpdates: false,
+  tellDaily: null,
 };
 
 /**
@@ -363,6 +393,20 @@ export interface UpdateStatus {
   next: string | null; progress: number; checkedAt: number | null; message: string;
 }
 
+/** What a hidden comment is. */
+export const COMMENT_KINDS = ['scam', 'spam', 'abuse', 'rude'] as const;
+export type CommentKind = (typeof COMMENT_KINDS)[number];
+/** How much is hidden. Each choice covers the ones before it. */
+export type CommentRules = 'spam' | 'abuse' | 'strict';
+export interface HiddenComment {
+  id: string; videoId: string; author: string; text: string; at: number; hiddenAt: number; kind: CommentKind;
+  /** The words of the comment that led to it. */
+  proof: string;
+  /** `public` when the owner let it back in, `failed` when YouTube did not hide it. */
+  state: 'hidden' | 'public' | 'failed';
+}
+export interface CommentCare { busy: boolean; checkedAt: number | null; /** Comments read so far. */ read: number; /** Why new comments have to wait. */ problem: string | null; /** Newest first. */ hidden: HiddenComment[] }
+
 /** A video that is live on the channel, whether Hydrogen made it or not. */
 export interface LibraryItem {
   youtubeId: string;
@@ -411,6 +455,8 @@ export interface PowerStatus {
   sleepAt: number | null;
   /** When the work goes on, if the computer went to sleep now. */
   wakeAt: number | null;
+  /** When another program last kept the computer from sleeping, or null when it has slept since. In the background it only delays sleep. */
+  held: { at: number; background: boolean } | null;
 }
 
 export type VideoWithMetrics = Video & { metrics: Metrics | null };
@@ -424,6 +470,7 @@ export interface Snapshot {
   channels: ChannelTab[];
   nudges: Nudge[];
   references: Reference[];
+  comments: CommentCare;
   progress: VideoProgress | null;
   showcase: { newest: VideoWithMetrics | null; viral: VideoWithMetrics | null };
   live: Live;
@@ -437,6 +484,8 @@ export interface Snapshot {
   using: { claude: ProviderId | null; hermes: ProviderId | null };
   messaging: Messaging;
   power: PowerStatus;
+  /** `works` is false where power priority is not available. */
+  gear: { now: Gear; works: boolean };
   kept: Kept[];
   /** The look every video keeps, as Hermes wrote it down. */
   style: string | null;

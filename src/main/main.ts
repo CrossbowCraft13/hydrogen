@@ -1,36 +1,40 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, shell, Tray } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
-import { cpus, freemem, totalmem } from 'node:os';
+import { cpus, freemem, totalmem, uptime } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { Api, Link } from '../shared/api';
-import { APP_SETTINGS, DEFAULT_SETTINGS, EMPTY_ORDER, notNeeded, type Channel, type Hardware, type NodeId, type Order, Role, type NoticeAction, type Settings, type Snapshot, type Video, type VideoWithMetrics } from '../shared/types';
+import { APP_SETTINGS, DEFAULT_SETTINGS, EMPTY_ORDER, notNeeded, type Channel, type Hardware, type NodeId, type Order, Role, type Notice, type Settings, type Snapshot, type Video, type VideoWithMetrics } from '../shared/types';
 import { Claude, type ClaudeAccount } from './agents/claude';
 import { Hermes } from './agents/hermes';
 import { identityPrompt, IdentitySchema } from './agents/prompts';
 import { clock, type Said } from './agents/talk';
 import { Chat } from './chat';
+import { Moderator } from './comments';
 import { Db } from './db';
 import { Engine } from './engine';
+import { Gears, paceOf } from './gear';
 import { KeptLibrary } from './keep';
-import { forgetPost, readLibrary, refreshLibrary } from './library';
+import { forgetPost, postTitle, readLibrary, refreshLibrary } from './library';
 import { crewNode, LiveLog, watchClaude, watchHermes, watchYouTube } from './live';
 import { renderRoom, teamSize } from './maker';
 import { CHAT_HELP, CHAT_NAMES, Messenger, type News, type Saved as SavedChat } from './messenger';
 import { answered, fileName, MEDIA_TYPES, saveCopy, takeMedia, unready } from './order';
 import { Power, windowsPower } from './power';
-import { killAll, running } from './proc';
+import { govern, killAll, running } from './proc';
 import { ProgressMeter } from './progress';
 import { preset } from './providers/presets';
 import { Gateway } from './providers/gateway';
 import { Router } from './providers/router';
 import { addReferences } from './references';
 import { FIRST, Registry } from './registry';
+import { dailySummary, newsOf, Reporter } from './reports';
 import { findHardware } from './studio/hardware';
 import { isTight } from './studio/room';
 import { Tools } from './tools';
 import { Updater } from './updater';
+import { windowsNative, type Native } from './windows';
 import { GOOGLE, parseClient, ReconnectError, YouTube, type GoogleClient, type Tokens } from './youtube';
 
 // Automated tests point the app at stand-in services. Nothing here is read in normal use.
@@ -86,6 +90,8 @@ const router = new Router({
   settings: () => appDb.settings(), get: (k) => appDb.get(k), set: (k, v) => appDb.set(k, v), secret: (k) => unseal<string>(appDb, k), setSecret: (k, v) => seal(appDb, k, v),
   claudeReady: () => account.signedIn, changed: () => changed(), gateway: () => gateway.start(),
 });
+/** Blender and the studio tools read here how much of the computer to take. */
+const GEAR_FILE = join(root, 'gear');
 const memoryGb = totalmem() / 1024 ** 3;
 const googleClient = () => unseal<GoogleClient>(appDb, 'googleClient') ?? bundledClient();
 let account: ClaudeAccount = { signedIn: false, email: null, plan: null };
@@ -118,7 +124,7 @@ async function studio() {
 // Channels. Each one has its own database, Hermes memory, YouTube sign-in and engine, and they all run at once.
 // A single video is the same without the YouTube part: its engine makes one video and stops.
 
-interface Slot { id: string; single: boolean; dir: string; db: Db; hermes: Hermes; kept: KeptLibrary; youtube: YouTube; engine: Engine; meter: ProgressMeter; connecting: AbortController | null; hermesSetup: Promise<void> | null; lastNotice: number }
+interface Slot { id: string; single: boolean; dir: string; db: Db; hermes: Hermes; kept: KeptLibrary; youtube: YouTube; engine: Engine; comments: Moderator; meter: ProgressMeter; connecting: AbortController | null; hermesSetup: Promise<void> | null; lastNotice: number }
 
 function openSlot(id: string): Slot {
   const dir = registry.dir(id);
@@ -129,10 +135,14 @@ function openSlot(id: string): Slot {
   const hermes = new Hermes(tools.hermes, single ? join(root, 'singles', 'hermes') : join(dir, 'hermes'), tools.claude, test?.hermesEnv);
   const youtube = watchYouTube(new YouTube({ client: googleClient, tokens: () => unseal<Tokens>(db, 'googleTokens'), save: (t) => seal(db, 'googleTokens', t) }, test?.google), live, id, () => ['learning', 'planning'].includes(engine.status().phase));
   const alreadyAsked = (type: string) => db.notices(10).some((n) => !n.read && n.action?.type === type);
+  const youtubeLost = () => {
+    db.set('youtubeLost', true);
+    if (!alreadyAsked('connect-youtube')) db.addNotice('action', 'YouTube is disconnected', 'Google ended the connection. Connect again so videos can be published.', { type: 'connect-youtube', label: 'Connect' });
+  };
   const kept = new KeptLibrary(join(dir, 'kept'), db);
   const engine = new Engine({
     ...(single ? { single: { order: () => orderOf(db), media: join(dir, 'media') } } : {}),
-    db, router, checkPlan, kept, cores: cpus().length, renders: renderRoom(cpus().length, memoryGb), tight: isTight, team: (via) => teamSize(appDb.settings().agents, via, preset(via.id)?.kind ?? null, cpus().length, memoryGb), hermes: watchHermes(hermes, live, id), claude: watchClaude(claude, live, id), youtube, studio, videosDir: join(dir, 'videos'), kit: join(res, 'hydrogen_kit.py'),
+    db, router, checkPlan, kept, cores: cpus().length, gear: GEAR_FILE, renders: renderRoom(cpus().length, memoryGb), tight: isTight, team: (via) => teamSize(appDb.settings().agents, via, preset(via.id)?.kind ?? null, cpus().length, memoryGb), hermes: watchHermes(hermes, live, id), claude: watchClaude(claude, live, id), youtube, studio, videosDir: join(dir, 'videos'), kit: join(res, 'hydrogen_kit.py'),
     region: (app.getLocaleCountryCode() || 'US').toUpperCase(),
     channelName: () => db.get<Channel>('channel')?.title ?? 'the channel',
     blocked: () => !tools.claude() ? 'Claude Code is missing' : router.missing() ? router.missing()
@@ -148,12 +158,16 @@ function openSlot(id: string): Slot {
     keyRefused: (id) => {
       if (!slots.some((s) => s.db.notices(10).some((n) => !n.read && n.action?.type === 'connect-ai'))) db.addNotice('action', `${preset(id)?.name ?? 'Your AI'} no longer accepts the key`, 'Paste a new one in the settings so work can continue.', { type: 'connect-ai', label: 'Settings' });
     },
-    youtubeLost: () => {
-      db.set('youtubeLost', true);
-      if (!alreadyAsked('connect-youtube')) db.addNotice('action', 'YouTube is disconnected', 'Google ended the connection. Connect again so videos can be published.', { type: 'connect-youtube', label: 'Connect' });
-    },
+    youtubeLost,
+    tell: (key, text) => reporter.say(key, `${slots.length > 1 ? `${db.get<Channel>('channel')?.title ?? 'New channel'}: ` : ''}${text}`),
+    limited: (until, backup) => reporter.limit(until, backup),
   });
-  return { id, single, dir, db, hermes, kept, youtube, engine, meter: new ProgressMeter(db, Date.now, appDb), connecting: null, hermesSetup: null, lastNotice: db.notices(1)[0]?.id ?? 0 };
+  const comments = new Moderator({
+    db, youtube, claude: watchClaude(claude, live, id), router, checkPlan: () => checkPlan(false), youtubeLost, changed: () => changed(),
+    channel: () => { const c = db.get<Channel>('channel'); return c && !single && youtube.connected && !db.get('youtubeLost') && tools.claude() && !router.missing() ? { id: c.id, title: c.title } : null; },
+    titleOf: (videoId) => postTitle(db, videoId),
+  });
+  return { id, single, dir, db, hermes, kept, youtube, engine, comments, meter: new ProgressMeter(db, Date.now, appDb), connecting: null, hermesSetup: null, lastNotice: db.notices(1)[0]?.id ?? 0 };
 }
 
 const orderOf = (db: Db): Order => ({ ...EMPTY_ORDER, ...db.get<Order>('order') });
@@ -263,11 +277,12 @@ const messenger = new Messenger({
   hermes: tools.hermes, home: join(root, 'messages'), load: () => unseal<SavedChat>(appDb, 'chat'), save: (v) => seal(appDb, 'chat', v), outbox: { get: () => appDb.get<News[]>('outbox') ?? [], set: (n) => appDb.set('outbox', n) }, changed: () => changed(), config: test?.chat,
   heard: (text) => chat.hear(text),
 });
+const chatChannels = () => slots.filter((s) => s.db.settings().onboarded).map((s) => ({
+  id: s.id, single: s.single, name: nameOf(s), db: s.db, engine: s.engine, hermes: watchHermes(s.hermes, live, s.id),
+  ready: Boolean(tools.hermes() && s.db.get('hermesReady')), progress: () => s.meter.read(s.engine.status(), s.db.settings().mode), kept: () => s.kept.list(),
+}));
 const chat = new Chat({
-  channels: () => slots.filter((s) => s.db.settings().onboarded).map((s) => ({
-    id: s.id, single: s.single, name: nameOf(s), db: s.db, engine: s.engine, hermes: watchHermes(s.hermes, live, s.id),
-    ready: Boolean(tools.hermes() && s.db.get('hermesReady')), progress: () => s.meter.read(s.engine.status(), s.db.settings().mode), kept: () => s.kept.list(),
-  })),
+  channels: chatChannels,
   open: () => registry.active(), router, history: { get: () => appDb.get<Said[]>('talk') ?? [], set: (h) => appDb.set('talk', h) },
   settings: () => appDb.settings(), setApp: (patch) => api.settings(patch), send: (text, picture) => messenger.send(text, picture), typing: () => messenger.typing(), checkPlan: () => checkPlan(false), resumed: () => void planRefreshed(),
   app: () => {
@@ -284,27 +299,29 @@ const chat = new Chat({
       `The videos are made with ${ai('claude')}. You think with ${ai('hermes')}.${a.fallback ? ` The backup is ${preset(a.fallback)?.name ?? 'the Claude plan'}.` : ' There is no backup AI.'}`,
       ...limits, ...(router.missing() ? [`${router.missing()}.`] : []), ...(missing.length ? [`Programs that are not ready: ${missing.join(', ')}.`] : []),
       `The computer has ${cpus().length} processor threads and ${gb(totalmem())} of memory, ${gb(freemem())} free. ${gb(disk.bavail * disk.bsize)} of disk space are free. ${hardware ? `Rendering on ${hardware.renderer}, encoding with ${hardware.encoderName}.` : ''}`,
-      ...(a.powerControl ? [p.problem ?? `Power control is on.${p.wakeAt ? ` If the computer slept now, it would wake ${clock(p.wakeAt)}.` : ''}`] : []),
+      ...(a.powerPriority && native ? [`Power priority is on, and is ${{ low: 'low right now, because the window is minimized or closed or another app is fullscreen over it', normal: 'normal right now', full: 'at full power right now, because nobody is at the computer' }[gears.now]}.`] : []),
+      ...(a.powerControl ? [p.problem ?? `Power control is on.${p.wakeAt ? ` If the computer slept now, it would wake ${clock(p.wakeAt)}.` : ''}${p.held ? ` It wanted to sleep at ${clock(p.held.at)}, but another program ${p.held.background ? 'asked Windows to stay on, so it waits for 30 minutes without input instead of 5' : 'was keeping the screen on, as for a film'}. Windows does not say which. The setting sleepAnyway does not wait for other programs.` : ''}`] : []),
     ];
   },
 });
-const clockTime = (at: number) => new Date(at).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+
+/** Writes on its own about what the owner chose in the settings. */
+const reporter = new Reporter({
+  settings: () => appDb.settings(), ready: () => messenger.ready, tell: (text, picture) => messenger.tell(text, picture), send: (text) => messenger.send(text), remember: (text, asks) => chat.news(text, asks),
+  daily: () => dailySummary(chatChannels(), Date.now()), last: { get: () => appDb.get('dailySummary'), set: (v) => appDb.set('dailySummary', v) },
+});
 
 /** Passes a notice on, if the owner wants that kind of news. */
-function tell(s: Slot, n: { kind: string; title: string; body: string; action: NoticeAction | null }) {
-  const a = appDb.settings();
-  if (!messenger.ready) return;
-  const posted = n.title === 'Published';
-  const asks = n.kind === 'decision' || n.action?.type === 'review';
-  if (posted ? !a.tellPosted : asks ? !a.tellNeedsYou : !a.tellProblems || (n.kind === 'info' && /was updated to/.test(n.title))) return;
+function tell(s: Slot, n: Notice) {
+  const key = newsOf(n);
+  if (!reporter.wants(key)) return;
   const where = slots.length > 1 && !s.single ? `${nameOf(s)}: ` : '';
   const video = n.action?.type === 'review' ? s.db.video(n.action.videoId) : null;
   const picture = video && ['thumbnail.png', 'sheet.jpg'].map((f) => join(video.dir, f)).find((f) => existsSync(f));
-  const text = posted ? `${where}Published "${n.body}"${n.action?.type === 'open-url' ? `\n${n.action.url}` : ''}`
+  const text = key === 'tellPosted' ? `${where}Published "${n.body}"${n.action?.type === 'open-url' ? `\n${n.action.url}` : ''}`
     : video && s.single ? `"${video.title}" is ready. Download it in Hydrogen, or tell me what should change.`
     : video ? `${where}"${video.title}" is ready.\n\n${video.details?.description.slice(0, 500) ?? ''}\n\nReply "approve", say what should change, or ask me about it.` : `${where}${n.title}. ${n.body}`;
-  chat.news(text, Boolean(video));
-  messenger.tell(text, picture ?? null);
+  reporter.say(key, text, { asks: Boolean(video), picture });
 }
 
 // Power
@@ -314,7 +331,8 @@ const ASK_EVERY = 45 * 60_000;
 const power = new Power({
   system: WIN && (!test || test.power) ? windowsPower(process.execPath) : null,
   on: () => appDb.settings().powerControl,
-  working: () => slots.some(working) || chat.busy || Boolean(signIn) || slots.some((s) => s.connecting) || tools.statuses().some((t) => t.state === 'installing') || !settled() || updater.status().phase === 'downloading',
+  anyway: () => appDb.settings().sleepAnyway,
+  working: () => slots.some(working) || slots.some((s) => s.comments.busy) || chat.busy || Boolean(signIn) || slots.some((s) => s.connecting) || tools.statuses().some((t) => t.state === 'installing') || !settled() || updater.status().phase === 'downloading',
   next: () => {
     const times = slots.flatMap((s) => s.engine.nextWork() ?? []);
     if (messenger.ready && slots.some((s) => s.db.videos('awaiting_approval').length && !s.db.settings().paused)) times.push(Date.now() + ASK_EVERY);
@@ -325,13 +343,44 @@ const power = new Power({
     if (what === 'soon') { new Notification({ title: 'Going to sleep in a minute', body: 'Everything is done for now. Move the mouse to stay awake.' }).show(); return; }
     // Short naps to look for an answer are not news.
     const short = what === 'sleep' && until !== null && until - Date.now() <= ASK_EVERY;
-    if (what === 'sleep') napping = short;
-    if (!appDb.settings().tellPower || !messenger.ready || napping) return;
-    await Promise.race([messenger.send(what === 'sleep' ? `Everything is done for now. The computer sleeps${until ? ` until ${clockTime(until)}` : ' until you wake it'}.` : 'The computer is awake again and the work goes on.').catch(() => {}), new Promise((r) => setTimeout(r, 30_000))]);
+    if (what === 'sleep') await reporter.sleeping(until, short); else reporter.awake();
   },
   changed: () => changed(),
 });
-let napping = false;
+
+// Power priority
+
+let native: Native | null = null;
+let pads = { state: '', at: 0 };
+/** Seconds since anyone did something. A controller is only looked at once the mouse and the keyboard are still. */
+function idleFor(): number {
+  const idle = powerMonitor.getSystemIdleTime();
+  if (!native || idle < 60) return idle;
+  const state = native.controllers();
+  if (state !== pads.state) pads = { state, at: Date.now() };
+  return Math.min(idle, (Date.now() - pads.at) / 1000);
+}
+const gears = new Gears({
+  file: GEAR_FILE,
+  on: () => appDb.settings().powerPriority && native !== null,
+  scene: () => {
+    const hidden = !win || !win.isVisible() || win.isMinimized();
+    return { hidden, covered: !hidden && !win!.isFocused() && native!.covered(win!.getNativeWindowHandle()), idle: idleFor(), locked: powerMonitor.getSystemIdleState(60) === 'locked', watching: native!.watching() };
+  },
+  limiter: () => native?.limiter ?? null,
+  // What waited for the slower rhythm of the low gear is shown at once.
+  changed: () => { if (pending) { clearTimeout(pending); pending = null; } changed(); },
+});
+govern({ pace: () => paceOf(gears.now), takeIn: (pid) => native?.limiter.add(pid) });
+/** Without it Hydrogen works as if power priority was off. */
+function shift() {
+  try { gears.tick(); } catch (e) {
+    console.error('Power priority:', e);
+    try { native?.limiter.apply('normal'); } catch { /* Nothing more can be done. */ }
+    native = null;
+    gears.tick();
+  }
+}
 
 // Updates
 
@@ -402,6 +451,7 @@ function snapshot(): Snapshot {
     }),
     nudges: db.nudges(),
     references: db.references(),
+    comments: at.comments.status(),
     progress: progress.get(at) ?? null,
     showcase: showcase(db, all),
     live: live.view(nodes().filter((n) => !at.single || !['youtube', 'analytics'].includes(n.id))),
@@ -414,6 +464,7 @@ function snapshot(): Snapshot {
     using: { claude: router.pick('claude')?.id ?? null, hermes: router.pick('hermes')?.id ?? null },
     messaging: messenger.status(),
     power: power.status(),
+    gear: { now: gears.now, works: native !== null },
     kept: at.kept.list(),
     style: db.get<string>('look'),
     youtube: {
@@ -455,7 +506,7 @@ function changed() {
     }
     const lines = slots.length > 1 ? slots.map((s) => `${nameOf(s)}: ${s.engine.status().text}`).join('\n') : `Hydrogen. ${active().engine.status().text}`;
     tray?.setToolTip(lines.slice(0, 120));
-  }, 120);
+  }, gears.now === 'low' ? 2000 : 120); // Nobody sees the window in the low gear.
 }
 
 function show() { if (!win) createWindow(); else { win.show(); if (win.isMinimized()) win.restore(); win.focus(); } }
@@ -481,6 +532,8 @@ function createWindow() {
     if (!appDb.get('trayTold')) { appDb.set('trayTold', true); new Notification({ title: 'Hydrogen keeps working', body: 'Your channels run in the background. To stop it, right-click the icon near the clock.' }).show(); }
   });
   win.on('closed', () => { win = null; });
+  // The low gear begins and ends with the window, not a moment later.
+  for (const e of ['minimize', 'restore', 'show', 'hide', 'focus'] as const) win.on(e as 'focus', shift);
   void win.loadFile(join(__dirname, '..', 'renderer', 'index.html'));
 }
 
@@ -533,6 +586,7 @@ const api: Api = {
     if (mine.length < Object.keys(clean).length) appDb.updateSettings(Object.fromEntries(Object.entries(clean).filter(([k]) => (APP_SETTINGS as readonly string[]).includes(k))));
     if ('launchAtLogin' in clean) login();
     if ('hardwareAcceleration' in clean) void studio();
+    if ('powerPriority' in clean) shift();
     if ('powerControl' in clean) { if (clean.powerControl) void power.look(); else void power.off(); }
     if (['provider', 'hermesProvider', 'fallback'].some((k) => k in clean)) { for (const s of slots) if (tools.hermes()) setUpHermes(s).catch(() => {}); wakeAll(); }
     changed();
@@ -748,6 +802,10 @@ const api: Api = {
   },
   referenceRemove: async (id) => { active().db.removeReference(id); changed(); },
 
+  commentsCheck: () => active().comments.check(),
+  commentShow: (id) => active().comments.show(String(id)),
+  commentRemove: (id) => active().comments.remove(String(id)),
+
   system: async () => {
     const now = cpus().reduce((a, c) => { const t = c.times; return { idle: a.idle + t.idle, all: a.all + t.user + t.nice + t.sys + t.irq + t.idle }; }, { idle: 0, all: 0 });
     const all = now.all - cpuBefore.all;
@@ -843,6 +901,7 @@ void app.whenReady().then(async () => {
   app.setAppUserModelId('com.crossbowcraft13.hydrogen');
   clearLeftovers();
   slots = registry.ids().map(openSlot);
+  if (WIN) native = await windowsNative().catch((e) => { console.error('Power priority:', e); return null; }); // Before the first program starts.
   tellAboutUpdate();
   protocol.handle('media', serveMedia);
   try {
@@ -856,19 +915,22 @@ void app.whenReady().then(async () => {
   await router.relay.start();
   await checkClaude();
   messenger.listen();
+  // Windows starts Hydrogen quietly at sign-in, and so does the alarm that wakes the computer.
+  if (process.argv.includes('--hidden') || uptime() < 10 * 60) reporter.turnedOn();
   for (const s of slots) {
     if (s.youtube.connected) void loadChannel(s).catch((e) => { if (e instanceof ReconnectError) { s.db.set('youtubeLost', true); changed(); } });
     if (router.missing() === null && s.id !== FIRST) setUpHermes(s).catch(() => {});
   }
   if (tools.blender()) void studio();
   for (const s of slots) void s.engine.kick();
-  setInterval(() => { for (const s of slots) void s.engine.kick(); }, 60_000);
+  setInterval(() => { for (const s of slots) { void s.engine.kick(); s.comments.tick(); } reporter.tick(); }, 60_000);
   // Frames are counted in another process, so progress is read again while something is being made.
-  setInterval(() => { if (win?.isVisible() && slots.some(working)) changed(); }, 1500);
+  setInterval(() => { if (gears.now !== 'low' && win?.isVisible() && slots.some(working)) changed(); }, 1500);
+  setInterval(shift, 2000);
   // Power: the computer may only sleep when all is done, and picks up at once when it wakes.
   if (appDb.settings().powerControl) void power.look();
   setInterval(() => { for (const s of slots) if (working(s)) s.meter.read(s.engine.status(), s.db.settings().mode); void power.tick().catch((e) => { if (Date.now() - powerTold > 6 * 3_600_000) { powerTold = Date.now(); active().db.addNotice('info', 'The computer could not be put to sleep', (e as Error).message); changed(); } }); }, 10_000);
-  powerMonitor.on('resume', () => { void power.woke(); for (const s of slots) void s.engine.kick(); holdAwake(); });
+  powerMonitor.on('resume', () => { void power.woke().then(() => reporter.awake()); for (const s of slots) void s.engine.kick(); holdAwake(); });
   setInterval(() => updater.tick(), test?.updates ? 1000 : 60_000);
   if (appDb.settings().autoUpdate) setTimeout(() => void api.updateCheck(), test ? 0 : 15_000);
   setInterval(() => { if (!signIn) void checkClaude(); }, 30 * 60_000);

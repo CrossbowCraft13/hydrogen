@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import type { z } from 'zod';
+import type { NewsKey } from '../shared/news';
 import { NUDGE_LENGTHS, type Brief, type Details, type EngineStatus, type Metrics, type Mode, type Nudge, type Order, type Point, type Reference, type Settings, type Strategy, type Video } from '../shared/types';
 import type { Claude } from './agents/claude';
 import { KeyError, LimitError, SignedOutError } from './agents/errors';
 import { frameFacts, measureFacts, numberFacts, proven, type Fact } from './agents/evidence';
 import type { Hermes } from './agents/hermes';
 import * as P from './agents/prompts';
+import { clock, numbers } from './agents/talk';
 import type { Db } from './db';
 import { offers, type KeptLibrary } from './keep';
 import { Maker, measuresOf, type Studio } from './maker';
@@ -28,6 +30,7 @@ export interface EngineDeps {
   /** How many scenes this computer can render at the same time. */
   renders: number;
   cores: number;
+  gear?: string;
   /** The computer is short of memory. */
   tight?: () => boolean;
   youtube: Pick<YouTube, 'upload' | 'setThumbnail' | 'videoState' | 'videoMetrics' | 'channelDays' | 'retention' | 'comments' | 'niche' | 'study' | 'feel'>;
@@ -44,6 +47,10 @@ export interface EngineDeps {
   signedOut: () => void;
   keyRefused: (provider: string) => void;
   youtubeLost: () => void;
+  /** Something the owner may want to read on their phone. */
+  tell?: (key: NewsKey, text: string) => void;
+  /** A usage limit is reached until then. `backup` goes on meanwhile. Without one the work stops. */
+  limited?: (until: number, backup: string | null) => void;
   now?: () => number;
 }
 
@@ -67,7 +74,7 @@ export class Engine {
   constructor(private readonly d: EngineDeps) {
     this.now = d.now ?? Date.now;
     this.maker = new Maker({
-      db: d.db, claude: d.claude, router: d.router, studio: d.studio, team: d.team, renders: d.renders, cores: d.cores, tight: d.tight, changed: d.changed,
+      db: d.db, claude: d.claude, router: d.router, studio: d.studio, team: d.team, renders: d.renders, cores: d.cores, gear: d.gear, tight: d.tight, changed: d.changed,
       ask: (prompt, schema) => this.ask(prompt, schema), frames: (v) => this.frames(v), say: (t) => this.set('producing', t),
       background: (v) => ({ ...this.remarks(), references: this.referencesOf(v), look: d.db.get<string>('look'), kept: d.kept.list().filter((k) => v.kept?.includes(k.id)) }),
     });
@@ -334,9 +341,11 @@ export class Engine {
       const [maker, chief] = [router.pick('claude'), router.pick('hermes')];
       if (maker && chief) { // The backup, or the first choice again.
         if (id) db.addActivity('hydrogen', `${maker.name} takes over`, active?.id ?? null);
+        if (id && e instanceof LimitError) this.d.limited?.(router.limitedUntil(id) ?? e.until, maker.name);
         return true;
       }
       const until = Math.max(maker ? 0 : router.nextFree('claude'), chief ? 0 : router.nextFree('hermes'));
+      if (e instanceof LimitError) this.d.limited?.(until, null);
       return wait(Math.max(MIN, until - this.now()), e instanceof SignedOutError ? 'Claude needs you to sign in again' : e instanceof KeyError ? `${e.provider} needs a new key` : router.limitedUntil('claude') ? 'Claude\'s usage limit is reached. Work continues' : 'The limit of your AI is reached. Work continues', e instanceof LimitError);
     }
     if (e instanceof ReconnectError) { this.d.youtubeLost(); return wait(MIN, 'YouTube needs to be connected again'); }
@@ -396,6 +405,7 @@ export class Engine {
       db.set('startNext', null);
       db.useNudges(nudges.map((n) => n.id), id);
       db.addActivity('hermes', `Planned "${brief.title}"${nudges.length ? ', following your nudge' : ''}`, id);
+      this.d.tell?.('tellPlanned', `The next video is "${brief.title}". ${brief.premise}`);
       return;
     }
     throw new Error('Hermes kept repeating earlier videos.');
@@ -643,6 +653,7 @@ export class Engine {
     if (v.publishAt && v.publishAt > this.now()) {
       this.move(v, 'scheduled');
       db.addActivity('hydrogen', `Uploaded "${v.title}". YouTube publishes it on time, even if this computer is off`, v.id);
+      this.d.tell?.('tellUploaded', `Uploaded "${v.title}". It goes public ${clock(v.publishAt)}.`);
     } else this.published(v, this.now());
   }
 
@@ -759,6 +770,7 @@ export class Engine {
     if (r.tellTheOwner) db.addNotice('decision', r.tellTheOwner.title, r.tellTheOwner.body);
     for (const x of r.ratings) { const d = detail[x.video - 1]; if (d) this.rate(d.video, x, d.facts, 'results'); }
     for (const { v, passed } of due) { v.reviewed.push(...passed); db.saveVideo(v); }
+    this.d.tell?.('tellResults', [...due.map(({ v }) => `"${v.title}": ${numbers(db.latestMetrics(v.id))}.`), ...r.lessons.slice(0, 3).map((l) => `Learned: ${l.text}`)].join('\n'));
     this.d.changed();
     return true;
   }
