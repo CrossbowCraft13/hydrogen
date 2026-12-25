@@ -28,6 +28,7 @@ export interface EngineDeps {
   /** How many scenes this computer can render at the same time. */
   renders: number;
   cores: number;
+  gear?: string;
   /** The computer is short of memory. */
   tight?: () => boolean;
   youtube: Pick<YouTube, 'upload' | 'setThumbnail' | 'videoState' | 'videoMetrics' | 'channelDays' | 'retention' | 'comments' | 'niche' | 'study' | 'feel'>;
@@ -67,7 +68,7 @@ export class Engine {
   constructor(private readonly d: EngineDeps) {
     this.now = d.now ?? Date.now;
     this.maker = new Maker({
-      db: d.db, claude: d.claude, router: d.router, studio: d.studio, team: d.team, renders: d.renders, cores: d.cores, tight: d.tight, changed: d.changed,
+      db: d.db, claude: d.claude, router: d.router, studio: d.studio, team: d.team, renders: d.renders, cores: d.cores, gear: d.gear, tight: d.tight, changed: d.changed,
       ask: (prompt, schema) => this.ask(prompt, schema), frames: (v) => this.frames(v), say: (t) => this.set('producing', t),
       background: (v) => ({ ...this.remarks(), references: this.referencesOf(v), look: d.db.get<string>('look'), kept: d.kept.list().filter((k) => v.kept?.includes(k.id)) }),
     });

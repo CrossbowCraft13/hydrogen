@@ -144,7 +144,17 @@ On by default, with a switch in Settings. Blender renders on the graphics card (
 
 ## Using the computer meanwhile
 
-Blender, Claude Code, ffmpeg and the ArtCraft apps run with a lower priority in Windows, so your own programs go first. Hydrogen leaves you one or two processor threads, and keeps a quarter of the memory free: when less than that is left, the next Blender and the next specialist wait until another is done. The graphics card has no such priority, so a game and a render on the same card still slow each other down. Pause Hydrogen for that.
+Blender, Claude Code, ffmpeg and the ArtCraft apps run with a lower priority in Windows, so your own programs go first. Hydrogen leaves you one or two processor threads, and keeps a quarter of the memory free: when less than that is left, the next Blender and the next specialist wait until another is done. A graphics card shares itself out less strictly, so a game and a render on the same card can still slow each other down. Power priority helps with that, and pausing Hydrogen ends it.
+
+**Power priority**, in Settings and on at first, goes by what you are doing:
+
+| | When | What Hydrogen takes |
+| --- | --- | --- |
+| Low | Its window is minimized or closed to the tray, or another app is fullscreen over it | A quarter of the processor threads, at the lowest priority. One Blender at a time, which rests between frames so that the graphics card is free two thirds of the time |
+| Normal | The window is open, also when you click into another app | All but one or two threads |
+| Full | The computer is locked, or nobody has used it for 5 minutes | Every thread, at normal priority |
+
+It changes within two seconds, for work that is already running too. A film, or a game played with a controller, counts as you being there. Work takes longer in low, and its time limits stretch with it. The quarter of the memory stays free in all three, because a render cannot give memory back when you return.
 
 ## What it can reach
 

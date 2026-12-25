@@ -80,6 +80,7 @@ export const TALK_SETTINGS: Partial<Record<keyof Settings, { name: string; value
     agents: { name: 'Specialists at the same time', values: '1 to 8, or auto', app: true, read: number(1, 8) },
     powerControl: { name: 'Power control, sleep when there is nothing to do', values: 'on or off', app: true, read: yes },
     sleepAnyway: { name: 'Sleep even when another program keeps Windows awake', values: 'on or off', app: true, read: yes },
+    powerPriority: { name: 'Power priority, take little of the computer while the owner uses another app and all of it while nobody is there', values: 'on or off', app: true, read: yes },
     backupKeepsAwake: { name: 'Work on with the backup AI at the limit', values: 'on or off', app: true, read: yes },
     tellPosted: { name: 'Message when a video is out', values: 'on or off', app: true, read: yes },
     tellNeedsYou: { name: 'Message when a decision is needed', values: 'on or off', app: true, read: yes },

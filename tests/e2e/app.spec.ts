@@ -177,13 +177,21 @@ test.beforeAll(async () => {
   phone = await startTelegram();
   standIn(join(home, 'hermes'));
   await launch();
+  // How much of the computer the app took, and when. It explains a slow run.
+  const from = Date.now();
+  let last = '';
+  watch = setInterval(() => {
+    const gear = existsSync(join(home, 'gear')) ? readFileSync(join(home, 'gear'), 'utf8') : '';
+    if (gear && gear !== last) console.log(`gear after ${Math.round((Date.now() - from) / 1000)} s: ${last = gear}`);
+  }, 1000);
 });
 /** Points one channel's Hermes at the stand-in model. */
 function standIn(h: string) {
   mkdirSync(h, { recursive: true });
   for (const [k, v] of [['model.provider', 'custom'], ['model.base_url', `${llm.url}/v1`], ['model.default', 'mock'], ['model.api_key', 'x']]) execFileSync(real.hermes!, ['config', 'set', k, v], { env: { ...process.env, HERMES_HOME: h } });
 }
-test.afterAll(async () => { await app?.close(); google?.close(); llm?.close(); phone?.close(); });
+let watch: NodeJS.Timeout | undefined;
+test.afterAll(async () => { clearInterval(watch); await app?.close(); google?.close(); llm?.close(); phone?.close(); });
 
 test('from first start to a channel that runs itself', async () => {
   // Each step has its own limit. This one is for all of them, on a computer that renders half as fast as most.
@@ -568,6 +576,19 @@ test('from first start to a channel that runs itself', async () => {
     await about.fill(before);
     await shot('settings-channel');
     for (const name of ['Messages', 'Power']) { await tab(name); await expect(settings.getByRole('heading', { level: 2, name })).toBeVisible(); await shot(`settings-${name.toLowerCase()}`); }
+    const priority = settings.getByRole('switch', { name: 'Power priority' });
+    await expect(priority).toBeChecked();
+    if (process.platform === 'win32') { // It needs functions of Windows that only the installed app can show to be there.
+      const gear = () => readFileSync(join(home, 'gear'), 'utf8');
+      const minimize = (yes: boolean) => app.evaluate(({ BrowserWindow }, on) => { const [w] = BrowserWindow.getAllWindows(); if (on) w.minimize(); else w.restore(); }, yes);
+      await expect(settings.getByText(/Hydrogen takes little while it is minimized/)).toBeVisible();
+      await minimize(true);
+      await expect.poll(gear).toMatch(/low|full/); // Full where nobody has touched the computer for a while, as on a test server.
+      await minimize(false);
+      await priority.click();
+      await expect.poll(gear).toBe('normal');
+      await priority.click();
+    } else await expect(settings.getByText('Power priority works on Windows.')).toBeVisible();
     await tab('App');
     await expect(page.getByText(/Rendering: .+\. Encoding: .+\./)).toBeVisible({ timeout: 60_000 });
     await shot('settings-app');

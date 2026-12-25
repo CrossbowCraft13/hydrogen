@@ -7,7 +7,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { killAll, run, stepBack } from '../proc';
+import { paceOf, readGear } from '../gear';
+import { govern, killAll, run, stepBack } from '../proc';
 import { FrameCounter, Notes } from './notes';
 import { withEncoder } from './hardware';
 import { checkVideo, probe, type MediaTools } from './media';
@@ -32,6 +33,10 @@ export interface Job {
   renders?: number;
   /** Processor threads for each render, so that several fit side by side and the owner keeps some. */
   threads?: number;
+  /** All there are, for while nobody is at the computer. */
+  cores?: number;
+  /** The file that says how much of the computer to take right now. */
+  gear?: string;
   /** False for a model that cannot see. It gets measurements instead of pictures. */
   sees?: boolean;
 }
@@ -137,15 +142,16 @@ export function makeTools(job: Job): Tool[] {
       run: async (a, progress) => {
         const script = inside(dir, a.script);
         if (!existsSync(script)) throw new Error(`${a.script} does not exist.`);
-        const leave = await makeRoom(TURN_MINUTES * 60_000, () => progress('Waiting for free memory'));
+        const leave = await makeRoom(TURN_MINUTES * 60_000, () => progress('Waiting for free memory'), { alone: () => readGear(job.gear) === 'low' });
+        const threads = readGear(job.gear) === 'full' ? job.cores ?? job.threads : job.threads;
         const before = files();
         let last = 0;
         const frames = new FrameCounter(notes, String(a.script));
         const r = await run(blender, [
-          ...(job.threads ? ['--threads', String(job.threads)] : []), ...blenderArgs(dir, script, a.blend ? inside(dir, a.blend) : undefined), '--', ...((a.args as string[] | undefined) ?? []).map(String),
+          ...(threads ? ['--threads', String(threads)] : []), ...blenderArgs(dir, script, a.blend ? inside(dir, a.blend) : undefined), '--', ...((a.args as string[] | undefined) ?? []).map(String),
         ], {
           cwd: dir,
-          env: { ...process.env, HYDROGEN_FORMAT: job.format, HYDROGEN_GPU: job.gpu ? '1' : '0', HYDROGEN_RENDERS: String(job.renders ?? 0), HYDROGEN_TURN_MINUTES: String(TURN_MINUTES) },
+          env: { ...process.env, HYDROGEN_FORMAT: job.format, HYDROGEN_GPU: job.gpu ? '1' : '0', HYDROGEN_RENDERS: String(job.renders ?? 0), HYDROGEN_TURN_MINUTES: String(TURN_MINUTES), HYDROGEN_GEAR: job.gear ?? '' },
           timeoutMs: (Math.min(Number(a.timeout_minutes ?? 60), 360) + (job.renders ? TURN_MINUTES : 0)) * 60_000,
           onLine: (line) => {
             frames.read(line);
@@ -289,5 +295,7 @@ export function serve(job: Job, input: NodeJS.ReadableStream, output: NodeJS.Wri
 
 if (process.env.HYDROGEN_JOB) {
   stepBack();
-  serve(JSON.parse(readFileSync(process.env.HYDROGEN_JOB, 'utf8')), process.stdin, process.stdout);
+  const job: Job = JSON.parse(readFileSync(process.env.HYDROGEN_JOB, 'utf8'));
+  govern({ pace: () => paceOf(readGear(job.gear)) });
+  serve(job, process.stdin, process.stdout);
 }

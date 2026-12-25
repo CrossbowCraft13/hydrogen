@@ -91,7 +91,12 @@ const advanceTo = async (t: number) => { now = t; await engine.kick(); };
 const idle = async () => { while ((engine as any).busy) await new Promise((r) => setTimeout(r, 20)); };
 
 /** The next video without the wait for the results of the last one, for tests about something else. */
-const second = async () => { expect(engine.startNext()).toBeNull(); await idle(); };
+const second = async () => {
+  expect(engine.startNext()).toBeNull();
+  await idle();
+  // A busy computer can cut off a request to the stand-in for YouTube. The engine goes on with the upload after a pause.
+  for (let n = 0; n < 3 && db.videos('publishing').length && engine.status().phase === 'waiting'; n++) await advanceTo(engine.status().until!);
+};
 
 beforeEach(async () => {
   g = await startGoogle();

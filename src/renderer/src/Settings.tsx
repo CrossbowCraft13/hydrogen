@@ -143,6 +143,9 @@ function PowerTab({ s }: TabProps) {
       <Row title="Sleep when everything is done" note={s.power.problem ?? 'The computer wakes for the next piece of work. It never sleeps while you use it, and starts a countdown 5 minutes after the last touch of mouse or keyboard. The power button at the top of the dashboard does the same.'}>
         <Switch label="Sleep when everything is done" on={s.settings.powerControl} onChange={(powerControl) => h.settings({ powerControl })} />
       </Row>
+      <Row title="Power priority" note={!s.gear.works ? 'Power priority works on Windows.' : s.settings.powerPriority ? 'Hydrogen takes little while it is minimized, closed or behind a fullscreen app, and as much as it needs while you are away.' : 'Off. Hydrogen takes the same whether you are there or not.'}>
+        <Switch label="Power priority" on={s.settings.powerPriority} onChange={(powerPriority) => h.settings({ powerPriority })} />
+      </Row>
       {s.power.wakeBlocked && <Row title="Windows may not wake up by itself" note="Hydrogen will not put the computer to sleep until this is allowed."><Button busy={wake.busy} onClick={() => wake.run(h.powerAllowWake)}>Allow</Button></Row>}
       <Problem text={wake.error} />
       <Row title="Sleep even when another program is busy" note={s.settings.sleepAnyway ? 'Only you and Hydrogen\'s own work keep the computer awake. Films, calls and downloads do not.' : 'Films keep the computer awake. For music, a game, a download or another open program, it waits 30 minutes instead of 5.'}>
