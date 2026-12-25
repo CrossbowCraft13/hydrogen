@@ -236,6 +236,16 @@ describe('when something is in the way', () => {
   });
 });
 
+describe('saving what was read', () => {
+  it('keeps all of it or nothing', () => {
+    const c = { id: 'a', videoId: 'v', author: 'Ann', text: 'Hi', at: 0, updated: '' };
+    expect(() => db.together(() => { db.saveComment(c, null); throw new Error('cut off'); })).toThrow('cut off');
+    expect(db.comment('a')).toBeNull();
+    db.together(() => db.saveComment(c, null));
+    expect(db.comment('a')?.state).toBe('ok');
+  });
+});
+
 describe('checking the AI', () => {
   const c = (id: string, text: string, author = 'Ann'): Comment => ({ id, text, author, authorId: 'x', videoId: 'v', at: 0, updated: '', parent: null });
   const by = (comment: number, quote: string, kind: 'scam' | 'spam' = 'scam') => ({ comment, quote, kind });

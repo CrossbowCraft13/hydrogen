@@ -190,6 +190,17 @@ function standIn(h: string) {
   mkdirSync(h, { recursive: true });
   for (const [k, v] of [['model.provider', 'custom'], ['model.base_url', `${llm.url}/v1`], ['model.default', 'mock'], ['model.api_key', 'x']]) execFileSync(real.hermes!, ['config', 'set', k, v], { env: { ...process.env, HERMES_HOME: h } });
 }
+/** What Hydrogen itself says happened, because a picture of the window does not show why it waits. */
+test.afterEach(({}, info) => {
+  if (info.status === info.expectedStatus) return;
+  try {
+    const db = new DatabaseSync(join(home, 'hydrogen.db'), { readOnly: true });
+    for (const r of db.prepare('SELECT at, actor, text FROM activity ORDER BY id DESC LIMIT 25').all().reverse()) console.log(new Date(Number(r.at)).toISOString(), r.actor, r.text);
+    for (const r of db.prepare("SELECT key, value FROM kv WHERE key LIKE 'wait%' OR key = 'failures'").all()) console.log(r.key, r.value);
+    for (const r of db.prepare('SELECT status, data FROM videos').all()) console.log(r.status, String(r.data).slice(0, 600));
+    db.close();
+  } catch (e) { console.log(`Its database could not be read: ${(e as Error).message}`); }
+});
 let watch: NodeJS.Timeout | undefined;
 test.afterAll(async () => { clearInterval(watch); await app?.close(); google?.close(); llm?.close(); phone?.close(); });
 
@@ -417,7 +428,8 @@ test('from first start to a channel that runs itself', async () => {
     await app.close();
     await launch();
     await expect(page.getByRole('heading', { name: 'Pick your theme' })).toBeHidden();
-    await expect(page.getByRole('heading', { name: /The next video is ready and goes out/ })).toBeVisible({ timeout: 300_000 });
+    // A whole video from its plan to the upload, for which the first one has 12 minutes in its steps. It is well below the 15 minutes that Hydrogen waits after a problem.
+    await expect(page.getByRole('heading', { name: /The next video is ready and goes out/ })).toBeVisible({ timeout: 600_000 });
     expect(google.state.uploads).toHaveLength(2);
     expect(google.state.videos.get('vid2').status.privacyStatus).toBe('private');
     const plans = llm.seen.filter((r: any) => textOf(r).includes('Decide the next video'));

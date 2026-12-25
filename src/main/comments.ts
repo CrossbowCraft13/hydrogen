@@ -179,11 +179,13 @@ export class Moderator {
       const batch = list.slice(i, i + BATCH);
       const found = await this.judge(batch, me.title, signal);
       if (signal.aborted || !this.on()) { this.stop?.abort(); throw new Error('Stopped'); }
-      for (const c of batch) { const f = found.get(c.id); db.saveComment(c, f ? { ...f, state: 'due' } : null); read.add(c.id); }
-      db.set('commentsRead', (db.get<number>('commentsRead') ?? 0) + batch.length);
+      db.together(() => {
+        for (const c of batch) { const f = found.get(c.id); db.saveComment(c, f ? { ...f, state: 'due' } : null); read.add(c.id); }
+        db.set('commentsRead', (db.get<number>('commentsRead') ?? 0) + batch.length);
+      });
       await this.hide();
     }
-    for (const c of counts) if (c.ids.every((id) => read.has(id))) db.saveReplies(c.thread, c.replies);
+    db.together(() => { for (const c of counts) if (c.ids.every((id) => read.has(id))) db.saveReplies(c.thread, c.replies); });
   }
 
   /** Not judged yet, or changed since. What was hidden once is never judged again, so the owner has the last word. */
@@ -224,7 +226,7 @@ export class Moderator {
       const done = (c: HiddenComment) => { db.setCommentState(c.id, 'hidden', this.now()); hidden.push(c); };
       try {
         await youtube.moderate(group.map((c) => c.id), 'heldForReview');
-        group.forEach(done);
+        db.together(() => group.forEach(done));
       } catch (e) {
         if (!refused(e)) throw e;
         // One that its writer deleted meanwhile must not keep the others in view.

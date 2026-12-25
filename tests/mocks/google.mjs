@@ -12,10 +12,11 @@ export function startGoogle(port = 0) {
     known: new Map(), deleted: [], /** YouTube has no pictures from inside the videos. */ noFrames: false,
     /** Comments of viewers, newest first: {id, videoId, author, authorId, text, at, updated, status, replies: []}. */
     comments: [], moderated: [], commentsOff: false, refuse: new Set(), reads: 0,
-    multi: false, signedIn: new Map(), others: [], revokes: 0,
+    multi: false, signedIn: new Map(), others: [], revokes: 0, /** So many requests are cut off without an answer. */ cutOff: 0,
   };
   const server = createServer(async (req, res) => {
     const u = new URL(req.url, 'http://x');
+    if (s.cutOff > 0) { s.cutOff--; req.socket.destroy(); return; }
     const chunks = [];
     try { for await (const c of req) chunks.push(c); } catch { return; } // Whoever asked was stopped in the middle of it. There is nobody to answer.
     const body = Buffer.concat(chunks);
@@ -130,6 +131,7 @@ export function startGoogle(port = 0) {
     }
     return error(404, 'notFound');
   });
+  server.keepAliveTimeout = 0; // Google keeps a connection for minutes. Node would close it after 5 seconds, in which a busy test computer may not get to its next request.
   return new Promise((r) => server.listen(port, '127.0.0.1', () => {
     const base = `http://127.0.0.1:${server.address().port}`;
     r({ state: s, base, close: () => { server.close(); server.closeAllConnections(); },

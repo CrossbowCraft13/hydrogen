@@ -41,6 +41,12 @@ export class Db {
 
   close() { this.db.close(); }
 
+  /** Writes many things at once: all of them or none. Windows waits for the disk after each write that stands alone, and the whole app with it. */
+  together(write: () => void) {
+    this.db.exec('BEGIN');
+    try { write(); this.db.exec('COMMIT'); } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+  }
+
   get<T>(key: string): T | null {
     const row = this.db.prepare('SELECT value FROM kv WHERE key = ?').get(key) as { value: string } | undefined;
     return row ? (JSON.parse(row.value) as T) : null;
