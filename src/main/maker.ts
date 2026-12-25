@@ -39,6 +39,8 @@ export interface MakerDeps {
   /** How many whole scenes may render side by side on this computer. */
   renders: number;
   cores: number;
+  /** Where the tools read how much of the computer to take. */
+  gear?: string;
   /** The computer is short of memory. */
   tight?: () => boolean;
   /** What Hermes said about the last videos, and what the channel keeps. */
@@ -159,7 +161,7 @@ export class Maker {
       job: {
         dir: v.dir, format: v.format, targetSeconds: v.brief.targetSeconds, blender: studio.blender, filmcraft: studio.filmcraft, media: studio.media, encoders: studio.encoders, gpu: studio.gpu, sees: via.sees, renders: this.d.renders,
         ...(piece ? { part: piece.id, role: piece.role } : {}),
-        threads: threadsFor(this.d.cores, crew ? this.d.renders : 1),
+        threads: threadsFor(this.d.cores, crew ? this.d.renders : 1), cores: this.d.cores, gear: this.d.gear,
       },
       // Reading out a given text needs no big model.
       prompt: text, via: piece?.role === 'voice' ? { ...via, model: via.quick } : via, folder: piece && folderOf(piece), sessionId: holder.sessionId, craft: piece ? craftFor(piece, craft) : craft, signal: w.signal,

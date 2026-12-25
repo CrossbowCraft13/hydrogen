@@ -13,6 +13,7 @@ import { clock, type Said } from './agents/talk';
 import { Chat } from './chat';
 import { Db } from './db';
 import { Engine } from './engine';
+import { Gears, paceOf } from './gear';
 import { KeptLibrary } from './keep';
 import { forgetPost, readLibrary, refreshLibrary } from './library';
 import { crewNode, LiveLog, watchClaude, watchHermes, watchYouTube } from './live';
@@ -20,7 +21,7 @@ import { renderRoom, teamSize } from './maker';
 import { CHAT_HELP, CHAT_NAMES, Messenger, type News, type Saved as SavedChat } from './messenger';
 import { answered, fileName, MEDIA_TYPES, saveCopy, takeMedia, unready } from './order';
 import { Power, windowsPower } from './power';
-import { killAll, running } from './proc';
+import { govern, killAll, running } from './proc';
 import { ProgressMeter } from './progress';
 import { preset } from './providers/presets';
 import { Gateway } from './providers/gateway';
@@ -31,6 +32,7 @@ import { findHardware } from './studio/hardware';
 import { isTight } from './studio/room';
 import { Tools } from './tools';
 import { Updater } from './updater';
+import { windowsNative, type Native } from './windows';
 import { GOOGLE, parseClient, ReconnectError, YouTube, type GoogleClient, type Tokens } from './youtube';
 
 // Automated tests point the app at stand-in services. Nothing here is read in normal use.
@@ -86,6 +88,8 @@ const router = new Router({
   settings: () => appDb.settings(), get: (k) => appDb.get(k), set: (k, v) => appDb.set(k, v), secret: (k) => unseal<string>(appDb, k), setSecret: (k, v) => seal(appDb, k, v),
   claudeReady: () => account.signedIn, changed: () => changed(), gateway: () => gateway.start(),
 });
+/** Blender and the studio tools read here how much of the computer to take. */
+const GEAR_FILE = join(root, 'gear');
 const memoryGb = totalmem() / 1024 ** 3;
 const googleClient = () => unseal<GoogleClient>(appDb, 'googleClient') ?? bundledClient();
 let account: ClaudeAccount = { signedIn: false, email: null, plan: null };
@@ -132,7 +136,7 @@ function openSlot(id: string): Slot {
   const kept = new KeptLibrary(join(dir, 'kept'), db);
   const engine = new Engine({
     ...(single ? { single: { order: () => orderOf(db), media: join(dir, 'media') } } : {}),
-    db, router, checkPlan, kept, cores: cpus().length, renders: renderRoom(cpus().length, memoryGb), tight: isTight, team: (via) => teamSize(appDb.settings().agents, via, preset(via.id)?.kind ?? null, cpus().length, memoryGb), hermes: watchHermes(hermes, live, id), claude: watchClaude(claude, live, id), youtube, studio, videosDir: join(dir, 'videos'), kit: join(res, 'hydrogen_kit.py'),
+    db, router, checkPlan, kept, cores: cpus().length, gear: GEAR_FILE, renders: renderRoom(cpus().length, memoryGb), tight: isTight, team: (via) => teamSize(appDb.settings().agents, via, preset(via.id)?.kind ?? null, cpus().length, memoryGb), hermes: watchHermes(hermes, live, id), claude: watchClaude(claude, live, id), youtube, studio, videosDir: join(dir, 'videos'), kit: join(res, 'hydrogen_kit.py'),
     region: (app.getLocaleCountryCode() || 'US').toUpperCase(),
     channelName: () => db.get<Channel>('channel')?.title ?? 'the channel',
     blocked: () => !tools.claude() ? 'Claude Code is missing' : router.missing() ? router.missing()
@@ -284,6 +288,7 @@ const chat = new Chat({
       `The videos are made with ${ai('claude')}. You think with ${ai('hermes')}.${a.fallback ? ` The backup is ${preset(a.fallback)?.name ?? 'the Claude plan'}.` : ' There is no backup AI.'}`,
       ...limits, ...(router.missing() ? [`${router.missing()}.`] : []), ...(missing.length ? [`Programs that are not ready: ${missing.join(', ')}.`] : []),
       `The computer has ${cpus().length} processor threads and ${gb(totalmem())} of memory, ${gb(freemem())} free. ${gb(disk.bavail * disk.bsize)} of disk space are free. ${hardware ? `Rendering on ${hardware.renderer}, encoding with ${hardware.encoderName}.` : ''}`,
+      ...(a.powerPriority && native ? [`Power priority is on, and is ${{ low: 'low right now, because the window is minimized or closed or another app is fullscreen over it', normal: 'normal right now', full: 'at full power right now, because nobody is at the computer' }[gears.now]}.`] : []),
       ...(a.powerControl ? [p.problem ?? `Power control is on.${p.wakeAt ? ` If the computer slept now, it would wake ${clock(p.wakeAt)}.` : ''}`] : []),
     ];
   },
@@ -332,6 +337,40 @@ const power = new Power({
   changed: () => changed(),
 });
 let napping = false;
+
+// Power priority
+
+let native: Native | null = null;
+let pads = { state: '', at: 0 };
+/** Seconds since anyone did something. A controller is only looked at once the mouse and the keyboard are still. */
+function idleFor(): number {
+  const idle = powerMonitor.getSystemIdleTime();
+  if (!native || idle < 60) return idle;
+  const state = native.controllers();
+  if (state !== pads.state) pads = { state, at: Date.now() };
+  return Math.min(idle, (Date.now() - pads.at) / 1000);
+}
+const gears = new Gears({
+  file: GEAR_FILE,
+  on: () => appDb.settings().powerPriority && native !== null,
+  scene: () => {
+    const hidden = !win || !win.isVisible() || win.isMinimized();
+    return { hidden, covered: !hidden && !win!.isFocused() && native!.covered(win!.getNativeWindowHandle()), idle: idleFor(), locked: powerMonitor.getSystemIdleState(60) === 'locked', watching: native!.watching() };
+  },
+  limiter: () => native?.limiter ?? null,
+  // What waited for the slower rhythm of the low gear is shown at once.
+  changed: () => { if (pending) { clearTimeout(pending); pending = null; } changed(); },
+});
+govern({ pace: () => paceOf(gears.now), takeIn: (pid) => native?.limiter.add(pid) });
+/** Without it Hydrogen works as if power priority was off. */
+function shift() {
+  try { gears.tick(); } catch (e) {
+    console.error('Power priority:', e);
+    try { native?.limiter.apply('normal'); } catch { /* Nothing more can be done. */ }
+    native = null;
+    gears.tick();
+  }
+}
 
 // Updates
 
@@ -414,6 +453,7 @@ function snapshot(): Snapshot {
     using: { claude: router.pick('claude')?.id ?? null, hermes: router.pick('hermes')?.id ?? null },
     messaging: messenger.status(),
     power: power.status(),
+    gear: { now: gears.now, works: native !== null },
     kept: at.kept.list(),
     style: db.get<string>('look'),
     youtube: {
@@ -455,7 +495,7 @@ function changed() {
     }
     const lines = slots.length > 1 ? slots.map((s) => `${nameOf(s)}: ${s.engine.status().text}`).join('\n') : `Hydrogen. ${active().engine.status().text}`;
     tray?.setToolTip(lines.slice(0, 120));
-  }, 120);
+  }, gears.now === 'low' ? 2000 : 120); // Nobody sees the window in the low gear.
 }
 
 function show() { if (!win) createWindow(); else { win.show(); if (win.isMinimized()) win.restore(); win.focus(); } }
@@ -481,6 +521,8 @@ function createWindow() {
     if (!appDb.get('trayTold')) { appDb.set('trayTold', true); new Notification({ title: 'Hydrogen keeps working', body: 'Your channels run in the background. To stop it, right-click the icon near the clock.' }).show(); }
   });
   win.on('closed', () => { win = null; });
+  // The low gear begins and ends with the window, not a moment later.
+  for (const e of ['minimize', 'restore', 'show', 'hide', 'focus'] as const) win.on(e as 'focus', shift);
   void win.loadFile(join(__dirname, '..', 'renderer', 'index.html'));
 }
 
@@ -533,6 +575,7 @@ const api: Api = {
     if (mine.length < Object.keys(clean).length) appDb.updateSettings(Object.fromEntries(Object.entries(clean).filter(([k]) => (APP_SETTINGS as readonly string[]).includes(k))));
     if ('launchAtLogin' in clean) login();
     if ('hardwareAcceleration' in clean) void studio();
+    if ('powerPriority' in clean) shift();
     if ('powerControl' in clean) { if (clean.powerControl) void power.look(); else void power.off(); }
     if (['provider', 'hermesProvider', 'fallback'].some((k) => k in clean)) { for (const s of slots) if (tools.hermes()) setUpHermes(s).catch(() => {}); wakeAll(); }
     changed();
@@ -843,6 +886,7 @@ void app.whenReady().then(async () => {
   app.setAppUserModelId('com.crossbowcraft13.hydrogen');
   clearLeftovers();
   slots = registry.ids().map(openSlot);
+  if (WIN) native = await windowsNative().catch((e) => { console.error('Power priority:', e); return null; }); // Before the first program starts.
   tellAboutUpdate();
   protocol.handle('media', serveMedia);
   try {
@@ -864,7 +908,8 @@ void app.whenReady().then(async () => {
   for (const s of slots) void s.engine.kick();
   setInterval(() => { for (const s of slots) void s.engine.kick(); }, 60_000);
   // Frames are counted in another process, so progress is read again while something is being made.
-  setInterval(() => { if (win?.isVisible() && slots.some(working)) changed(); }, 1500);
+  setInterval(() => { if (gears.now !== 'low' && win?.isVisible() && slots.some(working)) changed(); }, 1500);
+  setInterval(shift, 2000);
   // Power: the computer may only sleep when all is done, and picks up at once when it wakes.
   if (appDb.settings().powerControl) void power.look();
   setInterval(() => { for (const s of slots) if (working(s)) s.meter.read(s.engine.status(), s.db.settings().mode); void power.tick().catch((e) => { if (Date.now() - powerTold > 6 * 3_600_000) { powerTold = Date.now(); active().db.addNotice('info', 'The computer could not be put to sleep', (e as Error).message); changed(); } }); }, 10_000);

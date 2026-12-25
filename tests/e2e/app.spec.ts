@@ -529,6 +529,14 @@ test('from first start to a channel that runs itself', async () => {
     await page.getByRole('radio', { name: 'Dark' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await shot('settings');
+    // On Windows this also shows that the installed app reaches the system functions it needs.
+    const priority = page.getByRole('switch', { name: 'Power priority' });
+    await expect(priority).toBeChecked();
+    await expect(page.getByText(process.platform === 'win32' ? /Hydrogen takes little while it is minimized/ : 'Power priority works on Windows.')).toBeVisible();
+    await priority.click();
+    await expect(priority).not.toBeChecked();
+    await priority.click();
+    await expect(priority).toBeChecked();
     const team = page.getByRole('switch', { name: 'Claude team' });
     await expect(team).toBeChecked();
     await team.click();

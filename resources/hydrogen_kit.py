@@ -26,6 +26,7 @@ from mathutils import Vector
 
 SHORT = os.environ.get('HYDROGEN_FORMAT') == 'short'
 GPU = os.environ.get('HYDROGEN_GPU', '1') == '1'
+GEAR = os.environ.get('HYDROGEN_GEAR')
 SIZE = (1080, 1920) if SHORT else (1920, 1080)
 FPS = 30
 
@@ -369,7 +370,7 @@ def _turn():
     end = time.time() + 60 * float(os.environ.get('HYDROGEN_TURN_MINUTES', '45'))
     said = False
     while time.time() < end:
-        for n in range(places):
+        for n in range(1 if _low() else places):
             try:
                 f = open(os.path.join(folder, '%d.lock' % n), 'a+b')
             except OSError:
@@ -390,6 +391,39 @@ def _turn():
             print('hydrogen_kit: waiting for a turn to render', flush=True)
         time.sleep(.5)
     return None
+
+
+def _low():
+    """Whether Hydrogen holds back right now, because the owner uses another app."""
+    if not GEAR:
+        return False
+    try:
+        with open(GEAR) as f:
+            return f.read().strip() == 'low'
+    except OSError:
+        return False
+
+
+_began = 0.0
+
+
+@bpy.app.handlers.persistent
+def _frame_begins(*_):
+    global _began
+    _began = time.time()
+
+
+@bpy.app.handlers.persistent
+def _frame_ends(*_):
+    """Rests twice as long as the frame took. The graphics card has no processors that could be left free, only time."""
+    end = time.time() + 2 * (time.time() - _began)
+    while time.time() < end and _low():
+        time.sleep(.2)
+
+
+if GPU and GEAR:
+    bpy.app.handlers.render_pre.append(_frame_begins)
+    bpy.app.handlers.render_post.append(_frame_ends)
 
 
 # Things to use again ---------------------------------------------------------

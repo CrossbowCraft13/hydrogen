@@ -7,6 +7,8 @@ export type View = 'simple' | 'advanced';
 
 /** Who answers for Claude Code and Hermes. `claude` is the owner's own Claude plan; the others are listed in main/providers/presets.ts. */
 export type ProviderId = 'claude' | (string & {});
+/** How much of the computer Hydrogen takes. See main/gear.ts. */
+export type Gear = 'low' | 'normal' | 'full';
 export type Effort = 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface Settings {
@@ -51,6 +53,8 @@ export interface Settings {
   agents: number | null;
   /** Put the computer to sleep when there is nothing to do, and wake it when there is. */
   powerControl: boolean;
+  /** Take little while the owner uses another app, and as much as it needs while nobody is there. */
+  powerPriority: boolean;
   /** Whether the backup AI keeps the computer awake while the first choice is at its limit. */
   backupKeepsAwake: boolean;
   tellPower: boolean;
@@ -61,7 +65,7 @@ export interface Settings {
 
 /** Settings of the app itself. All the others belong to one channel. */
 export const APP_SETTINGS = ['skin', 'theme', 'launchAtLogin', 'hardwareAcceleration', 'view', 'liveBackground', 'glass', 'glassClear', 'showcase', 'autoUpdate',
-  'provider', 'hermesProvider', 'fallback', 'models', 'effort', 'agents', 'powerControl', 'backupKeepsAwake', 'tellPower', 'tellPosted', 'tellNeedsYou', 'tellProblems'] as const satisfies readonly (keyof Settings)[];
+  'provider', 'hermesProvider', 'fallback', 'models', 'effort', 'agents', 'powerControl', 'powerPriority', 'backupKeepsAwake', 'tellPower', 'tellPosted', 'tellNeedsYou', 'tellProblems'] as const satisfies readonly (keyof Settings)[];
 
 export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
@@ -94,6 +98,7 @@ export const DEFAULT_SETTINGS: Settings = {
   effort: 'auto',
   agents: null,
   powerControl: false,
+  powerPriority: true,
   backupKeepsAwake: true,
   tellPower: false,
   tellPosted: true,
@@ -437,6 +442,8 @@ export interface Snapshot {
   using: { claude: ProviderId | null; hermes: ProviderId | null };
   messaging: Messaging;
   power: PowerStatus;
+  /** `works` is false where power priority is not available. */
+  gear: { now: Gear; works: boolean };
   kept: Kept[];
   /** The look every video keeps, as Hermes wrote it down. */
   style: string | null;
