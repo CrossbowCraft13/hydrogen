@@ -117,11 +117,14 @@ export function SettingsSheet({ s, onClose }: { s: Snapshot; onClose: () => void
       {messagesOn(s) && <MessageKinds s={s} />}
       <h3>Power</h3>
       <div className="rows">
-        <Row title="Sleep when everything is done" note={s.power.problem ?? 'The computer wakes for the next piece of work. It never sleeps while you or another program use it. The power button at the top does the same.'}>
+        <Row title="Sleep when everything is done" note={s.power.problem ?? 'The computer wakes for the next piece of work. It never sleeps while you use it, and starts a countdown 5 minutes after the last touch of mouse or keyboard. The power button at the top does the same.'}>
           <Switch label="Sleep when everything is done" on={s.settings.powerControl} onChange={(powerControl) => set({ powerControl })} />
         </Row>
         {s.power.wakeBlocked && <Row title="Windows may not wake up by itself" note="Hydrogen will not put the computer to sleep until this is allowed."><Button busy={wake.busy} onClick={() => wake.run(h.powerAllowWake)}>Allow</Button></Row>}
         <Problem text={wake.error} />
+        <Row title="Sleep even when another program is busy" note={s.settings.sleepAnyway ? 'Only you and Hydrogen\'s own work keep the computer awake. Films, calls and downloads do not.' : 'A film, a call, a download or a program that plays sound keeps the computer awake.'}>
+          <Switch label="Sleep even when another program is busy" on={s.settings.sleepAnyway} onChange={(sleepAnyway) => set({ sleepAnyway })} />
+        </Row>
         {s.settings.fallback && <Row title="Stay awake for the backup" note={s.settings.backupKeepsAwake ? 'At the limit, the backup works on, with simpler videos.' : 'At the limit, the computer sleeps until the first AI can go on.'}>
           <Switch label="Stay awake for the backup" on={s.settings.backupKeepsAwake} onChange={(backupKeepsAwake) => set({ backupKeepsAwake })} />
         </Row>}

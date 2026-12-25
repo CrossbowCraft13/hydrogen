@@ -188,18 +188,18 @@ describe('time left', () => {
 });
 
 describe('the power button', () => {
-  let now: number; let next: number | null; let working: boolean; let idle: number; let can: Abilities; let busy: boolean; let log: string[]; let wakeUp: () => void; let on: boolean; let alarmFails: boolean;
+  let now: number; let next: number | null; let working: boolean; let idle: number; let can: Abilities; let busy: boolean; let log: string[]; let wakeUp: () => void; let on: boolean; let alarmFails: boolean; let anyway: boolean;
   let power: Power;
   beforeEach(() => {
     vi.useFakeTimers();
-    now = 1e12; next = now + 8 * HOUR; working = false; idle = 3600; busy = false; log = []; on = true; alarmFails = false; wakeUp = () => {};
+    now = 1e12; next = now + 8 * HOUR; working = false; idle = 3600; busy = false; log = []; on = true; alarmFails = false; anyway = false; wakeUp = () => {};
     can = { sleep: true, modern: false, wakeTimers: 'on' };
     const system: PowerSystem = {
       abilities: async () => can, busy: async () => busy, allowWake: async () => { can = { ...can, wakeTimers: 'on' }; },
       sleep: (modern) => { log.push(modern ? 'screen off' : 'sleep'); return new Promise((r) => { wakeUp = r; }); },
       alarm: async (at) => { if (alarmFails) throw new Error('refused'); log.push(at === null ? 'no alarm' : `alarm ${(at - now) / MIN}`); },
     };
-    power = new Power({ system, on: () => on, working: () => working, next: () => next, idle: () => idle, say: async (t) => { log.push(t); }, changed: () => {}, now: () => now });
+    power = new Power({ system, on: () => on, anyway: () => anyway, working: () => working, next: () => next, idle: () => idle, say: async (t) => { log.push(t); }, changed: () => {}, now: () => now });
   });
   afterEach(() => { vi.useRealTimers(); });
   const pass = async (minutes: number) => { for (let i = 0; i < minutes * 6; i++) { now += 10_000; void power.tick(); await vi.advanceTimersByTimeAsync(1); } };
@@ -245,6 +245,33 @@ describe('the power button', () => {
     await pass(3);
     expect(log).toEqual(['soon', 'no alarm', 'sleep', 'screen off']);
     wakeUp();
+  });
+
+  it('says that another program kept it awake, until it has slept', async () => {
+    busy = true;
+    await pass(3);
+    expect(log).toEqual([]);
+    const held = power.status().heldAt!;
+    expect(now - held).toBeLessThan(2 * MIN);
+    idle = 1; // The owner is back and wants to know why the computer is still on.
+    await pass(3);
+    expect(power.status().heldAt).toBe(held);
+    idle = 3600; busy = false;
+    await pass(4);
+    expect(log).toContain('sleep');
+    expect(power.status().heldAt).toBeNull();
+  });
+
+  it('sleeps although another program is busy when the owner wants that, but not while Hydrogen works or someone is there', async () => {
+    busy = true; anyway = true; working = true;
+    await pass(3);
+    working = false; idle = 20;
+    await pass(3);
+    expect(log).toEqual([]);
+    idle = 3600;
+    await pass(3);
+    expect(log).toContain('sleep');
+    expect(power.status().heldAt).toBeNull();
   });
 
   it('can be allowed to wake', async () => {

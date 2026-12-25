@@ -51,6 +51,8 @@ export interface Settings {
   agents: number | null;
   /** Put the computer to sleep when there is nothing to do, and wake it when there is. */
   powerControl: boolean;
+  /** Sleep even when another program asks Windows to stay awake. */
+  sleepAnyway: boolean;
   /** Whether the backup AI keeps the computer awake while the first choice is at its limit. */
   backupKeepsAwake: boolean;
   tellPower: boolean;
@@ -61,7 +63,7 @@ export interface Settings {
 
 /** Settings of the app itself. All the others belong to one channel. */
 export const APP_SETTINGS = ['skin', 'theme', 'launchAtLogin', 'hardwareAcceleration', 'view', 'liveBackground', 'glass', 'glassClear', 'showcase', 'autoUpdate',
-  'provider', 'hermesProvider', 'fallback', 'models', 'effort', 'agents', 'powerControl', 'backupKeepsAwake', 'tellPower', 'tellPosted', 'tellNeedsYou', 'tellProblems'] as const satisfies readonly (keyof Settings)[];
+  'provider', 'hermesProvider', 'fallback', 'models', 'effort', 'agents', 'powerControl', 'sleepAnyway', 'backupKeepsAwake', 'tellPower', 'tellPosted', 'tellNeedsYou', 'tellProblems'] as const satisfies readonly (keyof Settings)[];
 
 export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
@@ -94,6 +96,7 @@ export const DEFAULT_SETTINGS: Settings = {
   effort: 'auto',
   agents: null,
   powerControl: false,
+  sleepAnyway: false,
   backupKeepsAwake: true,
   tellPower: false,
   tellPosted: true,
@@ -411,6 +414,8 @@ export interface PowerStatus {
   sleepAt: number | null;
   /** When the work goes on, if the computer went to sleep now. */
   wakeAt: number | null;
+  /** When another program last kept the computer from sleeping, or null when it has slept since. */
+  heldAt: number | null;
 }
 
 export type VideoWithMetrics = Video & { metrics: Metrics | null };

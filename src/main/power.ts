@@ -17,6 +17,8 @@ export interface PowerSystem {
 export interface PowerDeps {
   system: PowerSystem | null;
   on: () => boolean;
+  /** The owner does not want to wait for other programs. */
+  anyway: () => boolean;
   /** Some channel is working, or something else in Hydrogen must not be cut off. */
   working: () => boolean;
   /** When the next work starts, or null when nothing is planned without the owner. */
@@ -36,6 +38,8 @@ const COUNTDOWN = MIN;
 const SHORTEST = 15 * MIN;
 /** A little early, so the work starts on time. */
 const EARLY = MIN;
+/** How long to leave another program alone before asking Windows again. Asking takes a moment of work. */
+const RETRY = MIN;
 /** How long to stay up after waking, in case nothing is ready yet. */
 const SETTLE = 4 * MIN;
 
@@ -49,6 +53,8 @@ export class Power {
   private sleepAt: number | null = null;
   private quietSince: number | null = null;
   private upUntil = 0;
+  private askAgain = 0;
+  private heldAt: number | null = null;
   private asleep = false;
   private ticking = false;
   private readonly now: () => number;
@@ -67,7 +73,19 @@ export class Power {
     return this.can.sleep || this.can.modern ? null : 'This computer cannot sleep, or sleep is switched off in its BIOS.';
   }
 
-  status(): PowerStatus { return { problem: this.problem(), wakeBlocked: this.can?.wakeTimers === 'off', sleepAt: this.sleepAt, wakeAt: this.d.next() }; }
+  status(): PowerStatus { return { problem: this.problem(), wakeBlocked: this.can?.wakeTimers === 'off', sleepAt: this.sleepAt, wakeAt: this.d.next(), heldAt: this.d.on() && !this.d.anyway() ? this.heldAt : null }; }
+
+  /** Whether another program wants the computer to stay on. The owner is told, because Windows does not say so anywhere. */
+  private async held(now: number): Promise<boolean> {
+    if (this.d.anyway()) return false;
+    if (now < this.askAgain) return true;
+    const busy = await this.d.system!.busy().catch(() => true);
+    if (!busy) return false;
+    this.askAgain = now + RETRY;
+    this.heldAt = now;
+    this.d.changed();
+    return true;
+  }
 
   /** Called every few seconds. */
   async tick() {
@@ -87,14 +105,14 @@ export class Power {
     this.quietSince ??= now;
     if (this.sleepAt === null) {
       // Between two steps of work there can be a short pause.
-      if (now - this.quietSince < 30_000 || await d.system!.busy().catch(() => true)) return;
+      if (now - this.quietSince < 30_000 || await this.held(now)) return;
       this.sleepAt = now + COUNTDOWN;
       await d.say('soon', next);
       d.changed();
       return;
     }
     if (now < this.sleepAt) return;
-    if (await d.system!.busy().catch(() => true)) { this.cancel(); return; }
+    if (await this.held(now)) { this.cancel(); return; }
     try { await d.system!.alarm(next === null ? null : next - EARLY); } catch (e) { // Without an alarm it would sleep on forever.
       this.cancel();
       this.upUntil = now + 60 * MIN;
@@ -103,6 +121,7 @@ export class Power {
     await d.say('sleep', next);
     if (d.working() || d.idle() < 5) { this.cancel(); return; }
     this.sleepAt = null;
+    this.heldAt = null;
     this.asleep = true;
     d.changed();
     // Windows answers when the computer is awake again, or at once when it only turns the screen off.
@@ -133,7 +152,7 @@ export class Power {
 
   async allowWake() { await this.d.system?.allowWake(); await this.look(); if (this.can?.wakeTimers === 'off') throw new Error('Windows did not allow it. Turn on "Allow wake timers" in the power options.'); }
 
-  async off() { this.cancel(); await this.d.system?.alarm(null).catch(() => {}); }
+  async off() { this.cancel(); this.heldAt = null; await this.d.system?.alarm(null).catch(() => {}); }
 }
 
 const TASK = 'Hydrogen wake up';
