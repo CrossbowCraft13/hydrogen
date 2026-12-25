@@ -34,7 +34,7 @@ const plainLine = (text: string) => text.replace(/^[^:]{1,60}: (?=[A-Z])/, '');
 export function stepOf(line: string, edited: boolean): StepId | null {
   const text = plainLine(line);
   if (/^(Writing|Changing) .*\.py$/.test(text)) return 'scenes';
-  if (/ in Blender$/.test(text) || /^Working in (Effect|Ani|Photo|Vector|Material|Texture)Craft$/.test(text)) return 'animation';
+  if (/ (?:in Blender|with yt-dlp)$/.test(text) || /^Working in (Effect|Ani|Photo|Vector|Material|Texture)Craft$/.test(text)) return 'animation';
   if (text === 'Recording narration' || text === 'Working in SoundCraft') return 'sound';
   if (/^(Editing picture|Checking the finished)/.test(text) || text === 'Working in FilmCraft') return 'edit';
   if (/^Looking at/.test(text)) return edited ? 'edit' : 'animation';

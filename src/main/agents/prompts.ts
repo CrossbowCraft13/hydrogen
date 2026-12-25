@@ -107,7 +107,7 @@ Money follows from people who click, keep watching, come back and subscribe, and
 - YouTube does not pay for repetitive, templated or generic videos. The look stays the same so people recognise the channel, but every video needs its own idea, story and structure. Never make the last video again with the nouns changed.
 - Never use distress or cruelty for views. Never have an invented person give money, legal or medical advice.
 - Titles and thumbnails may be bold but must be true. Never state facts you are not sure of.
-- No other people's characters, logos, music, footage or likenesses.
+- No other people's characters, logos, music, footage or likenesses. The one exception is real footage that Claude downloads through Hydrogen: the owner has decided what may be used.
 
 # What the owner wants
 ${s.about}
@@ -130,7 +130,7 @@ Claude makes the video. You turn the order into a brief, Claude and its helpers 
 # Your goal
 A video that is exactly what the owner asked for, and better made than they expected. Their words come first. Where they leave something open, you choose what makes the video good to watch.
 - Never state facts you are not sure of.
-- No other people's characters, logos, music, footage or likenesses, except in the files the owner gave.
+- No other people's characters, logos, music, footage or likenesses, except in the files the owner gave, the videos the owner linked, and real footage that Claude downloads through Hydrogen: the owner has decided what may be used.
 - Never have an invented person give money, legal or medical advice.
 
 # How you judge
@@ -150,7 +150,14 @@ ${o.use ? `How the owner wants them used: ${o.use}\n` : ''}They have to be seen 
 ` : ''}${o.narration ? '' : '\nThe owner wants no narration: nobody speaks. Tell it with pictures, short words on screen, music and effects.\n'}${o.without.length ? `\nThe owner does not want these programs used, so they are not connected: ${o.without.map(nameOf).join(', ')}.\n` : ''}`;
 }
 
-export function orderPrompt(o: Order, s: Settings): string {
+/** What Hermes has to know about real footage when it plans. */
+const filmed = (s: Settings, links: boolean) => `Claude can also download real footage with yt-dlp, ${s.footageFrom === 'any' ? 'from anywhere on the internet: the owner decided that, and answers for it' : 'if it is free to reuse'}${s.footageSound ? '' : ', without its sound'}. Nobody knows yet what there is, so a beat may ask for it but must also work animated. ${{
+  little: 'The owner wants little of it: one or two short moments, and only where the real thing shows more than an animation could.',
+  some: 'Ask for it only where the real thing shows more than an animation could, for a few seconds at a time and never for more than a fifth of the video.',
+  lots: 'The owner wants a lot of it: let it carry the video, and use animation to explain, connect and add what no camera has seen. The story, the words and the order are your own.',
+}[s.footageAmount]} ${links ? 'Videos that the owner linked can be downloaded too, and used the way the owner says. ' : ''}`;
+
+export function orderPrompt(o: Order, s: Settings, footage = false): string {
   const pictures = PICTURE_PROGRAMS.filter((id) => !o.without.includes(id)).map(nameOf);
   return `The owner ordered one single video. Write Claude's brief for it.
 
@@ -164,7 +171,7 @@ ${ordered(o)}
 - targetSeconds: ${o.seconds ?? `as long as the idea stays interesting, no longer${o.format === 'short' ? ', at most 170' : ''}`}.
 - whyItShouldWork: how this gives the owner what they asked for.
 Keep everything the owner said. Do not swap their idea for another one.
-Claude makes the pictures in ${pictures.join(', ')}, with ${o.narration ? 'narration, ' : ''}original music and sound effects. Claude has no live footage, photos or human actors${o.media.length ? ' other than the files above' : ''}.${o.media.length ? ' You cannot see the files, so do not say what is in them beyond what the owner told you. Claude looks at them.' : ''}
+Claude makes the pictures in ${pictures.join(', ')}, with ${o.narration ? 'narration, ' : ''}original music and sound effects. ${footage ? filmed(s, true) : ''}Claude has no ${footage ? 'other ' : ''}live footage, photos or human actors${o.media.length ? ' other than the files above' : ''}.${o.media.length ? ' You cannot see the files, so do not say what is in them beyond what the owner told you. Claude looks at them.' : ''}
 Language: ${s.language === 'en-GB' ? 'British' : 'American'} English.`;
 }
 
@@ -193,6 +200,8 @@ const trendList = (t: TrendItem[]) => t.length ? t.map((x) => `- ${x.views} view
 
 export interface PlanInput {
   settings: Settings; strategy: Strategy | null; videos: (Video & { metrics: Metrics | null })[]; lessons: Lesson[]; trends: TrendItem[]; now: number; rejected: string[]; nudges: Nudge[]; references: Reference[]; look: string | null; kept: Kept[];
+  /** Real footage can be downloaded. */
+  footage?: boolean;
 }
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -244,7 +253,7 @@ ${i.rejected.length ? `\n# Too close to something already made, so pick somethin
 - beats: the story in order. Each beat must add something new.
 - style: a concrete visual direction (palette, camera, materials, 2D or 3D, mood) in the channel's look.
 - targetSeconds: as long as the idea stays interesting, no longer.
-Claude can animate anything in Blender and 2D motion graphics, with narration, original music and sound effects. Claude has no live footage, no photos and no human actors.`;
+Claude can animate anything in Blender and 2D motion graphics, with narration, original music and sound effects. ${i.footage ? filmed(i.settings, false) : ''}Claude has no ${i.footage ? 'other ' : ''}live footage, no photos and no human actors.`;
 }
 
 export const LOOK = `This picture shows 12 frames of one animated video, from start to end, left to right, top to bottom. Describe what a viewer sees. Write one line per frame that starts with F1:, F2: and so on up to F12:, with one or two plain sentences: subject, setting, camera distance, light and color, and any text, copied exactly. Then write one line for every visible flaw that starts with X1:, X2: and so on and names the frame, such as unreadable or cut-off text, objects that float or pass through each other, empty or flat areas, noise, harsh or missing light, and frames that look alike. If there is no flaw, write none of those lines. Be exact and do not flatter. Do not guess the purpose and do not give advice.`;
@@ -375,6 +384,8 @@ export interface ProduceInput {
   sees: boolean;
   /** False when the owner does not want Blender used for this video. */
   blender: boolean;
+  /** Real footage can be downloaded, also from what the owner linked. Null when it cannot. */
+  footage?: { links: string[] } | null;
 }
 
 const points = (list: Point[]) => list.map((p) => `- ${p.text}${p.proof ? ` (${p.proof})` : ''}`).join('\n');
@@ -386,10 +397,10 @@ const boss = (v: Video) => (v.order ? 'Hermes, who looks after the order' : 'Her
 /** Where the supervisor writes down the look. Without Blender nobody could run a Python module. */
 export const styleFile = (blender: boolean) => (blender ? 'style.py' : 'style.md');
 /** How the owner's files get into the picture. */
-const useMedia = ({ video: v, craft, blender }: ProduceInput) => {
-  if (!v.order?.media.length) return '';
-  const ways = [craft.includes('EffectCraft') && 'file.import in EffectCraft', blender && 'an image or movie texture in Blender', 'ffmpeg'].filter(Boolean);
-  return `Look at the files in media before you decide how to show them. They get into a scene with ${ways.join(', or with ')}. Fill the frame without stretching them, and keep a still picture moving slowly.\n`;
+const waysIn = ({ craft, blender }: ProduceInput) => [craft.includes('EffectCraft') && 'file.import in EffectCraft', blender && 'an image or movie texture in Blender', 'ffmpeg'].filter(Boolean).join(', or with ');
+const useMedia = (i: ProduceInput) => {
+  if (!i.video.order?.media.length) return '';
+  return `Look at the files in media before you decide how to show them. They get into a scene with ${waysIn(i)}. Fill the frame without stretching them, and keep a still picture moving slowly.\n`;
 };
 
 /** Everything about the video that anyone who works on it needs. */
@@ -413,12 +424,31 @@ ${kept.map((k) => `- kept/${k.id}: ${(k.about || k.name).replace(/\.$/, '')}. Fi
 hk.use('name', at=...) in hydrogen_kit.py brings a model into your scene.
 ` : '');
 
-function toolList({ video: v, craft, sees, blender }: ProduceInput, role?: Role): string {
+/** Real footage, for those who make pictures, the way the owner wants it. */
+function footageList(i: ProduceInput): string {
+  if (!i.footage) return '';
+  const { footageFrom, footageAmount, footageLook, footageSound, footageCredit } = i.settings;
+  const free = footageFrom !== 'any';
+  return `- find_footage searches for real footage with yt-dlp, and fetch_footage downloads a piece ${footageSound ? 'with' : 'without'} its sound into the folder footage. ${free ? '' : 'The owner decided that you may take anything from the internet, also from a page you know yourself, and answers for the rights to it. '}
+  How much: ${{
+    little: 'little. One or two moments of a few seconds in the whole video, only where the real thing shows more than an animation could. Many videos need none.',
+    some: 'where the real thing shows more than an animation could, such as a real animal, place or machine. Never more than about 5 seconds in a row and never more than a fifth of the video. Many videos need none.',
+    lots: 'a lot. The owner wants real footage to carry the video, so look for it for every scene first, and animate what it cannot show. The story, the order and the words stay your own.',
+  }[footageAmount]}
+  Look at every clip before you use it. Leave it out when it is not clearly what the title says, when it has a watermark or words across it, or when it shows a private person up close${free ? ', a logo, a film, a TV programme, a game or a sports broadcast, or when it looks as if the uploader took it from someone else' : ''}. Then give a better one instead_of it.
+  How: ${footageLook === 'plain' ? 'as it came. Cut it to the right moment and fill the frame without stretching it, and leave its colors and its picture alone' : 'worked into the video. Match its color to the look, crop it for the point it makes, and put your own words, arrows or animation on it'}. It gets into a scene with ${waysIn(i)}.${footageSound ? '\n  Its sound may stay in the scene, quieter than the voice and the music. Where it only disturbs, turn it off.' : ''}
+  ${footageCredit === 'screen' ? 'While a clip shows, put the name of its author small into a corner. Hydrogen writes the credits into the description as well.' : 'Put no credits in the picture.'}${i.footage.links.length ? `
+  The owner linked these, and fetch_footage takes them with their sound and as long as you need, up to 30 minutes. What the owner says about them comes before everything above: ${i.footage.links.join(' , ')}` : ''}
+`;
+}
+
+function toolList(i: ProduceInput, role?: Role): string {
+  const { video: v, craft, sees, blender } = i;
   const last = [!role && 'check_final is the final test.', role && 'probe tells you the length and size of a file.'].filter(Boolean).join(' ');
   return `# Your tools
 ${blender ? `- blender runs a Python script in Blender. hydrogen_kit.py in this folder has helpers for setup, motion, text, cameras, light, music and sound effects. Read it first. It is a starting point: write your own bpy for anything special.${role === 'sound' ? '' : ' Render whole scenes with hk.render: it waits for its turn when the computer is busy. Stills never wait.'}
 ` : ''}- ${role || v.order?.narration === false ? '' : 'narrate records speech. '}ffmpeg joins, mixes and encodes ("-c:v auto" picks the fastest good encoder). ${role === 'sound' ? '' : `look ${sees ? 'shows you frames' : 'describes frames in numbers, because you cannot see pictures. Place things by calculation, keep compositions simple, and check colors and detail with it'}. `}${last}
-${appList(craft, v.dir, blender)}`;
+${role && role !== 'scene' ? '' : footageList(i)}${appList(craft, v.dir, blender)}`;
 }
 
 function delivery({ video: v }: ProduceInput): string {
@@ -429,7 +459,7 @@ ${short ? '' : '- thumbnail.png: 1280x720. One clear subject, strong contrast, a
 - keep/<name>/: things you made that this channel could use again, such as a character, a set, a prop or a theme tune. hk.keep('name', objects, 'what it is') saves a model. For anything else put the files there with an about.txt of one line. Offer only what turned out well, at most 6.${v.making?.pieces.some((p) => p.role === 'model') ? ' What the model builders made is offered already.' : ''} Hermes decides what stays.`}`;
 }
 
-const rulesFor = (v: Video) => `Use only things you make yourself here${v.order?.media.length ? " and the owner's files in media" : ''}. No other people's characters, logos, music or footage. State only facts you are sure of.`;
+const rulesFor = ({ video: v, footage }: ProduceInput, role?: Role) => `Use only ${['things you make yourself here', v.order?.media.length && "the owner's files in media", footage && (!role || role === 'scene') && 'clips from fetch_footage'].filter(Boolean).join(' and ')}. No other people's characters, logos, music or footage${footage ? ' beyond that' : ''}. State only facts you are sure of.`;
 
 export function producePrompt(i: ProduceInput): string {
   const short = i.video.format === 'short';
@@ -448,7 +478,7 @@ ${toolList(i)}
 3. Give each shot a purpose and a different composition. Keep something moving at all times. Change the picture at least every 4 to 6 seconds${short ? ', faster in a Short' : ''}.
 4. ${i.craft.includes('SoundCraft') ? 'Compose and mix in SoundCraft. ' : ''}${speaks ? 'Mix narration clearly over quiet music' : 'Let the music carry the video'} (about -16 LUFS overall), with sound effects on the important movements.${i.craft.includes('FilmCraft') ? ' Put the video together in FilmCraft.' : ''}${!short && i.craft.includes('PhotoCraft') ? ' Finish the thumbnail in PhotoCraft.' : ''}
 5. Watch the whole result with look, at several times in every scene, and fix what is weak. Then run check_final until it passes.
-${rulesFor(i.video)}
+${rulesFor(i)}
 Long renders are fine. Choose settings that finish: a few seconds a frame at most, and test one frame's time before starting hundreds.
 Finish only when check_final passes and you would be proud to ${i.video.order ? 'hand it over' : 'publish it'}.`;
 }
@@ -498,18 +528,18 @@ ${blender ? `- "models" are only for characters, props and sets that more than o
 ${apps.length > 1 && !blender ? `- "app" is where the scene is made. ${appChoice(i.craft, blender)}
 ` : ''}${apps.length > 1 && blender ? `- "app" is where the scene is made. ${appChoice(i.craft, blender)}The owner wants the ArtCraft apps used as much as Blender, and flat scenes are also done sooner there. So give scenes to Blender only when they need depth, and mix the programs within the video. style.py is for Blender: put the same palette as hex colors, and the font, into the task of every other scene.${i.craft.includes('EffectCraft') ? ' Words, numbers and arrows over a Blender scene are added in EffectCraft by the same animator, so describe them in the task.' : ''}
 ` : ''}${speaks ? '- Lines are spoken at about 2.3 words a second. Leave room between them: a line has to end before the next one starts.' : '- Nobody speaks, so leave "lines" empty.'}
-The seconds of all scenes together are the length of the video, about ${i.video.brief.targetSeconds}.
-${rulesFor(i.video)}
+${i.footage ? '- When a scene needs real footage, look now with find_footage if there is any, and put the address into its task. The animator downloads it. Give the scene an animated way out too, in case the clip is no good.\n' : ''}The seconds of all scenes together are the length of the video, about ${i.video.brief.targetSeconds}.
+${rulesFor(i)}
 Finish when plan.json and ${style} are ready.`;
 }
 
 export function planProblem(why: string): string { return `plan.json cannot be used yet: ${why}\nCorrect it and finish.`; }
 
 /** How a scene comes about in the program the supervisor chose for it. */
-function sceneSteps(p: Piece, craft: string[], blender: boolean): string {
+function sceneSteps(p: Piece, craft: string[], blender: boolean, footage: boolean): string {
   const base = `scenes/${p.id}/picture.mp4`;
   if (p.app === 'anicraft' && craft.includes('AniCraft')) return `This scene is made in AniCraft. Draw it, look at a few frames, fix them, export it to scenes/${p.id}/drawn.webm, and make scene.mp4 from that with ffmpeg.${craft.includes('EffectCraft') ? ` When it needs words, light or effects on top, make ${base} from it instead, and add those in EffectCraft.` : ''} `;
-  if (p.app === 'effectcraft' && craft.includes('EffectCraft')) return `This scene is made in EffectCraft. Build it from text, shapes, and pictures. ${blender ? 'If one thing in it needs depth, render only that in Blender with a transparent background and import it. ' : ''}Look at a few frames, fix them, then render. `;
+  if (p.app === 'effectcraft' && craft.includes('EffectCraft')) return `This scene is made in EffectCraft. Build it from text, shapes, and pictures. ${footage ? 'Real footage goes in here too, from the folder footage. ' : ''}${blender ? 'If one thing in it needs depth, render only that in Blender with a transparent background and import it. ' : ''}Look at a few frames, fix them, then render. `;
   return craft.includes('EffectCraft')
     ? `Make the picture in Blender without words: render a still at low scale, look at it, fix it, then render the scene to ${base}. Then finish it in EffectCraft: import ${base}, add the words, numbers, labels and arrows, and the last touch of glow and color, and render scene.mp4 from there. Words that stand in the 3D space stay in Blender. `
     : 'Render a still at low scale, look at it, fix it, then render the scene. ';
@@ -537,7 +567,7 @@ export function piecePrompt(i: ProduceInput, p: Piece, pieces: Piece[], lines: L
   const intro = `You are ${WHO[p.role]} in a team that makes a video${forWhom(i.video)}. The others work at the same time, each on their own piece. You do only yours. Nobody will answer questions, so decide everything about it yourself.`;
   const look = `Read ${blender ? 'style.py and hydrogen_kit.py' : style}. Everything has to look as if one person made the whole video, so take colors, materials, light and text style from ${style} and do not invent your own.`;
   const end = `Write only inside ${folderOf(p)}. Everything else belongs to the others.
-${rulesFor(i.video)}
+${rulesFor(i, p.role)}
 Your last message is your report to the supervisor: at most 5 plain sentences on what you made, how to use it, and anything that is not as planned.`;
 
   if (p.role === 'voice') return `${intro}
@@ -617,7 +647,7 @@ scenes/${p.id}/scene.mp4: ${size(i.video.format)}, 30 fps, exactly ${p.seconds} 
 
 # How to work
 1. ${look}
-2. ${sceneSteps(p, mine.craft, blender)}Check framing, readable text, nothing cut off, nothing floating or intersecting. Keep something moving at all times.
+2. ${sceneSteps(p, mine.craft, blender, Boolean(i.footage))}Check framing, readable text, nothing cut off, nothing floating or intersecting. Keep something moving at all times.
 3. Look at the result at several times and fix what is weak.
 The computer is shared, so choose settings that finish: a few seconds a frame at most, and test one frame's time before starting hundreds.
 ${i.video.order ? '' : 'If you make something that the channel could use again, save it with hk.keep.\n'}${end}`;
@@ -669,7 +699,7 @@ ${delivery(i)}
 1. Look at the pieces you have not seen yet. If one does not fit or has a fault, correct it yourself: its script is next to it.
 2. Join the scenes with clean cuts, or transitions that do not change the times, because the sound is made for them. Lay the scenes' own sound effects quietly under the mix. ${i.craft.includes('FilmCraft') ? 'Do this in FilmCraft, and add titles or color there if they help. Only if that fails, use ffmpeg.' : 'One run of ffmpeg can do all of it.'}
 3. Watch the whole result with look, then run check_final until it passes.
-${rulesFor(i.video)}
+${rulesFor(i)}
 Finish only when check_final passes.`;
 }
 

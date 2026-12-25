@@ -34,7 +34,7 @@ export function Overall({ progress: p }: { progress: VideoProgress }) {
 
 const value = (s: VideoStep) => s.id === 'approval' && s.state !== 'done' ? (s.state === 'active' ? 'Your turn' : '') : `${s.percent}%`;
 
-const TOOL: Record<string, string> = { blender: 'Blender', ffmpeg: 'FFmpeg', filmcraft: 'FilmCraft', effectcraft: 'EffectCraft', anicraft: 'AniCraft', soundcraft: 'SoundCraft', photocraft: 'PhotoCraft', vectorcraft: 'VectorCraft', materialcraft: 'MaterialCraft', texturecraft: 'TextureCraft' };
+const TOOL: Record<string, string> = { blender: 'Blender', ytdlp: 'yt-dlp', ffmpeg: 'FFmpeg', filmcraft: 'FilmCraft', effectcraft: 'EffectCraft', anicraft: 'AniCraft', soundcraft: 'SoundCraft', photocraft: 'PhotoCraft', vectorcraft: 'VectorCraft', materialcraft: 'MaterialCraft', texturecraft: 'TextureCraft' };
 const ROLES: Record<CrewMember['role'], string> = { supervisor: 'Reports to Hermes', voice: 'Narration', model: 'Model', scene: 'Scene', sound: 'Music and mix', thumbnail: 'Picture' };
 const STATES: Record<CrewMember['state'], string> = { waiting: 'waiting', working: 'working', ready: 'being checked', done: 'finished', missing: 'taken over' };
 

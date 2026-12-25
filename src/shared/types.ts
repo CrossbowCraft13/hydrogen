@@ -26,6 +26,16 @@ export interface Settings {
   videoMinutes: number | null;
   shortSeconds: number | null;
   madeForKids: boolean;
+  /** Claude may use real footage from the internet. */
+  footage: boolean;
+  /** `free` is only what its licence lets anyone reuse and earn money with. `any` is everything, and the owner answers for it. */
+  footageFrom: 'free' | 'any';
+  footageAmount: 'little' | 'some' | 'lots';
+  /** Worked into the look of the video, or shown as it came. */
+  footageLook: 'edited' | 'plain';
+  footageSound: boolean;
+  /** Who made the footage: named nowhere, in one line, with title and licence, or in the picture too. */
+  footageCredit: 'none' | 'short' | 'full' | 'screen';
   /** Hide comments that do not belong under the videos. */
   moderateComments: boolean;
   commentRules: CommentRules;
@@ -95,6 +105,12 @@ export const DEFAULT_SETTINGS: Settings = {
   videoMinutes: null,
   shortSeconds: null,
   madeForKids: false,
+  footage: true,
+  footageFrom: 'free',
+  footageAmount: 'some',
+  footageLook: 'edited',
+  footageSound: false,
+  footageCredit: 'full',
   moderateComments: true,
   commentRules: 'abuse',
   model: 'opus',
@@ -190,6 +206,8 @@ export interface Critique {
   /** `results` once YouTube's numbers were part of it. */
   basis?: 'frames' | 'results';
 }
+/** How real footage may be used. */
+export type FootageRules = Pick<Settings, 'footageFrom' | 'footageAmount' | 'footageLook' | 'footageSound' | 'footageCredit'>;
 export const pointText = (p: string | Point) => (typeof p === 'string' ? p : p.text);
 
 /** What a specialist does. Each Claude of the team has one of these and does nothing else. */
@@ -373,7 +391,7 @@ export interface VideoProgress { /** Who is on it, the supervisor first. Empty w
 export interface ChannelTab { id: string; /** One video without a channel. */ single: boolean; title: string; avatar: string; onboarded: boolean; phase: EngineStatus['phase']; attention: boolean; percent: number | null }
 
 /** Something Hydrogen talks to. Craft apps use their own id. */
-export type NodeId = 'hydrogen' | 'claude' | 'hermes' | 'youtube' | 'analytics' | 'github' | 'files' | 'blender' | 'ffmpeg' | (string & {});
+export type NodeId = 'hydrogen' | 'claude' | 'hermes' | 'youtube' | 'analytics' | 'github' | 'files' | 'blender' | 'ytdlp' | 'ffmpeg' | (string & {});
 export interface LiveCall { id: number; at: number; from: NodeId; to: NodeId; text: string; channelId: string | null; ms: number | null; ok: boolean | null }
 export interface Live {
   startedAt: number;

@@ -106,6 +106,9 @@ const media = () => {
   return { ffmpeg: file('ffmpeg'), ffprobe: file('ffprobe') };
 };
 
+/** During the setup, the last step installs yt-dlp. After that Hydrogen looks after it, if anybody wants it. */
+const freshen = () => { if (!test && slots.some((s) => s.db.settings().onboarded && (s.single || s.db.settings().footage))) void tools.freshYtdlp(); };
+
 async function studio() {
   const s = appDb.settings();
   const key = `${tools.blender()}|${s.hardwareAcceleration}`;
@@ -115,7 +118,7 @@ async function studio() {
   }
   const found = await looking.found;
   return {
-    blender: tools.blender(), filmcraft: tools.craftCli('filmcraft'), media: media(), encoders: found.encoders,
+    blender: tools.blender(), filmcraft: tools.craftCli('filmcraft'), ytdlp: tools.ytdlp(), media: media(), encoders: found.encoders,
     // Eevee needs a graphics card even when Cycles finds none it supports, so only the switch decides here.
     gpu: s.hardwareAcceleration, craft: (dir: string) => tools.craftServers(dir, media().ffmpeg),
   };
@@ -428,7 +431,7 @@ function nodes(): { id: NodeId; name: string; ready: boolean; role?: Role }[] {
     ...(router.pick('hermes') && router.pick('hermes')!.id !== 'claude' ? [{ id: 'ai', name: router.pick('hermes')!.name, ready: true }] : []),
     { id: 'youtube', name: 'YouTube', ready: slots.some((s) => s.youtube.connected) }, { id: 'analytics', name: 'Analytics', ready: slots.some((s) => s.youtube.connected) },
     { id: 'github', name: 'Updates', ready: updater.status().phase !== 'off' }, { id: 'files', name: 'Project files', ready: true }, { id: 'ffmpeg', name: 'FFmpeg', ready: true },
-    { id: 'blender', name: 'Blender', ready: Boolean(tools.blender()) },
+    { id: 'blender', name: 'Blender', ready: Boolean(tools.blender()) }, { id: 'ytdlp', name: 'yt-dlp', ready: Boolean(tools.ytdlp()) },
     ...tools.craft.filter((c) => c.install || tools.craftCli(c.id)).map((c) => ({ id: c.id, name: c.name, ready: Boolean(tools.craftCli(c.id)) })),
     // The specialists come and go with their work.
     ...slots.flatMap((s) => s.db.videos('producing').flatMap((v) => (v.making?.pieces ?? []).filter((p) => p.state === 'working').map((p) => ({ id: crewNode(v.dir, p.id), name: p.name, ready: true, role: p.role })))),
@@ -586,6 +589,7 @@ const api: Api = {
     if (mine.length < Object.keys(clean).length) appDb.updateSettings(Object.fromEntries(Object.entries(clean).filter(([k]) => (APP_SETTINGS as readonly string[]).includes(k))));
     if ('launchAtLogin' in clean) login();
     if ('hardwareAcceleration' in clean) void studio();
+    if (clean.footage && !tools.ytdlp()) freshen();
     if ('powerPriority' in clean) shift();
     if ('powerControl' in clean) { if (clean.powerControl) void power.look(); else void power.off(); }
     if (['provider', 'hermesProvider', 'fallback'].some((k) => k in clean)) { for (const s of slots) if (tools.hermes()) setUpHermes(s).catch(() => {}); wakeAll(); }
@@ -661,7 +665,7 @@ const api: Api = {
     if (existsSync(file) && !test) shell.showItemInFolder(file);
   },
 
-  installStudio: async () => { const r = await tools.installStudio(active().single ? notNeeded(orderOf(active().db)) : []); void studio(); return r; },
+  installStudio: async () => { const r = await tools.installStudio(active().single ? notNeeded(orderOf(active().db)) : active().db.settings().footage ? [] : ['ytdlp']); void studio(); return r; },
   finish: async () => {
     const s = active();
     if (!s.db.settings().about.trim()) throw new Error('Tell Hydrogen what the channel is about first.');
@@ -931,6 +935,8 @@ void app.whenReady().then(async () => {
   if (appDb.settings().powerControl) void power.look();
   setInterval(() => { for (const s of slots) if (working(s)) s.meter.read(s.engine.status(), s.db.settings().mode); void power.tick().catch((e) => { if (Date.now() - powerTold > 6 * 3_600_000) { powerTold = Date.now(); active().db.addNotice('info', 'The computer could not be put to sleep', (e as Error).message); changed(); } }); }, 10_000);
   powerMonitor.on('resume', () => { void power.woke().then(() => reporter.awake()); for (const s of slots) void s.engine.kick(); holdAwake(); });
+  freshen();
+  setInterval(freshen, 24 * 3_600_000);
   setInterval(() => updater.tick(), test?.updates ? 1000 : 60_000);
   if (appDb.settings().autoUpdate) setTimeout(() => void api.updateCheck(), test ? 0 : 15_000);
   setInterval(() => { if (!signIn) void checkClaude(); }, 30 * 60_000);

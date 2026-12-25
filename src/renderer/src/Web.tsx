@@ -15,6 +15,7 @@ const LOOK: Record<string, { color: string; icon: string }> = {
   files: { color: '#5aa9e6', icon: 'M6 3.500h8l4 4v13H6ZM14 3.500v4h4' },
   ffmpeg: { color: '#3fb56b', icon: 'M4 5h16v14H4ZM8 5v14M16 5v14M4 12h16' },
   blender: { color: '#f5813b', icon: 'M12 3l8 4.500v9L12 21l-8-4.500v-9ZM12 12l8-4.500M12 12 4 7.500M12 12v9' },
+  ytdlp: { color: '#d9534f', icon: 'M4 4.500h16v10H4ZM12 7.500v12M8.500 16l3.500 3.500 3.500-3.500' },
   filmcraft: { color: '#e35fa6', icon: 'M4 10h16v9H4ZM4 10l1-4.500 15-1.500M9 5l2 4M14 4.500l2 4' },
   effectcraft: { color: '#c06be8', icon: 'M12 4l1.800 5.200L19 11l-5.200 1.800L12 18l-1.800-5.200L5 11l5.200-1.800ZM19 17v3M17.500 18.500h3' },
   anicraft: { color: '#38b6c9', icon: 'M12 7.500a2.500 2.500 0 1 0-.01 0ZM12 8v6M7 10l5 1.500 5-1.500M12 14l-3.500 6M12 14l3.500 6' },

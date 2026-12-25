@@ -15,6 +15,7 @@ export const real = {
   claude: find('claude'),
   hermes: find('hermes', join(local, 'hermes', 'bin'), join(local, 'hermes', 'hermes-agent', 'venv', 'Scripts')),
   blender: process.env.HYDROGEN_BLENDER ?? find('blender'),
+  ytdlp: process.env.HYDROGEN_YTDLP ?? find('yt-dlp'),
   ffmpeg: find('ffmpeg', join(process.cwd(), 'vendor', 'ffmpeg')),
   ffprobe: find('ffprobe', join(process.cwd(), 'vendor', 'ffmpeg')),
   filmcraft: find('filmcraft-cli', ...craftDirs),

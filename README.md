@@ -9,7 +9,7 @@ Run the newest `Hydrogen-Setup-<version>.exe` from [Releases](https://github.com
 1. **An AI.** Recommended is a paid Claude plan: Hydrogen installs Claude Code with Anthropic's installer and opens Anthropic's sign-in page, and Hermes uses the same sign-in. Hydrogen never sees the password or the token. Without a plan, choose a free AI or one of your own. See [Which AI](#which-ai).
 2. **A Google key.** Google requires every app that uploads to YouTube to have one. The app links to the three pages where you make it, for free, in about five minutes. Choose **External** and press **Publish app**, or Google signs you out every week.
 
-On the last step Hydrogen downloads Blender, FilmCraft, EffectCraft, AniCraft, SoundCraft and PhotoCraft if they are missing.
+On the last step Hydrogen downloads Blender, yt-dlp, FilmCraft, EffectCraft, AniCraft, SoundCraft and PhotoCraft if they are missing.
 
 ## How it works
 
@@ -50,6 +50,26 @@ The + at the top also makes a single video that belongs to no channel. No YouTub
 3. **Your review.** Watch it and press **Download**, or say what should change, as often as you like. That also works after the download, and from your phone with `change: ...`.
 
 It has its own tab and works next to your channels. Hydrogen uses copies of your files. The video and those copies stay until you press **Delete this video**.
+
+### Real footage
+
+Claude can download real footage with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and put pieces of it into a video. The setup asks how you want it, and you can change it at any time in Settings, under Channel. Each channel has its own answer, and so does each [single video](#one-video-without-a-channel).
+
+| | Choices | At first |
+| --- | --- | --- |
+| **Which** | None, free to reuse, or anything | Free to reuse |
+| **How much** | Little: 4 pieces of up to 8 seconds, 15% of the video. Some: 8 pieces of up to 15 seconds, a third of it. A lot: 40 pieces of up to a minute, 90% of it | Some |
+| **How it is shown** | Worked in: cropped, colored to match, with words and animation on it. As it is: only cut to the right moment | Worked in |
+| **Its sound** | On or off | Off |
+| **Credit** | None. Short: name and link in one line of the description. Full: title, name, licence and link. On screen too: the name in the picture as well | Full |
+
+- **Free to reuse** means the public domain, CC0 and CC BY, from Wikimedia Commons and YouTube. Hydrogen reads the licence itself before a download, and without a clear one it refuses. It also refuses music, games, sports, films and shows from YouTube, whatever their licence says. CC BY asks for a credit, so with no credit Claude only gets the public domain and CC0.
+- **Anything** means every public website that yt-dlp can read, whatever the licence, and with no credit if you want none. Hydrogen checks no rights then. Only videos for adults and live streams stay out.
+- **Links in a single video.** A video you link in the order is taken as it is, with its sound and whatever its licence. A link in a nudge for a channel follows the choices above.
+
+> **What it can cost.** With **Anything**, the owner of a video can take the income of yours, have it removed, or give your channel a [copyright strike](https://support.google.com/youtube/answer/2814000). Three strikes can end a channel, and a credit does not prevent one. With **Free to reuse** that is unlikely but possible, because someone can put a free licence on a video that is not theirs. YouTube does not pay for videos that mostly [reuse the footage of others](https://support.google.com/youtube/answer/1311392), even with permission, and its terms do not allow downloading from it without permission. yt-dlp never uses your account.
+
+yt-dlp has to be recent to work. While real footage is on, Hydrogen looks for a new version once a day and checks it against its published checksum.
 
 ## The window
 
@@ -160,7 +180,7 @@ It changes within two seconds, for work that is already running too. A film, or 
 
 ## What it can reach
 
-- Claude Code gets the video's own folder, Blender, ffmpeg and the ArtCraft apps. It has no shell and no web access. The ffmpeg tool refuses paths outside the folder.
+- Claude Code gets the video's own folder, Blender, ffmpeg and the ArtCraft apps. It has no shell and no web access, except that it can search for footage and download it, see [Real footage](#real-footage). The ffmpeg tool refuses paths outside the folder.
 - The scripts Claude writes for Blender are ordinary Python programs. Blender does not sandbox them, so they run with your user's rights.
 - Hermes gets its memory and skills only, in its own folder, separate from any other Hermes on the computer. Messages arrive in a second folder without any AI. Hydrogen passes on only what you wrote yourself. In a conversation Hermes can only name what should be done, from a fixed list, and Hydrogen checks it and does it.
 - The AI that reads viewers' comments has no tools and no memory. It can only name comments to hide. Hydrogen keeps the words of hidden comments for 60 days, and of the others only that they were read.
@@ -187,4 +207,4 @@ Integration and end-to-end tests drive the real Claude Code, Hermes, Blender, Fi
 
 ## Licences
 
-FFmpeg is included as an LGPL build, unchanged. Its licence and source links are next to it in `resources\ffmpeg`. Claude Code, Hermes Agent, Blender and the ArtCraft apps are downloaded from their makers under their own terms. Hydrogen is not made or endorsed by Anthropic, Nous Research, Storytold, Google or YouTube.
+FFmpeg is included as an LGPL build, unchanged. Its licence and source links are next to it in `resources\ffmpeg`. Claude Code, Hermes Agent, Blender, yt-dlp and the ArtCraft apps are downloaded from their makers under their own terms. Hydrogen is not made or endorsed by Anthropic, Nous Research, Storytold, Google or YouTube.

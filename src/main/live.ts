@@ -9,6 +9,7 @@ const KEEP = 120;
 /** Which program a line of Claude's activity is about. The lines come from describeTool. */
 export function toolNode(text: string): NodeId | null {
   if (/ in Blender$/.test(text)) return 'blender';
+  if (/ with yt-dlp$/.test(text)) return 'ytdlp';
   const craft = /^Working in (\w+)Craft$/.exec(text);
   if (craft) return `${craft[1].toLowerCase()}craft`;
   if (text === 'Recording narration') return 'filmcraft';
