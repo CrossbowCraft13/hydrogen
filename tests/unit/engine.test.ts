@@ -56,6 +56,9 @@ let reviewRatings: unknown[];
 /** What Claude Code says about the plan when it is asked, and how often it was. */
 let planUntil: number | null;
 let planAsked: boolean[];
+/** What would go to the owner's phone, if they want it. */
+let told: string[];
+let limits: [number, string | null][];
 
 function deps(): EngineDeps {
   let tokens: Tokens | null = { access: 'a', refresh: 'r', expires: 9e15 };
@@ -63,7 +66,7 @@ function deps(): EngineDeps {
     router, kept: new KeptLibrary(join(root, 'kept', String(now), db.get<string>('kept-dir') ?? 'a'), db, () => now), team: () => team, renders: 2, cores: 8, keyRefused: () => {},
     db, now: () => now, videosDir: join(root, 'videos'), kit: 'resources/hydrogen_kit.py', region: 'US', channelName: () => 'Deep Things', blocked: () => null, changed: () => {},
     checkPlan: async (fresh) => { planAsked.push(fresh); if (planUntil && planUntil > now) router.limited('claude', planUntil); },
-    signedOut: () => { lost.claude++; }, youtubeLost: () => { lost.youtube++; },
+    signedOut: () => { lost.claude++; }, youtubeLost: () => { lost.youtube++; }, tell: (key, text) => { told.push(`${key}: ${text}`); }, limited: (until, backup) => { limits.push([until, backup]); },
     youtube: new YouTube({ client: () => ({ id: 'i', secret: 's' }), tokens: () => tokens, save: (t) => { tokens = t; } }, g.endpoints),
     studio: async () => ({ blender: 'b', filmcraft: 'f', media: { ffmpeg: real.ffmpeg!, ffprobe: real.ffprobe! }, encoders: ['libx264'], gpu: false, craft: () => [{ id: 'effectcraft', command: 'x', args: [] }] }),
     hermes: {
@@ -111,6 +114,7 @@ beforeEach(async () => {
   reviewRatings = [];
   planUntil = null;
   planAsked = [];
+  [told, limits] = [[], []];
   looks = 'F1: A squid in the dark.\nF2: The squid lights up.\nX1: Frame 5 is empty.';
   inspection = { verdict: 'publish', note: 'It looks good.', problems: [] };
   rating = {
@@ -195,6 +199,10 @@ describe('automatic mode', () => {
     expect(briefs()[1]).not.toMatch(/music was boring|voice was flat/);
     expect(existsSync(join(a.dir, 'final.mp4'))).toBe(true);
     expect(existsSync(join(a.dir, 'clip.mov'))).toBe(false);
+    // The first video went out at once, so there was no upload to wait for.
+    expect(told.map((t) => t.split(':')[0])).toEqual(['tellPlanned', 'tellResults', 'tellPlanned', 'tellUploaded']);
+    expect(told[1]).toMatch(/^tellResults: "[^"]+": \d+ views, .*\.\nLearned: Lesson \d+$/);
+    expect(told[3]).toMatch(/^tellUploaded: Uploaded "[^"]+"\. It goes public \w+, Dec \d+, 6:00 PM\.$/);
   });
 
   it('does not wait for results when the owner chose to post daily', async () => {
@@ -305,6 +313,7 @@ describe('other AIs', () => {
     expect(used).toEqual(['claude', 'custom', 'custom']); // Tried, then made and revised by the backup.
     expect(db.videos()[0].status).toBe('awaiting_approval');
     expect(db.videos()[0].attempts).toBe(0);
+    expect(limits).toEqual([[now + 5 * HOUR, router.pick('claude')!.name]]);
     limited = false;
     now += 6 * HOUR;
     engine.discard(db.videos()[0].id);
@@ -317,6 +326,7 @@ describe('other AIs', () => {
     await start({ fallback: 'custom', powerControl: true, backupKeepsAwake: false });
     expect(engine.status()).toMatchObject({ phase: 'waiting', until: now + 5 * HOUR });
     expect(engine.nextWork()).toBe(now + 5 * HOUR);
+    expect(limits).toEqual([[now + 5 * HOUR, null]]);
   });
   it('starts a fresh conversation when another AI continues', async () => {
     connect();

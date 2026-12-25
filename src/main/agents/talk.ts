@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { ChannelDay, EngineStatus, Kept, Metrics, Order, Settings, Video, VideoProgress } from '../../shared/types';
+import { hourName, NEWS } from '../../shared/news';
 import { nudgeLength, pointText } from '../../shared/types';
 import type { Db } from '../db';
 
@@ -26,7 +27,7 @@ export const TalkSchema = z.object({
   lookUp: z.array(z.string()).max(6).default([]).describe('Video labels, or "numbers". Only when you need more than is written here. Leave everything else empty then.'),
   reply: z.string().max(6000).default(''),
   confirmed: z.boolean().default(false).describe('True only when Hydrogen asked the owner a question and the new message clearly says yes to it.'),
-  actions: z.array(DeedSchema).max(8).default([]),
+  actions: z.array(DeedSchema).max(12).default([]),
 });
 export type Talk = z.infer<typeof TalkSchema>;
 
@@ -43,19 +44,19 @@ export const clock = (at: number) => new Date(at).toLocaleString('en-US', { week
 const span = (ms: number) => { const m = Math.max(1, Math.round(ms / 60_000)); return m < 60 ? `${m} min` : m < 2880 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.round(m / 1440)} days`; };
 const cut = (t: string, n: number) => { const s = t.replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 
-const numbers = (m: Metrics | null) => (m ? [
+export const numbers = (m: Metrics | null) => (m ? [
   `${m.views} views`, `${m.likes} likes`, `${m.comments} comments`, m.averageViewPercentage !== undefined && `${m.averageViewPercentage.toFixed(0)}% watched`,
   m.clickRate !== undefined && `${m.clickRate.toFixed(1)}% click rate`, m.subscribersGained !== undefined && `+${m.subscribersGained} subscribers`, m.revenue !== undefined && `$${m.revenue.toFixed(2)}`,
 ].filter(Boolean).join(', ') : 'no numbers from YouTube yet');
 
-function total(days: ChannelDay[]): string {
+export function total(days: ChannelDay[]): string {
   if (!days.length) return 'nothing yet';
   const sum = (f: (d: ChannelDay) => number) => Math.round(days.reduce((n, d) => n + f(d), 0) * 100) / 100;
   return `${sum((d) => d.views)} views, ${sum((d) => d.minutes)} minutes watched, ${sum((d) => d.subscribers)} new subscribers${days.some((d) => d.revenue !== null) ? `, $${sum((d) => d.revenue ?? 0).toFixed(2)}` : ''}`;
 }
 
 /** What may be changed from the phone, and what counts as a value. Settings of the app itself have `app`. */
-export const TALK_SETTINGS: Partial<Record<keyof Settings, { name: string; values: string; app?: true; read: (v: unknown) => unknown }>> = (() => {
+export const TALK_SETTINGS: Partial<Record<keyof Settings, { name: string; values: string; app?: true; read: (v: unknown) => unknown; /** How a value reads, where the usual way would mislead. */ show?: (v: unknown) => string }>> = (() => {
   const oneOf = (...o: string[]) => (v: unknown) => { const s = String(v ?? 'auto').toLowerCase(); const hit = o.find((x) => x.toLowerCase() === s); if (!hit) throw new Error(`it has to be one of ${o.join(', ')}`); return hit; };
   const number = (min: number, max: number) => (v: unknown) => {
     if (v === null || v === undefined || /^(auto|automatic|null)$/i.test(String(v))) return null;
@@ -78,14 +79,15 @@ export const TALK_SETTINGS: Partial<Record<keyof Settings, { name: string; value
     agents: { name: 'Specialists at the same time', values: '1 to 8, or auto', app: true, read: number(1, 8) },
     powerControl: { name: 'Power control, sleep when there is nothing to do', values: 'on or off', app: true, read: yes },
     backupKeepsAwake: { name: 'Work on with the backup AI at the limit', values: 'on or off', app: true, read: yes },
-    tellPosted: { name: 'Message when a video is out', values: 'on or off', app: true, read: yes },
-    tellNeedsYou: { name: 'Message when a decision is needed', values: 'on or off', app: true, read: yes },
-    tellProblems: { name: 'Message when something is wrong', values: 'on or off', app: true, read: yes },
-    tellPower: { name: 'Message when the computer sleeps or wakes', values: 'on or off', app: true, read: yes },
+    ...Object.fromEntries(NEWS.map((n) => [n.key, { name: `Message "${n.title}"`, values: 'on or off', app: true as const, read: yes }])),
+    tellDaily: {
+      name: 'Daily summary as a message', values: 'an hour from 0 to 23, or off', app: true, show: (v) => (v === null ? 'off' : `at ${hourName(Number(v))}`),
+      read: (v) => { if (/^(off|no|none|false|null)$/i.test(String(v))) return null; const n = typeof v === 'boolean' || v === '' ? NaN : Number(v); if (!Number.isInteger(n) || n < 0 || n > 23) throw new Error('it has to be a full hour from 0 to 23, or off'); return n; },
+    },
   };
 })();
 export const plainValue = (v: unknown) => (v === null || v === 'auto' ? 'automatic' : v === true ? 'on' : v === false ? 'off' : String(v));
-const settingLines = (s: Settings, app: boolean) => Object.entries(TALK_SETTINGS).filter(([, x]) => Boolean(x!.app) === app).map(([k, x]) => `- ${k} (${x!.name}): ${cut(plainValue(s[k as keyof Settings]), 2000)}. Can be ${x!.values}.`).join('\n');
+const settingLines = (s: Settings, app: boolean) => Object.entries(TALK_SETTINGS).filter(([, x]) => Boolean(x!.app) === app).map(([k, x]) => `- ${k} (${x!.name}): ${cut((x!.show ?? plainValue)(s[k as keyof Settings]), 2000)}. Can be ${x!.values}.`).join('\n');
 
 /** Everything about one channel, in words. Fills in the labels on the way. */
 export function subject(s: Subject, i: number, labels: Labels, now: number): string {

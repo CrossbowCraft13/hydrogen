@@ -53,15 +53,25 @@ export interface Settings {
   powerControl: boolean;
   /** Whether the backup AI keeps the computer awake while the first choice is at its limit. */
   backupKeepsAwake: boolean;
-  tellPower: boolean;
-  tellPosted: boolean;
+  /** What Hermes writes about on its own. Listed with its words in shared/news.ts. */
   tellNeedsYou: boolean;
+  tellPlanned: boolean;
+  tellUploaded: boolean;
+  tellPosted: boolean;
+  tellResults: boolean;
+  tellSleep: boolean;
+  tellWake: boolean;
   tellProblems: boolean;
+  tellLimit: boolean;
+  tellUpdates: boolean;
+  /** The hour of the daily summary, from 0 to 23. null means none. */
+  tellDaily: number | null;
 }
 
 /** Settings of the app itself. All the others belong to one channel. */
 export const APP_SETTINGS = ['skin', 'theme', 'launchAtLogin', 'hardwareAcceleration', 'view', 'liveBackground', 'glass', 'glassClear', 'showcase', 'autoUpdate',
-  'provider', 'hermesProvider', 'fallback', 'models', 'effort', 'agents', 'powerControl', 'backupKeepsAwake', 'tellPower', 'tellPosted', 'tellNeedsYou', 'tellProblems'] as const satisfies readonly (keyof Settings)[];
+  'provider', 'hermesProvider', 'fallback', 'models', 'effort', 'agents', 'powerControl', 'backupKeepsAwake',
+  'tellNeedsYou', 'tellPlanned', 'tellUploaded', 'tellPosted', 'tellResults', 'tellSleep', 'tellWake', 'tellProblems', 'tellLimit', 'tellUpdates', 'tellDaily'] as const satisfies readonly (keyof Settings)[];
 
 export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
@@ -95,10 +105,17 @@ export const DEFAULT_SETTINGS: Settings = {
   agents: null,
   powerControl: false,
   backupKeepsAwake: true,
-  tellPower: false,
-  tellPosted: true,
   tellNeedsYou: true,
+  tellPlanned: false,
+  tellUploaded: false,
+  tellPosted: true,
+  tellResults: false,
+  tellSleep: true,
+  tellWake: true,
   tellProblems: true,
+  tellLimit: false,
+  tellUpdates: false,
+  tellDaily: null,
 };
 
 /**
