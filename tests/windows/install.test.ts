@@ -33,6 +33,7 @@ describe.skipIf(process.platform !== 'win32')('a clean Windows computer', () => 
     share('HYDROGEN_BLENDER', tools.blender()!);
     share('HYDROGEN_YTDLP', tools.ytdlp()!);
     share('HYDROGEN_CRAFT_DIR', tools.craft.map((c) => tools.craftCli(c.id)).filter(Boolean).map((p) => dirname(p!)).join(';'));
+    await tools.installVoices(); // Does nothing when they are here, and says why when they are not.
     const voices = await run(tools.craftCli('filmcraft')!, ['exec', 'tts.voices', '--compact'], {});
     expect(JSON.parse(voices.stdout).voices.filter((v: { id: string; installed: boolean }) => v.installed && v.id.startsWith('kokoro')).length).toBeGreaterThan(0);
     console.log(await findHardware(join(process.cwd(), 'vendor', 'ffmpeg', 'ffmpeg.exe'), tools.blender(), true));

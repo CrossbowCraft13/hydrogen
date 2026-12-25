@@ -13,6 +13,8 @@ import { real } from '../integration/find';
 
 const FREE = 'Creative Commons Attribution license (reuse allowed)';
 const SQUID = 'https://www.youtube.com/watch?v=squid';
+/** The copy of ffmpeg that comes with Hydrogen has no libx264. */
+const ENCODERS = ['libx264', 'h264_mf', 'libopenh264'];
 const RULES = rulesOf(DEFAULT_SETTINGS);
 const root = mkdtempSync(join(tmpdir(), 'hydrogen-footage-'));
 const source = join(root, 'source.mp4');
@@ -78,7 +80,7 @@ describe.skipIf(!real.ffmpeg || !real.ffprobe)('downloading footage', () => {
     json: async () => ({}),
     ytdlp: async (args, cwd) => { calls.push(args); if (args[0] === '--dump-single-json') return ok(JSON.stringify(info)); copyFileSync(source, join(cwd!, 'clip.mp4')); return ok(''); },
   };
-  const get = (want: Partial<Wanted> = {}, { links = [], ...rules }: { links?: string[] } & Partial<FootageRules> = {}) => fetchFootage(net, { dir, media, encoders: ['libx264'], targetSeconds: 60, links, rules: { ...RULES, ...rules } }, { url: SQUID, ...want });
+  const get = (want: Partial<Wanted> = {}, { links = [], ...rules }: { links?: string[] } & Partial<FootageRules> = {}) => fetchFootage(net, { dir, media, encoders: ENCODERS, targetSeconds: 60, links, rules: { ...RULES, ...rules } }, { url: SQUID, ...want });
 
   it('keeps a short piece without sound, and credits whoever made it', async () => {
     const c = await get({ from: 5, seconds: 60 });
@@ -163,7 +165,7 @@ describe.skipIf(!real.ffmpeg || !real.ffprobe)('downloading footage', () => {
     info = { ...info, duration: 600 };
     let failed = false;
     const picky: Reach = { ...net, ytdlp: async (args, cwd) => { if (args.includes('--download-sections')) { failed = true; expect(args).toContain('*10-12'); return { code: 1, stdout: '', stderr: 'ERROR: no', timedOut: false }; } return net.ytdlp(args, cwd); } };
-    const c = await fetchFootage(picky, { dir, media, encoders: ['libx264'], targetSeconds: 60, links: [], rules: RULES }, { url: SQUID, from: 10, seconds: 2 });
+    const c = await fetchFootage(picky, { dir, media, encoders: ENCODERS, targetSeconds: 60, links: [], rules: RULES }, { url: SQUID, from: 10, seconds: 2 });
     expect(failed).toBe(true);
     expect(c.seconds).toBeCloseTo(2, 0);
   });

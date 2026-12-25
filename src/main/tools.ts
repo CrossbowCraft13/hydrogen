@@ -171,7 +171,7 @@ export class Tools {
     if (!this.ytdlp() && !except.includes('ytdlp')) jobs.push(this.track('ytdlp', 'yt-dlp', (p) => this.installYtdlp(p)));
     for (const c of this.craft) if (c.install && !this.craftCli(c.id) && !except.includes(c.id)) jobs.push(this.track(c.id, c.name, (p) => this.installCraft(c, p)));
     const results = await Promise.allSettled(jobs);
-    if (this.craftCli('filmcraft')) await this.installVoices().catch(() => {}); // The built-in voice still works without them.
+    if (this.craftCli('filmcraft')) await this.installVoices().catch(() => this.installVoices()).catch(() => {}); // A second try, because the download is large. The built-in voice still works without them.
     return { failed: results.flatMap((r) => (r.status === 'rejected' ? [(r.reason as Error).message] : [])) };
   }
 
@@ -182,7 +182,7 @@ export class Tools {
     await this.track('filmcraft', 'FilmCraft', async (p) => {
       p('Downloading natural voices');
       const r = await run(cli, ['exec', 'tts.downloadVoices', '{"wait":true}', '--compact'], { timeoutMs: 30 * 60_000 });
-      if (r.code !== 0) throw new Error('The natural voices could not be downloaded.');
+      if (r.code !== 0) throw new Error(`The natural voices could not be downloaded. ${(r.stderr || r.stdout).trim().slice(-300)}`.trim());
     }).finally(() => this.status.delete('filmcraft'));
   }
 
