@@ -22,7 +22,7 @@ beforeAll(async () => {
   llm = await startLlm((r: any) => script(r));
   hermes = new Hermes(() => real.hermes, home, () => real.claude);
   await hermes.configure();
-});
+}, 700_000); // Hermes downloads its own parts for a new folder first, as in chat.test.ts.
 afterAll(() => llm?.close());
 
 describe.skipIf(!real.hermes)('the real Hermes Agent', () => {

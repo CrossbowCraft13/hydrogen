@@ -172,13 +172,21 @@ test.beforeAll(async () => {
   phone = await startTelegram();
   standIn(join(home, 'hermes'));
   await launch();
+  // How much of the computer the app took, and when. It explains a slow run.
+  const from = Date.now();
+  let last = '';
+  watch = setInterval(() => {
+    const gear = existsSync(join(home, 'gear')) ? readFileSync(join(home, 'gear'), 'utf8') : '';
+    if (gear && gear !== last) console.log(`gear after ${Math.round((Date.now() - from) / 1000)} s: ${last = gear}`);
+  }, 1000);
 });
 /** Points one channel's Hermes at the stand-in model. */
 function standIn(h: string) {
   mkdirSync(h, { recursive: true });
   for (const [k, v] of [['model.provider', 'custom'], ['model.base_url', `${llm.url}/v1`], ['model.default', 'mock'], ['model.api_key', 'x']]) execFileSync(real.hermes!, ['config', 'set', k, v], { env: { ...process.env, HERMES_HOME: h } });
 }
-test.afterAll(async () => { await app?.close(); google?.close(); llm?.close(); phone?.close(); });
+let watch: NodeJS.Timeout | undefined;
+test.afterAll(async () => { clearInterval(watch); await app?.close(); google?.close(); llm?.close(); phone?.close(); });
 
 test('from first start to a channel that runs itself', async () => {
   // Each step has its own limit. This one is for all of them, on a computer that renders half as fast as most.
