@@ -368,6 +368,16 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
 .score { position: relative; width: 50px; height: 50px; flex: none; display: grid; place-items: center; } .score svg { position: absolute; inset: 0; rotate: -90deg; } .score circle { fill: none; stroke: var(--sink); stroke-width: 4; } .score .score-arc { stroke: url(#grad) var(--accent); stroke-linecap: round; stroke-dasharray: 0 100; transition: stroke-dasharray .9s .15s var(--ease); } .post[data-near='true'] .score-arc { stroke-dasharray: var(--score) 100; } .score b { font-size: 16px; font-weight: 600; }
 .growth { margin-top: 10px; } .growth svg { width: 100%; height: 40px; display: block; } .growth figcaption { font-size: 12.5px; color: var(--ink-2); }
 
+/* Settings */
+.settings { height: 100%; display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 18px; padding: 4px 28px 28px; } .settings > * { animation: arrive .45s var(--ease) backwards; }
+.settings-side { padding: 14px 12px; overflow-y: auto; } .settings-head { display: flex; align-items: center; gap: 6px; margin: 0 4px 14px; } .settings-head h1 { font-size: 22px; }
+.settings-tabs { display: grid; gap: 3px; } .settings-tabs button { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 0 13px; border-radius: 11px; font-weight: 550; color: var(--ink-2); transition: background .15s, color .15s; } .settings-tabs button:hover { background: var(--sink); color: var(--ink); }
+.settings-tabs button[aria-selected='true'] { color: var(--ink); background: color-mix(in srgb, var(--accent) 15%, transparent); } .settings-tabs svg { flex: none; } .settings-tabs [aria-selected='true'] svg { color: var(--accent); }
+/* Scrolls inside, so that the bar stays clear of the round corners. */
+.settings-pane { padding: 18px 6px; min-height: 0; } .settings-scroll { height: 100%; overflow-y: auto; scrollbar-gutter: stable both-edges; padding: 0 18px; } .settings-body { max-width: 760px; margin: 0 auto; padding: 8px 0 14px; animation: arrive .3s var(--ease); } .settings-body > h2 { font-size: 24px; letter-spacing: -.015em; margin-bottom: 14px; overflow-wrap: anywhere; } .settings-body .row-note { max-width: 58ch; }
+.settings-body > .field + .rows { margin-top: 8px; } .rows.more { border-top: 1px solid var(--line); }
+@media (max-width: 1000px) { .settings { grid-template-columns: 188px minmax(0, 1fr); gap: 14px; padding-inline: 20px; } }
+
 /* Theme choices */
 .themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 12px; width: 100%; } .themes button { border-radius: 13px; } .themes b { display: block; margin-top: 6px; font-weight: 550; font-size: 14px; }
 .theme-picture { position: relative; display: block; aspect-ratio: 2; border-radius: 13px; overflow: hidden; background: var(--sink); box-shadow: 0 0 0 1px var(--line); transition: box-shadow .2s; } .theme-picture img { width: 100%; height: 100%; object-fit: cover; transition: scale .6s var(--ease); } .themes button:hover img { scale: 1.06; }
