@@ -19,8 +19,7 @@ const AWAY = 5 * MIN;
 /** Longer than a film. By then nobody is watching, even if a game that was left open still keeps the screen on. */
 const SURELY_AWAY = 180 * MIN;
 
-export function gearFor(on: boolean, s: Scene): Gear {
-  if (!on) return 'normal';
+export function gearFor(s: Scene): Gear {
   if (s.locked || s.idle >= SURELY_AWAY || (s.idle >= AWAY && !s.watching)) return 'full';
   return s.hidden || s.covered ? 'low' : 'normal';
 }
@@ -59,7 +58,7 @@ export class Gears {
 
   /** Called every few seconds, and at once when the window changes. */
   tick() {
-    const gear = gearFor(this.d.on(), this.d.scene());
+    const gear = this.d.on() ? gearFor(this.d.scene()) : 'normal';
     const other = gear !== this.now;
     if (other) { this.now = gear; writeFileSync(this.d.file, gear); }
     this.d.limiter()?.apply(gear);

@@ -12,24 +12,31 @@ const MIN = 60;
 
 describe('power priority', () => {
   it('is low only while Hydrogen is minimized or behind a fullscreen app', () => {
-    expect(gearFor(true, scene({ hidden: true }))).toBe('low');
-    expect(gearFor(true, scene({ covered: true }))).toBe('low');
-    expect(gearFor(true, scene({ idle: 4 * MIN }))).toBe('normal'); // The owner clicked into another app.
+    expect(gearFor(scene({ hidden: true }))).toBe('low');
+    expect(gearFor(scene({ covered: true }))).toBe('low');
+    expect(gearFor(scene({ idle: 4 * MIN }))).toBe('normal'); // The owner clicked into another app.
   });
 
   it('is full while nobody is there, wherever the window is', () => {
-    for (const s of [{}, { hidden: true }, { covered: true }]) expect(gearFor(true, scene({ ...s, idle: 5 * MIN }))).toBe('full');
-    expect(gearFor(true, scene({ hidden: true, locked: true }))).toBe('full');
+    for (const s of [{}, { hidden: true }, { covered: true }]) expect(gearFor(scene({ ...s, idle: 5 * MIN }))).toBe('full');
+    expect(gearFor(scene({ hidden: true, locked: true }))).toBe('full');
   });
 
   it('takes a film for someone who is there, but not for a whole night', () => {
-    expect(gearFor(true, scene({ covered: true, watching: true, idle: 100 * MIN }))).toBe('low');
-    expect(gearFor(true, scene({ watching: true, idle: 100 * MIN }))).toBe('normal');
-    expect(gearFor(true, scene({ covered: true, watching: true, idle: 180 * MIN }))).toBe('full');
+    expect(gearFor(scene({ covered: true, watching: true, idle: 100 * MIN }))).toBe('low');
+    expect(gearFor(scene({ watching: true, idle: 100 * MIN }))).toBe('normal');
+    expect(gearFor(scene({ covered: true, watching: true, idle: 180 * MIN }))).toBe('full');
   });
 
-  it('does nothing when it is off', () => {
-    for (const s of [{ hidden: true }, { idle: 999 * MIN }, { locked: true }]) expect(gearFor(false, scene(s))).toBe('normal');
+  it('does nothing when it is off, and does not even look', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'hydrogen-gear-')), 'gear');
+    let on = true;
+    const g = new Gears({ file, on: () => on, scene: () => { if (!on) throw new Error('Nobody can tell.'); return scene({ hidden: true }); }, limiter: () => null, changed: () => {} });
+    g.tick();
+    expect(g.now).toBe('low');
+    on = false;
+    g.tick();
+    expect(readGear(file)).toBe('normal');
   });
 
   it('tells the other processes, and applies again to programs that came later', () => {
@@ -80,7 +87,7 @@ describe('time limits', () => {
 it('opens one Blender at a time in the low gear, however much memory is free', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'hydrogen-room-'));
   let low = true;
-  const room = () => makeRoom(60_000, () => {}, { dir, free: () => 30, total: 32, pollMs: 5, alone: () => low });
+  const room = () => makeRoom(60_000, () => {}, { dir, free: () => 30 * 1024 ** 3, total: 32 * 1024 ** 3, pollMs: 5, alone: () => low });
   await room();
   let started = false;
   const second = room().then(() => { started = true; });
