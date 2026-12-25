@@ -525,18 +525,42 @@ test('from first start to a channel that runs itself', async () => {
 
   await test.step('settings, dark mode and hardware acceleration', async () => {
     await page.getByRole('button', { name: 'Settings' }).click();
+    const settings = page.getByRole('main', { name: 'Settings' });
+    const tab = (name: string) => settings.getByRole('tab', { name, exact: true }).click();
+    await expect(settings).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Power control' })).toHaveCount(0); // The page has the window to itself.
+    // Leaving right after typing keeps what was typed.
+    const about = settings.getByLabel('What it is about');
+    await tab('Channel');
+    const before = await about.inputValue();
+    await about.fill(`${before} And the people who study them.`);
+    await tab('App');
+    await tab('Channel');
+    await expect(about).toHaveValue(`${before} And the people who study them.`);
+    await about.fill(before);
+    await shot('settings-channel');
+    for (const name of ['Messages', 'Power']) { await tab(name); await expect(settings.getByRole('heading', { level: 2, name })).toBeVisible(); await shot(`settings-${name.toLowerCase()}`); }
+    const priority = settings.getByRole('switch', { name: 'Power priority' });
+    await expect(priority).toBeChecked();
+    if (process.platform === 'win32') { // It needs functions of Windows that only the installed app can show to be there.
+      const gear = () => readFileSync(join(home, 'gear'), 'utf8');
+      const minimize = (yes: boolean) => app.evaluate(({ BrowserWindow }, on) => { const [w] = BrowserWindow.getAllWindows(); if (on) w.minimize(); else w.restore(); }, yes);
+      await expect(settings.getByText(/Hydrogen takes little while it is minimized/)).toBeVisible();
+      await minimize(true);
+      await expect.poll(gear).toMatch(/low|full/); // Full where nobody has touched the computer for a while, as on a test server.
+      await minimize(false);
+      await priority.click();
+      await expect.poll(gear).toBe('normal');
+      await priority.click();
+    } else await expect(settings.getByText('Power priority works on Windows.')).toBeVisible();
+    await tab('App');
     await expect(page.getByText(/Rendering: .+\. Encoding: .+\./)).toBeVisible({ timeout: 60_000 });
+    await shot('settings-app');
+    await tab('Theme');
     await page.getByRole('radio', { name: 'Dark' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await tab('AI');
     await shot('settings');
-    // On Windows this also shows that the installed app reaches the system functions it needs.
-    const priority = page.getByRole('switch', { name: 'Power priority' });
-    await expect(priority).toBeChecked();
-    await expect(page.getByText(process.platform === 'win32' ? /Hydrogen takes little while it is minimized/ : 'Power priority works on Windows.')).toBeVisible();
-    await priority.click();
-    await expect(priority).not.toBeChecked();
-    await priority.click();
-    await expect(priority).toBeChecked();
     const team = page.getByRole('switch', { name: 'Claude team' });
     await expect(team).toBeChecked();
     await team.click();
@@ -558,18 +582,21 @@ test('from first start to a channel that runs itself', async () => {
     await shot('settings-backup');
     await page.getByRole('button', { name: 'Disconnect Another address' }).click();
     await expect(page.getByLabel('Backup', { exact: true })).toHaveValue('');
+    await tab('Theme');
     await page.getByRole('radio', { name: 'Ocean' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-skin', 'ocean');
     await expect(page.locator('.backdrop')).toHaveCSS('background-image', /ocean-dark/);
     await page.getByRole('switch', { name: 'Liquid glass' }).click();
-    await expect(page.locator('.sheet')).toHaveCSS('backdrop-filter', /blur.*url\(.*#bend-/);
+    await expect(page.locator('.settings-pane')).toHaveCSS('backdrop-filter', /blur.*url\(.*#bend-/);
     await page.getByRole('slider', { name: 'Transparency' }).fill('80');
     await expect(page.locator('html')).toHaveAttribute('style', /--clear: 0\.8/);
     await shot('themes');
+    await tab('App');
     await page.getByRole('switch', { name: 'Hardware acceleration' }).click();
     await expect(page.getByText('Off. Everything runs on the processor.', { exact: false })).toBeVisible();
     await page.getByRole('switch', { name: 'Hardware acceleration' }).click();
     await page.keyboard.press('Escape');
+    await expect(settings).toBeHidden();
     await shot('dashboard-dark');
     await page.getByRole('button', { name: 'Pause' }).click();
     await expect(page.getByRole('heading', { name: 'Paused' })).toBeVisible();
@@ -672,7 +699,8 @@ test('one video for someone without a channel', async () => {
     await expect(page.getByRole('region', { name: 'Live connections' })).toBeVisible();
     await shot('single-advanced');
     await page.getByRole('button', { name: 'Settings' }).click();
-    await expect(page.getByRole('dialog').getByText('What it is about')).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: 'AI', exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Channel', exact: true })).toHaveCount(0);
     await page.keyboard.press('Escape');
   });
 

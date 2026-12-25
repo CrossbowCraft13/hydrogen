@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Metrics, Notice, Snapshot, Video, VideoProgress } from '../../shared/types';
+import { flushSync } from 'react-dom';
 import { AllNumbers, CallLog, Computer, Evidence, KeptThings, Queue, Services, Strategy, VideoTable } from './Advanced';
 import { lessMotion } from './Backdrop';
 import { h, useAction } from './bridge';
@@ -9,7 +10,8 @@ import { ago, count, took, when } from './format';
 import { Library } from './Library';
 import { MEASURES, type Key } from './measures';
 import { StyleButton } from './References';
-import { SettingsSheet, VideoSheet } from './sheets';
+import { SettingsPage, tabFor, type SettingsTab } from './Settings';
+import { VideoSheet } from './sheets';
 import { Overall, Steps } from './Steps';
 import { Showcase } from './Showcase';
 import { SingleMain } from './Single';
@@ -21,10 +23,14 @@ const WORKING = new Set(['planning', 'producing', 'describing', 'publishing', 'l
 export function Dashboard({ s }: { s: Snapshot }) {
   const [open, setOpen] = useState<string | null>(null);
   const [settings, setSettings] = useState(false);
+  const [tab, setTab] = useState<SettingsTab>('channel'); // Opens again where it was left.
+  const gear = useRef<HTMLButtonElement>(null);
+  const closeSettings = () => { flushSync(() => setSettings(false)); gear.current?.focus(); };
   const [library, setLibrary] = useState(false);
   const waiting = s.videos.find((v) => v.status === 'awaiting_approval');
   const video = s.videos.find((v) => v.id === open) ?? [s.showcase.newest, s.showcase.viral].find((v) => v?.id === open);
   const { view } = s.settings;
+  if (settings) return <SettingsPage s={s} at={tab} onTab={setTab} onClose={closeSettings} />;
   return (
     <>
       <header className="top">
@@ -38,8 +44,8 @@ export function Dashboard({ s }: { s: Snapshot }) {
           <StyleButton key={`style-${s.channelId}`} s={s} />
           <Choices label="Mode" value={s.settings.mode} options={[{ value: 'manual', label: 'Manual' }, { value: 'auto', label: 'Automatic' }]} onChange={(m) => h.mode(m)} /></>}
           <PowerButton s={s} />
-          <Bell notices={s.notices} onReview={s.single ? () => {} : setOpen} onSettings={() => setSettings(true)} />
-          <button type="button" className="icon-button gear" aria-label="Settings" onClick={() => setSettings(true)}><Icon name="gear" /></button>
+          <Bell notices={s.notices} onReview={s.single ? () => {} : setOpen} onSettings={(to) => { if (to) setTab(to); setSettings(true); }} />
+          <button type="button" ref={gear} className="icon-button gear" aria-label="Settings" onClick={() => setSettings(true)}><Icon name="gear" /></button>
         </div>
       </header>
       {s.single ? <SingleMain key={s.channelId} s={s} order={s.single} now={<Now s={s} waiting={null} onReview={setOpen} />} /> : library ? <Library key={s.channelId} s={s} onOpen={setOpen} onClose={() => setLibrary(false)} /> : <main className={`dash ${view}`} key={`${s.channelId}-${view}`}>
@@ -62,7 +68,6 @@ export function Dashboard({ s }: { s: Snapshot }) {
         <Showcase s={s} onOpen={setOpen} />
       </main>}
       {video && <VideoSheet key={video.id} video={video} progress={s.progress?.videoId === video.id ? s.progress : null} onClose={() => setOpen(null)} />}
-      {settings && <SettingsSheet s={s} onClose={() => setSettings(false)} />}
     </>
   );
 }
@@ -211,7 +216,7 @@ function Videos({ videos, progress, onOpen }: { videos: (Video & { metrics: Metr
   );
 }
 
-function Bell({ notices, onReview, onSettings }: { notices: Notice[]; onReview: (id: string) => void; onSettings: () => void }) {
+function Bell({ notices, onReview, onSettings }: { notices: Notice[]; onReview: (id: string) => void; onSettings: (tab: SettingsTab | null) => void }) {
   const a = useAction();
   const unread = notices.filter((n) => !n.read).length;
   const { open, setOpen, box } = usePopover(() => { if (unread) void h.noticesRead(); });
@@ -222,7 +227,8 @@ function Bell({ notices, onReview, onSettings }: { notices: Notice[]; onReview: 
     if (x.type === 'review') onReview(x.videoId);
     if (x.type === 'set-mode') void h.mode(x.mode);
     if (x.type === 'resume') void h.pause(false);
-    if (x.type === 'connect-youtube' || x.type === 'connect-claude' || x.type === 'connect-ai') onSettings();
+    const tab = tabFor(x.type);
+    if (tab) onSettings(tab);
   };
   return (
     <div className="pop-anchor bell" ref={box}>
