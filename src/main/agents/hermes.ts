@@ -45,7 +45,7 @@ export class Hermes {
    */
   private async prepare(bin: string, env: NodeJS.ProcessEnv): Promise<string> {
     for (let attempt = 0; ; attempt++) {
-      const r = await run(bin, ['plugins', 'list'], { env, timeoutMs: 20 * 60_000 });
+      const r = await run(bin, ['plugins', 'list', '--json'], { env, timeoutMs: 20 * 60_000 });
       if (r.code === 0) return r.stdout;
       const said = `${r.stderr}\n${r.stdout}`.trim();
       // Hermes tells the reason first. What follows is only what broke because of it.
@@ -58,9 +58,11 @@ export class Hermes {
     const bin = this.command();
     const env = this.vars();
     const plugins = await this.prepare(bin, env);
-    if (claude && !plugins.includes('claude-subscription')) {
+    // The usual list is a table that shortens long names, this one among them. Only --json has them in full.
+    if (claude && !plugins.includes(PROVIDER)) {
       const r = await run(bin, ['plugins', 'install', CLAUDE_PLUGIN], { env, timeoutMs: 5 * 60_000 });
-      if (r.code !== 0) throw new Error(`Hermes could not add its Claude connection: ${(r.stderr || r.stdout).trim().slice(-300)}`);
+      // Single videos share this folder, so another one may have added it a moment ago.
+      if (r.code !== 0 && !/already\s+exists/.test(`${r.stderr}\n${r.stdout}`)) throw new Error(`Hermes could not add its Claude connection: ${(r.stderr || r.stdout).trim().slice(-300)}`);
     }
     for (const [key, value] of [
       ...(claude ? [['model.provider', PROVIDER], ['model.default', 'sonnet']] : []),
