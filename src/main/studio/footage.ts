@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { FootageRules, Order, Settings, Video } from '../../shared/types';
 import { slug } from '../keep';
 import { run, type RunResult } from '../proc';
@@ -79,16 +80,24 @@ export function linksOf({ order, feedback }: { order?: Order | null; feedback?: 
 /** Text from strangers, on one line and not longer than it has to be. */
 const plain = (s: unknown, n = 120) => String(s ?? '').replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&nbsp;/g, ' ').replace(/[<>\s\u0000-\u001f]+/g, ' ').trim().slice(0, n).trim();
 
-export function reach(ytdlp: string, media: MediaTools): Reach {
+/** Wikimedia answers with 200 even when it could not search, and says so in the text. Without this, a busy moment looks like "nothing found". */
+async function ask(url: string): Promise<any> {
+  const r = await fetch(url, { headers: { 'user-agent': 'Hydrogen (desktop video app)' }, signal: AbortSignal.timeout(30_000) });
+  if (!r.ok) throw new Error(`It answered ${r.status}.`);
+  const answer = await r.json();
+  const problem = answer.error ?? answer.errors?.[0];
+  if (problem) throw new Error(plain(problem.info ?? problem.text ?? problem.code, 300));
+  if (!answer.query && answer.warnings) throw new Error(plain(JSON.stringify(answer.warnings), 300));
+  return answer;
+}
+
+export function reach(ytdlp: string, media: MediaTools, pause = 3000): Reach {
   // YouTube needs a JavaScript engine. This process is one: Hydrogen's own program, running as Node.
   const base = ['--ignore-config', '--no-plugin-dirs', '--no-playlist', '--no-warnings', '--no-progress', '--socket-timeout', '30', '--no-js-runtimes', '--js-runtimes', `node:${process.execPath}`, ...(isAbsolute(media.ffmpeg) ? ['--ffmpeg-location', dirname(media.ffmpeg)] : [])];
   return {
     ytdlp: (args, cwd) => run(ytdlp, [...base, ...args], { cwd, timeoutMs: 20 * 60_000, maxOutput: 30_000_000 }),
-    json: async (url) => {
-      const r = await fetch(url, { headers: { 'user-agent': 'Hydrogen (desktop video app)' }, signal: AbortSignal.timeout(30_000) });
-      if (!r.ok) throw new Error(`${new URL(url).hostname} answered ${r.status}.`);
-      return r.json();
-    },
+    // Often busy for a moment, so it is asked twice.
+    json: (url) => ask(url).catch(() => sleep(pause).then(() => ask(url))),
   };
 }
 
