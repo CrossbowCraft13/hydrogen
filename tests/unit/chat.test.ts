@@ -125,6 +125,16 @@ describe('talking with Hermes', () => {
     expect(engine.pause).toHaveBeenCalledWith(true);
   });
 
+  it('changes what Hermes writes about on its own', async () => {
+    replies = [{ actions: [{ do: 'set', setting: 'tellSleep', value: 'off' }, { do: 'set', setting: 'tellDaily', value: '8' }, { do: 'set', setting: 'tellPlanned', value: 'on' }] }, { actions: [{ do: 'set', setting: 'tellDaily', value: 'off' }, { do: 'set', setting: 'tellDaily', value: '25' }] }];
+    const said = await say('no sleep messages, but tell me each new idea and send a summary at 8');
+    expect(app).toMatchObject({ tellSleep: false, tellDaily: 8, tellPlanned: true });
+    for (const line of ['Message "The computer is about to sleep": off. It was on.', 'Daily summary as a message: at 8 AM. It was off.', 'Message "The next video is chosen": on.']) expect(said).toContain(line);
+    expect(await say('and no summary after all')).toContain('has to be a full hour');
+    expect(app.tellDaily).toBeNull();
+    expect(prompts[1]).toContain('tellDaily (Daily summary as a message): at 8 AM.');
+  });
+
   it('never publishes, discards or gives up without a yes', async () => {
     const { db, engine } = channels[0];
     db.saveVideo(video('Glass squid', 'awaiting_approval'));

@@ -114,7 +114,9 @@ It is on for every channel, with a switch in Settings.
 
 ## On your phone
 
-Hermes can write to you on Telegram, Discord or Slack through a bot of your own: when a video is out, when it needs your word, when something is wrong, or when the computer sleeps and wakes. You choose which. The bot only listens to you. It knows you by a code from the setup.
+Hermes can write to you on Telegram, Discord or Slack through a bot of your own. The bot only listens to you. It knows you by a code from the setup.
+
+You choose how much it writes on its own. **Only what needs me** is decisions and problems. **Normal** adds published videos, and when the computer is about to sleep, wakes or turns on. **Everything** adds the next idea, uploads, results, usage limits and updates. Each of these also has its own switch in Settings, and there is a daily summary at an hour you pick. You can change all of it from the phone too, such as "stop telling me when the computer sleeps".
 
 Write back as you would to a person. Hermes knows what is being made and by whom, every video with its numbers and its rating, what it has learned, your settings, and how the computer is doing. Some examples:
 

@@ -287,6 +287,7 @@ test('from first start to a channel that runs itself', async () => {
     await shot('messages-code');
     phone.say(`/start ${await code.innerText()}`);
     await expect(page.getByText('Telegram is connected.')).toBeVisible({ timeout: 120_000 });
+    await expect(page.getByRole('radio', { name: 'Normal' })).toHaveAttribute('aria-checked', 'true');
     await shot('messages-on');
     await next();
   });
