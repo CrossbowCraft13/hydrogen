@@ -105,9 +105,12 @@ export class Moderator {
     return s.onboarded && !s.paused && s.moderateComments && !s.madeForKids && this.d.channel() !== null;
   }
 
+  /** Reading or hiding right now. The computer should not fall asleep over it. */
+  get busy() { return this.working !== null; }
+
   status(): CommentCare {
     const { db } = this.d;
-    return { busy: this.working !== null, checkedAt: db.get<number>('commentsAt'), read: db.get<number>('commentsRead') ?? 0, problem: this.problem?.text ?? null, hidden: db.hiddenComments(100) };
+    return { busy: this.busy, checkedAt: db.get<number>('commentsAt'), read: db.get<number>('commentsRead') ?? 0, problem: this.problem?.text ?? null, hidden: db.hiddenComments(100) };
   }
 
   /** Called every minute. */

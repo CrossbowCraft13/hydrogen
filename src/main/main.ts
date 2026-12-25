@@ -332,7 +332,7 @@ const power = new Power({
   system: WIN && (!test || test.power) ? windowsPower(process.execPath) : null,
   on: () => appDb.settings().powerControl,
   anyway: () => appDb.settings().sleepAnyway,
-  working: () => slots.some(working) || chat.busy || Boolean(signIn) || slots.some((s) => s.connecting) || tools.statuses().some((t) => t.state === 'installing') || !settled() || updater.status().phase === 'downloading',
+  working: () => slots.some(working) || slots.some((s) => s.comments.busy) || chat.busy || Boolean(signIn) || slots.some((s) => s.connecting) || tools.statuses().some((t) => t.state === 'installing') || !settled() || updater.status().phase === 'downloading',
   next: () => {
     const times = slots.flatMap((s) => s.engine.nextWork() ?? []);
     if (messenger.ready && slots.some((s) => s.db.videos('awaiting_approval').length && !s.db.settings().paused)) times.push(Date.now() + ASK_EVERY);
