@@ -94,7 +94,7 @@ The program keeps your DeepAI sign-in in `%APPDATA%\Hydrogen\deepai`, not encryp
 
 ## Power control
 
-The power button in the top bar. When it is lit, the computer goes to sleep once everything is done or every AI is at its limit, and wakes by itself for the next piece of work. It does not sleep while someone uses the computer, while another program plays sound or keeps the screen on, or when Windows could not wake it again. Many programs ask Windows to stay awake without a pause, such as audio tools, and downloads do too. For those it waits for 30 minutes without mouse or keyboard instead of 5. The dashboard says what it is waiting for. In Settings you can let it sleep without waiting for other programs. There is a one-minute countdown first.
+The power button in the top bar. When it is lit, the computer goes to sleep once everything is done or every AI is at its limit, and wakes by itself for the next piece of work. It does not sleep while someone uses the computer, while another program keeps the screen on, as for a film, or when Windows could not wake it again. Many programs ask Windows to stay awake without a pause, such as audio tools and games. Music and downloads do too. For those it waits for 30 minutes without mouse or keyboard instead of 5. The dashboard says what it is waiting for. In Settings you can let it sleep without waiting for other programs. There is a one-minute countdown first.
 
 In Settings you choose whether a backup AI keeps the computer awake at your Claude limit, or whether it sleeps until the limit ends. While a video waits for your answer from the phone, the computer wakes every 45 minutes to look for it.
 

@@ -98,7 +98,7 @@ function StillOn({ s }: { s: Snapshot }) {
   if (!s.settings.powerControl || sleepAt || !['idle', 'waiting'].includes(s.engine.phase)) return null;
   const [text, label, act] = problem ? [`The computer stays on. ${problem}`]
     : wakeBlocked ? ['The computer stays on, because Windows is set never to wake up by itself.', 'Allow waking up', h.powerAllowWake] as const
-      : held ? [held.background ? 'Another program asks Windows to stay awake, so the computer sleeps after 30 minutes without mouse or keyboard instead of 5.' : `Another program played sound or kept the screen on, so the computer did not sleep. Hydrogen last tried ${when(held.at)}.`, 'Sleep anyway', () => h.settings({ sleepAnyway: true })] as const
+      : held ? [held.background ? 'Another program asks Windows to stay awake, so the computer sleeps after 30 minutes without mouse or keyboard instead of 5.' : `Another program kept the screen on, as for a film, so the computer did not sleep. Hydrogen last tried ${when(held.at)}.`, 'Sleep anyway', () => h.settings({ sleepAnyway: true })] as const
         : [`The computer sleeps after 5 minutes without mouse or keyboard${wakeAt ? ' and wakes in time for the next piece of work' : ''}.`];
   return <div className="still-on"><Icon name="power" /><p>{text}</p>{act && <Button busy={a.busy} onClick={() => a.run(act)}>{label}</Button>}<Problem text={a.error} /></div>;
 }

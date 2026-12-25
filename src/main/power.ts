@@ -6,7 +6,7 @@ export interface Abilities { sleep: boolean; modern: boolean; wakeTimers: 'on' |
 
 export interface PowerSystem {
   abilities: () => Promise<Abilities>;
-  /** What other programs ask of Windows: nothing, only that the computer stays on, or something a person may be watching or hearing. */
+  /** What other programs ask of Windows: nothing, only that the computer stays on, or that the screen does too, as for a film. */
   busy: () => Promise<'no' | 'background' | 'yes'>;
   sleep: (modern: boolean) => Promise<void>;
   /** Sets the one alarm that wakes the computer, or clears it. */
@@ -33,7 +33,7 @@ export interface PowerDeps {
 const MIN = 60_000;
 /** Someone may still be at the computer. */
 const IDLE_SECONDS = 5 * 60;
-/** Audio tools ask Windows to stay on for as long as they are open, even in silence. A download does too. After this long they no longer count. */
+/** Audio tools, and games that were left open, ask Windows to stay on for as long as they run. Downloads and music do too. After this long they no longer count. */
 const BACKGROUND_SECONDS = 30 * 60;
 const COUNTDOWN = MIN;
 /** Sleeping for less than this is not worth it. */
@@ -167,36 +167,6 @@ const NATIVE = `Add-Type -Namespace Hydrogen -Name Power -MemberDefinition @'
 [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
 '@
 `;
-/** The loudest sound of the next two seconds on any speaker, from 0 to 1. An open but silent stream counts as nothing. */
-const SOUND = `Add-Type -TypeDefinition @'
-using System; using System.Runtime.InteropServices; using System.Threading;
-namespace Hydrogen {
-  [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class Devices { }
-  [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IDevices { [PreserveSig] int EnumAudioEndpoints(int flow, int states, out IList list); }
-  [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IList { [PreserveSig] int GetCount(out int n); [PreserveSig] int Item(int i, out IDevice d); }
-  [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IDevice { [PreserveSig] int Activate(ref Guid id, int context, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
-  [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IMeter { [PreserveSig] int GetPeakValue(out float peak); }
-  public static class Sound {
-    public static float Loudest() {
-      IList list; int n; float most = 0;
-      if (((IDevices)(object)new Devices()).EnumAudioEndpoints(0, 1, out list) != 0 || list.GetCount(out n) != 0) return 0;
-      var meters = new System.Collections.Generic.List<IMeter>();
-      for (int i = 0; i < n; i++) {
-        IDevice d; object o; var id = typeof(IMeter).GUID;
-        if (list.Item(i, out d) == 0 && d.Activate(ref id, 23, IntPtr.Zero, out o) == 0) meters.Add((IMeter)o);
-      }
-      for (int t = 0; t < 20 && meters.Count > 0; t++) {
-        foreach (var m in meters) { float p; if (m.GetPeakValue(out p) == 0 && p > most) most = p; }
-        Thread.Sleep(100);
-      }
-      return most;
-    }
-  }
-}
-'@
-`;
-/** About -40 dB. The noise of a microphone that is passed on to the speakers stays below it. */
-const AUDIBLE = 1;
 const quote = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 export function windowsPower(exe: string): PowerSystem {
@@ -226,9 +196,7 @@ if ([Hydrogen.Power]::PowerReadACValueIndex([IntPtr]::Zero, $scheme, [ref]$group
 [void][Hydrogen.Power]::CallNtPowerInformation(16, [IntPtr]::Zero, 0, $b, 4)
 [BitConverter]::ToUInt32($b, 0)`));
       if (state & 0x42) return 'yes';
-      if (!(state & 1)) return 'no';
-      // In percent and whole, because many languages write a comma in numbers.
-      return Number(await ps(`${SOUND}[int][Math]::Floor([Hydrogen.Sound]::Loudest() * 100)`)) >= AUDIBLE ? 'yes' : 'background';
+      return state & 1 ? 'background' : 'no';
     },
     sleep: async (modern) => {
       if (modern) await ps(`${NATIVE}$r = [IntPtr]::Zero
