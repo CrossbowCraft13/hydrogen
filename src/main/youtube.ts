@@ -233,7 +233,10 @@ export class YouTube {
 
   private async send(url: string, init: RequestInit & { duplex?: 'half' } = {}): Promise<Response> {
     const auth = `Bearer ${await this.access()}`;
-    try { return await fetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), authorization: auth } }); } catch (e) {
+    const ask = () => fetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), authorization: auth } });
+    // A connection that was open may have run out meanwhile, such as after sleep. Reading can simply be asked again, over a new one. Changes cannot, because the first may have arrived.
+    const reads = !init.method || init.method === 'GET';
+    try { return await ask().catch((e) => { if (!reads || init.signal?.aborted) throw e; return ask(); }); } catch (e) {
       if (init.signal?.aborted) throw new Error('Stopped');
       throw new YouTubeError(`YouTube could not be reached: ${(e as Error).message}`, 0, 'network');
     }

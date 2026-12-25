@@ -109,6 +109,15 @@ describe('data', () => {
     expect((await yt.channelDays(28))[0].revenue).toBe(1.5);
   });
   it('sees an account without a channel', async () => { g.state.channel = null as never; expect(await yt.channel()).toBeNull(); });
+  it('asks again at once when a connection has run out, but only when it reads', async () => {
+    g.state.cutOff = 1;
+    expect((await yt.channel())?.id).toBeTruthy();
+    g.state.cutOff = 2;
+    await expect(yt.channel()).rejects.toThrow('could not be reached');
+    g.state.cutOff = 1;
+    await expect(yt.moderate(['c1'], 'heldForReview')).rejects.toThrow('could not be reached');
+    expect(g.state.moderated).toEqual([]);
+  });
   it('keeps the settings it does not change', async () => {
     await yt.updateChannel('UC1', { description: 'New', keywords: ['a b', 'c'], language: 'en' });
     expect(g.state.branding.brandingSettings.channel).toMatchObject({ country: 'US', description: 'New', keywords: '"a b" c' });
