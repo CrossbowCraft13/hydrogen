@@ -24,6 +24,7 @@ import { answered, fileName, MEDIA_TYPES, saveCopy, takeMedia, unready } from '.
 import { Power, windowsPower } from './power';
 import { govern, killAll, running } from './proc';
 import { ProgressMeter } from './progress';
+import { TASKS } from '../shared/tasks';
 import { preset } from './providers/presets';
 import { Gateway } from './providers/gateway';
 import { Router } from './providers/router';
@@ -193,11 +194,15 @@ const wakeAll = () => { for (const s of slots) s.engine.wake(); };
 const WORKING = ['planning', 'producing', 'describing', 'publishing', 'learning'];
 const working = (s: Slot) => WORKING.includes(s.engine.status().phase);
 
+/** Finds models for single tasks in the background. Until then, and without a find, the main model does everything. */
+const share = (id: string) => router.share(id).catch((e) => console.error('Models for single tasks:', e));
+
 let planAsked: { at: number; answer: Promise<number | null | undefined> } | null = null;
+const usesOpus = () => (['lead', 'build'] as const).some((t) => (appDb.settings().taskModels.claude?.[t] ?? (slots.some((s) => s.db.settings().model === 'opus') ? 'opus' : 'sonnet')) === 'opus');
 /** Asks how full the owner's Claude plan is. All channels share an answer for a few minutes. */
 async function checkPlan(fresh: boolean): Promise<number | null | undefined> {
   if (!account.signedIn) return undefined;
-  if (fresh || !planAsked || Date.now() - planAsked.at > 5 * 60_000) planAsked = { at: Date.now(), answer: claude.planUntil(slots.some((s) => s.db.settings().model === 'opus') ? 'opus' : 'sonnet') };
+  if (fresh || !planAsked || Date.now() - planAsked.at > 5 * 60_000) planAsked = { at: Date.now(), answer: claude.planUntil(usesOpus() ? 'opus' : 'sonnet') };
   const until = await planAsked.answer;
   if (until && until > Date.now()) router.limited('claude', until);
   return until;
@@ -225,7 +230,7 @@ async function checkClaude() {
 }
 
 /** Hermes needs its connection to Claude only when it, or the backup, uses the owner's Claude plan. */
-const hermesOnClaude = () => { const a = appDb.settings(); return a.provider === 'claude' || a.hermesProvider === 'claude' || a.fallback === 'claude'; };
+const hermesOnClaude = () => { const a = appDb.settings(); return a.provider === 'claude' || a.hermesProvider === 'claude' || a.backups.includes('claude'); };
 
 /** Hermes answers through the same Claude sign-in or the same AI, so connecting one connects both. */
 function setUpHermes(s: Slot): Promise<void> {
@@ -295,11 +300,11 @@ const chat = new Chat({
     const disk = statfsSync(root);
     const gb = (n: number) => `${(n / 1024 ** 3).toFixed(0)} GB`;
     const ai = (who: 'claude' | 'hermes') => router.pick(who)?.name ?? 'nobody right now, everyone is at their limit or not connected';
-    const limits = router.views().filter((v) => v.limitedUntil).map((v) => `${v.name} is at its usage limit until ${clock(v.limitedUntil!)}.`);
+    const limits = router.views().filter((v) => v.limitedUntil).map((v) => (v.down ? `${v.name} is not working right now. Hydrogen tries it again ${clock(v.limitedUntil!)}.` : `${v.name} is at its usage limit until ${clock(v.limitedUntil!)}.`));
     const missing = tools.statuses().filter((t) => t.state !== 'ready').map((t) => `${t.name} (${t.state})`);
     return [
       `Hydrogen ${u.version}. ${u.phase === 'ready' ? `Version ${u.next} is downloaded and installs when nothing is being made.` : u.phase === 'downloading' ? `Version ${u.next} is being downloaded.` : 'No newer version is waiting.'}`,
-      `The videos are made with ${ai('claude')}. You think with ${ai('hermes')}.${a.fallback ? ` The backup is ${preset(a.fallback)?.name ?? 'the Claude plan'}.` : ' There is no backup AI.'}`,
+      `The videos are made with ${ai('claude')}. You think with ${ai('hermes')}.${a.backups.length ? ` The backups, in this order: ${a.backups.map((id) => preset(id)?.name ?? 'the Claude plan').join(', ')}.` : ' There is no backup AI.'}`,
       ...limits, ...(router.missing() ? [`${router.missing()}.`] : []), ...(missing.length ? [`Programs that are not ready: ${missing.join(', ')}.`] : []),
       `The computer has ${cpus().length} processor threads and ${gb(totalmem())} of memory, ${gb(freemem())} free. ${gb(disk.bavail * disk.bsize)} of disk space are free. ${hardware ? `Rendering on ${hardware.renderer}, encoding with ${hardware.encoderName}.` : ''}`,
       ...(a.powerPriority && native ? [`Power priority is on, and is ${{ low: 'low right now, because the window is minimized or closed or another app is fullscreen over it', normal: 'normal right now', full: 'at full power right now, because nobody is at the computer' }[gears.now]}.`] : []),
@@ -586,13 +591,18 @@ const api: Api = {
     const mine = Object.entries(clean).filter(([k]) => !(APP_SETTINGS as readonly string[]).includes(k));
     if (mine.length) active().db.updateSettings(Object.fromEntries(mine));
     if ('provider' in clean && clean.provider !== 'claude' && !preset(String(clean.provider))) throw new Error('There is no such AI.');
+    if ('backups' in clean) {
+      const list = clean.backups as unknown;
+      if (!Array.isArray(list) || list.some((id) => id !== 'claude' && !preset(String(id)))) throw new Error('There is no such AI.');
+      clean.backups = [...new Set(list)];
+    }
     if (mine.length < Object.keys(clean).length) appDb.updateSettings(Object.fromEntries(Object.entries(clean).filter(([k]) => (APP_SETTINGS as readonly string[]).includes(k))));
     if ('launchAtLogin' in clean) login();
     if ('hardwareAcceleration' in clean) void studio();
     if (clean.footage && !tools.ytdlp()) freshen();
     if ('powerPriority' in clean) shift();
     if ('powerControl' in clean) { if (clean.powerControl) void power.look(); else void power.off(); }
-    if (['provider', 'hermesProvider', 'fallback'].some((k) => k in clean)) { for (const s of slots) if (tools.hermes()) setUpHermes(s).catch(() => {}); wakeAll(); }
+    if (['provider', 'hermesProvider', 'backups'].some((k) => k in clean)) { for (const s of slots) if (tools.hermes()) setUpHermes(s).catch(() => {}); wakeAll(); }
     changed();
   },
 
@@ -638,7 +648,7 @@ const api: Api = {
 
   identityDraft: async (about) => {
     if (!about.trim()) throw new Error('Say in a few words what the channel is about.');
-    return claude.ask(identityPrompt(about.trim(), active().db.get<Channel>('channel')?.title ?? ''), IdentitySchema, router.pick('claude') ?? undefined);
+    return claude.ask(identityPrompt(about.trim(), active().db.get<Channel>('channel')?.title ?? ''), IdentitySchema, router.pick('claude', 'words') ?? undefined);
   },
   identityPicture: async (kind, data) => {
     const m = /^data:image\/(?:png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(data);
@@ -821,13 +831,13 @@ const api: Api = {
   updateCheck: async () => { if (updates) await live.track('hydrogen', 'github', 'Looking for a new version', null, () => updater.check()); },
   updateInstall: async () => updater.install(),
 
-  providerConnect: async (id, key, url) => { await router.connect(id, String(key), String(url)); wakeAll(); },
+  providerConnect: async (id, key, url) => { await router.connect(id, String(key), String(url)); void share(id); wakeAll(); },
   providerForget: async (id) => {
     router.forget(id);
     const a = appDb.settings();
     appDb.updateSettings({
-      models: Object.fromEntries(Object.entries(a.models).filter(([k]) => k !== id)),
-      ...(a.provider === id ? { provider: 'claude' } : {}), ...(a.hermesProvider === id ? { hermesProvider: 'same' } : {}), ...(a.fallback === id ? { fallback: null } : {}),
+      models: Object.fromEntries(Object.entries(a.models).filter(([k]) => k !== id)), taskModels: Object.fromEntries(Object.entries(a.taskModels).filter(([k]) => k !== id)),
+      ...(a.provider === id ? { provider: 'claude' } : {}), ...(a.hermesProvider === id ? { hermesProvider: 'same' } : {}), backups: a.backups.filter((b) => b !== id),
     });
     changed();
     if (id === 'deepai') await gateway.remove();
@@ -837,7 +847,20 @@ const api: Api = {
     await router.check(id, model);
     const { [id]: _old, ...rest } = appDb.settings().models;
     appDb.updateSettings({ models: model ? { ...rest, [id]: model } : rest });
+    if (!model) void share(id);
     wakeAll();
+    changed();
+  },
+  providerTask: async (id, task, model) => {
+    if (!TASKS.some((t) => t.task === task) || (model !== null && (typeof model !== 'string' || model.length > 200))) throw new Error('Choose a model.');
+    if (id === 'claude' ? model && !['opus', 'sonnet'].includes(model) : !preset(id)) throw new Error('Choose a model.');
+    if (model && id !== 'claude') {
+      const { sees } = await router.check(id, model);
+      if (task === 'look' && !sees) throw new Error('This model cannot see pictures.');
+    }
+    const all = appDb.settings().taskModels;
+    const { [task]: _old, ...rest } = all[id] ?? {};
+    appDb.updateSettings({ taskModels: { ...all, [id]: model ? { ...rest, [task]: model } : rest } });
     changed();
   },
   providerKeyPage: async (id) => { const page = id === 'deepai' ? await gateway.start() : preset(id)?.keyPage; if (page) openExternal(page); },
@@ -927,7 +950,15 @@ void app.whenReady().then(async () => {
   }
   if (tools.blender()) void studio();
   for (const s of slots) void s.engine.kick();
-  setInterval(() => { for (const s of slots) { void s.engine.kick(); s.comments.tick(); } reporter.tick(); }, 60_000);
+  setInterval(() => { for (const s of slots) { void s.engine.kick(); void s.engine.backToClaude(); s.comments.tick(); } reporter.tick(); }, 60_000);
+  // A plan can have room before the time that was given. While a backup works in its place, that is worth asking more often.
+  // Not twice within an hour: if Claude refuses all the same, the work would only go back and forth.
+  let early = 0;
+  setInterval(() => {
+    if (Date.now() - early < 3_600_000 || !router.limitedUntil('claude') || !slots.some((s) => s.engine.away)) return;
+    void planRefreshed().then(() => { if (!router.limitedUntil('claude')) { early = Date.now(); for (const s of slots) void s.engine.backToClaude(); } });
+  }, 5 * 60_000);
+  if (!test) for (const id of router.unshared()) void share(id);
   // Frames are counted in another process, so progress is read again while something is being made.
   setInterval(() => { if (gears.now !== 'low' && win?.isVisible() && slots.some(working)) changed(); }, 1500);
   setInterval(shift, 2000);

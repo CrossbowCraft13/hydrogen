@@ -6,6 +6,9 @@ import { LocalModels } from './local';
 import type { Preset } from './presets';
 import { errorBody, fit, fromOpenAi, StreamTranslator, toOpenAi } from './translate';
 
+/** Why a model did not answer. `whole` means that nothing of this AI could be reached. */
+export interface Trouble { model: string; whole: boolean; why: string; at: number }
+
 export interface Upstream { preset: Preset; key: string | null }
 
 const HOUR = 3_600_000;
@@ -35,6 +38,8 @@ export class Relay {
   /** Data that a provider attached to its tool calls and wants to see again. */
   private readonly extras = new Map<string, unknown>();
   private readonly limits = new Map<ProviderId, number>();
+  /** Models whose last answer was a failure of the provider, by provider and model. */
+  private readonly troubles = new Map<string, Trouble>();
   private readonly local: LocalModels;
 
   constructor(private readonly upstream: (id: ProviderId) => Promise<Upstream | null>, private readonly now: () => number = Date.now) { this.local = new LocalModels(now); }
@@ -56,6 +61,13 @@ export class Relay {
   /** When the provider said its limit ends, if it said so lately. */
   limitedUntil(id: ProviderId): number | null { const t = this.limits.get(id); return t && t > this.now() ? t : null; }
 
+  /** What is wrong with one of these models, when the last thing heard of it was a failure a short while ago. */
+  trouble(id: ProviderId, models: string[]): Trouble | null {
+    for (const m of models) { const t = this.troubles.get(`${id} ${m}`); if (t && this.now() - t.at < HOUR / 4) return t; }
+    return null;
+  }
+  forgetTrouble(id: ProviderId, model: string) { this.troubles.delete(`${id} ${model}`); }
+
   private fail(res: ServerResponse, status: number, message: string) {
     if (res.headersSent) { res.end(); return; }
     res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(errorBody(status, message)));
@@ -66,8 +78,7 @@ export class Relay {
     // A web page can send requests to this address too, but never with the password.
     if (given !== this.token) return this.fail(res, 401, 'Not allowed.');
     const m = /^\/(claude|openai)\/([\w-]+)(\/v1\/[\w/.-]*)/.exec(req.url ?? '');
-    const up = m && await this.upstream(m[2]);
-    if (!m || !up) return this.fail(res, 404, 'There is no such AI.');
+    if (!m) return this.fail(res, 404, 'There is no such AI.');
     const [, kind, id, path] = m;
     const parts: Buffer[] = [];
     for await (const c of req) parts.push(c as Buffer);
@@ -75,20 +86,27 @@ export class Relay {
     const gone = new AbortController();
     res.on('close', () => gone.abort());
 
+    // Only real questions say how a model is doing.
+    const model = req.method === 'POST' && /\/(messages|chat\/completions)$/.test(path) ? String(JSON.parse(raw.toString() || '{}').model ?? '') : '';
+    const trouble = (why: string, whole = false) => { if (model && !gone.signal.aborted) this.troubles.set(`${id} ${model}`, { model, whole, why: why.replace(/\s+/g, ' ').slice(0, 200), at: this.now() }); };
+    const up = await this.upstream(id).catch((e) => { trouble((e as Error).message, true); throw e; });
+    if (!up) return this.fail(res, 404, 'There is no such AI.');
     const { preset, key } = up;
     if (preset.kind === 'local' && raw.length && !path.endsWith('/count_tokens')) {
       const body = JSON.parse(raw.toString());
-      try { raw = Buffer.from(JSON.stringify({ ...body, model: await this.local.prepare(preset, String(body.model)) })); } catch (e) { return this.fail(res, 400, e instanceof TypeError ? `${preset.name} is not running.` : (e as Error).message); }
+      try { raw = Buffer.from(JSON.stringify({ ...body, model: await this.local.prepare(preset, String(body.model)) })); } catch (e) { if (e instanceof TypeError) trouble('it is not running', true); return this.fail(res, 400, e instanceof TypeError ? `${preset.name} is not running.` : (e as Error).message); }
     }
     const auth: Record<string, string> = key ? { authorization: `Bearer ${key}`, ...(preset.id === 'anthropic' && kind === 'claude' ? { 'x-api-key': key } : {}) } : {};
     if (preset.id === 'anthropic' && kind === 'claude') delete auth.authorization;
     const ask = async (url: string, body: string | null, more: Record<string, string> = {}) => {
       const r = await fetch(url, { method: body === null ? 'GET' : 'POST', headers: { 'content-type': 'application/json', ...auth, ...more }, body, signal: gone.signal }).catch((e) => {
         if (gone.signal.aborted) throw e;
+        trouble(preset.kind === 'local' ? 'it is not running' : 'it could not be reached', true);
         throw new Error(preset.kind === 'local' ? `${preset.name} is not running.` : `${preset.name} could not be reached.`);
       });
       if (r.status === 429 || r.status === 402) this.limits.set(id, resetOf(r.headers, this.now()) ?? this.now() + (r.status === 402 ? 6 * HOUR : preset.pause ?? HOUR));
-      else if (r.ok) this.limits.delete(id);
+      else if (r.ok) { this.limits.delete(id); if (model) this.forgetTrouble(id, model); }
+      else if (r.status >= 500 || r.status === 403 || r.status === 404) trouble(`error ${r.status}`);
       return r;
     };
     const pass = async (r: Response) => {
@@ -149,7 +167,7 @@ export class Relay {
       if (!data || data === '[DONE]') return;
       let c: any;
       try { c = JSON.parse(data); } catch { return; }
-      if (c.error) { res.write(`event: error\ndata: ${JSON.stringify(errorBody(Number(c.error.code) || 500, JSON.stringify(c)))}\n\n`); t.ended = true; return; }
+      if (c.error) { trouble(String(c.error.message ?? 'an error in the middle of an answer')); res.write(`event: error\ndata: ${JSON.stringify(errorBody(Number(c.error.code) || 500, JSON.stringify(c)))}\n\n`); t.ended = true; return; }
       if (!t.ended) res.write(t.chunk(c));
     };
     for await (const c of r.body!) {

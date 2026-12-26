@@ -151,7 +151,7 @@ function PowerTab({ s }: TabProps) {
       <Row title="Sleep even when another program is busy" note={s.settings.sleepAnyway ? 'Only you and Hydrogen\'s own work keep the computer awake. Films, calls and downloads do not.' : 'Films keep the computer awake. For music, a game, a download or another open program, it waits 30 minutes instead of 5.'}>
         <Switch label="Sleep even when another program is busy" on={s.settings.sleepAnyway} onChange={(sleepAnyway) => h.settings({ sleepAnyway })} />
       </Row>
-      {s.settings.fallback && <Row title="Stay awake for the backup" note={s.settings.backupKeepsAwake ? 'At the limit, the backup works on, with simpler videos.' : 'At the limit, the computer sleeps until the first AI can go on.'}>
+      {s.settings.backups.length > 0 && <Row title="Stay awake for the backup" note={s.settings.backupKeepsAwake ? 'At the limit, the backup works on, with simpler videos.' : 'At the limit, the computer sleeps until the first AI can go on.'}>
         <Switch label="Stay awake for the backup" on={s.settings.backupKeepsAwake} onChange={(backupKeepsAwake) => h.settings({ backupKeepsAwake })} />
       </Row>}
       <Row title="Power priority" note={!s.gear.works ? 'Power priority works on Windows.' : s.settings.powerPriority ? 'Hydrogen takes little while it is minimized, closed or behind a fullscreen app, and as much as it needs while you are away.' : 'Off. Hydrogen takes the same whether you are there or not.'}>

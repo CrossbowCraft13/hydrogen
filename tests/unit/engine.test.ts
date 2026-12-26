@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ProduceOptions } from '../../src/main/agents/claude';
-import { LimitError } from '../../src/main/agents/errors';
+import { DownError, LimitError } from '../../src/main/agents/errors';
 import { Db } from '../../src/main/db';
 import { Engine, type EngineDeps } from '../../src/main/engine';
 import { KeptLibrary } from '../../src/main/keep';
@@ -314,7 +314,7 @@ describe('other AIs', () => {
     let limited = true;
     const used: string[] = [];
     works = (o) => { used.push(o.via.id); if (o.via.id === 'claude' && limited) throw new LimitError(now + 5 * HOUR); make(o.job.dir); };
-    await start({ fallback: 'custom' });
+    await start({ backups: ['custom'] });
     expect(used).toEqual(['claude', 'custom', 'custom']); // Tried, then made and revised by the backup.
     expect(db.videos()[0].status).toBe('awaiting_approval');
     expect(db.videos()[0].attempts).toBe(0);
@@ -328,7 +328,7 @@ describe('other AIs', () => {
   it('sleeps through a limit instead when the owner wants the power button to come first', async () => {
     connect();
     works = (o) => { if (o.via.id === 'claude') throw new LimitError(now + 5 * HOUR); make(o.job.dir); };
-    await start({ fallback: 'custom', powerControl: true, backupKeepsAwake: false });
+    await start({ backups: ['custom'], powerControl: true, backupKeepsAwake: false });
     expect(engine.status()).toMatchObject({ phase: 'waiting', until: now + 5 * HOUR });
     expect(engine.nextWork()).toBe(now + 5 * HOUR);
     expect(limits).toEqual([[now + 5 * HOUR, null]]);
@@ -338,10 +338,65 @@ describe('other AIs', () => {
     const sessions: (string | null)[] = [];
     let first = true;
     works = (o) => { sessions.push(o.sessionId); if (first) { first = false; throw new LimitError(now + 5 * HOUR); } make(o.job.dir); };
-    await start({ fallback: 'custom' });
+    await start({ backups: ['custom'] });
     expect(sessions).toEqual([null, null, 's2']);
     expect(prompts.claude[1]).toContain('You were interrupted');
     expect(prompts.claude[1]).toContain('You are the animator');
+  });
+});
+
+describe('several backups', () => {
+  const connect = (...ids: string[]) => { for (const id of ids) { db.set(`ai:${id}`, { url: 'http://127.0.0.1:9', auto: 'model-a', sees: { 'model-a': true } }); secrets.set(`aiKey:${id}`, 'k'); } };
+  it('stops a backup in the middle of its work when the Claude plan has room again', async () => {
+    connect('deepai');
+    const used: string[] = [];
+    let begun = () => {};
+    const working = new Promise<void>((r) => { begun = r; });
+    let long = true;
+    works = async (o) => {
+      used.push(o.via.id);
+      if (o.via.id === 'deepai' && long) { long = false; begun(); await new Promise((_, no) => o.signal.addEventListener('abort', () => no(new Error('Stopped')))); }
+      make(o.job.dir);
+    };
+    router.limited('claude', now + 5 * HOUR);
+    planUntil = now + 5 * HOUR;
+    const run = start({ backups: ['deepai'] });
+    await working;
+    expect(engine.away).toBe(true);
+    await engine.backToClaude();
+    expect(used).toEqual(['deepai']); // Not before the limit has ended.
+    now += 5 * HOUR;
+    planUntil = now + 2 * HOUR; // The five hours are over, but the week is used up as well.
+    await engine.backToClaude();
+    expect(used).toEqual(['deepai']);
+    now += 2 * HOUR;
+    await engine.backToClaude();
+    await run;
+    expect(used).toEqual(['deepai', 'claude', 'claude']);
+    expect(prompts.claude[1]).toContain('You were interrupted');
+    expect(db.videos()[0]).toMatchObject({ status: 'awaiting_approval', attempts: 0 });
+    expect(engine.away).toBe(false);
+  });
+  it('goes down the list when one does not answer, and never blames the video', async () => {
+    connect('deepai', 'openai');
+    const used: string[] = [];
+    let broken = ['deepai', 'openai'];
+    works = (o) => { used.push(o.via.id); if (broken.includes(o.via.id)) throw new DownError(o.via.id, o.via.name, null, 'it could not be reached'); make(o.job.dir); };
+    router.limited('claude', now + 5 * HOUR);
+    await start({ backups: ['deepai', 'openai'] });
+    expect(used).toEqual(['deepai', 'openai']);
+    expect(engine.status()).toMatchObject({ phase: 'waiting', until: now + HOUR / 4, text: 'OpenAI is not answering. Trying again' });
+    expect(db.videos()[0].attempts).toBe(0);
+    broken = ['deepai'];
+    await advanceTo(engine.status().until!);
+    expect(used.slice(2)).toEqual(['deepai', 'openai', 'openai']);
+    expect(db.videos()[0]).toMatchObject({ status: 'awaiting_approval', attempts: 0 });
+  });
+  it('keeps the one backup of an older version', () => {
+    db.set('settings', { onboarded: true, fallback: 'deepai' });
+    expect(db.settings()).toMatchObject({ backups: ['deepai'] });
+    expect(db.settings()).not.toHaveProperty('fallback');
+    expect(db.updateSettings({ backups: [] }).backups).toEqual([]);
   });
 });
 
@@ -376,7 +431,7 @@ describe('a used up Claude plan', () => {
     db.set('ai:custom', { url: 'http://127.0.0.1:9', auto: 'model-a', sees: { 'model-a': true } });
     const claude = now + 5 * HOUR;
     works = (o) => { throw new LimitError(o.via.id === 'claude' ? claude : now + HOUR); };
-    await start({ fallback: 'custom' });
+    await start({ backups: ['custom'] });
     expect(engine.status().until).toBe(now + HOUR);
     expect(router.limitedUntil('claude')).toBe(claude);
   });

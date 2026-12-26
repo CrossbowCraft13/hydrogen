@@ -71,7 +71,7 @@ beforeEach(() => {
   channels = [channel('Midnight Zone')];
   chat = new Chat({
     channels: () => channels, open: () => channels[0].id, history: { get: () => history, set: (h) => { history = h; } }, app: () => ['Hydrogen 1.4.1.'], settings: () => app, setApp: async (p) => { app = { ...app, ...p }; },
-    router: { pick: () => (limited ? null : CLAUDE_ROUTE), nextFree: () => limited ?? 0, limited: (_id, until) => { limited = until; }, explain: (_r, e) => e },
+    router: { pick: () => (limited ? null : CLAUDE_ROUTE), nextFree: () => limited ?? 0, limited: (_id, until) => { limited = until; }, unwell: () => {}, explain: (_r, e) => e },
     send: async (text, picture) => { sent.push({ text, picture }); await hold; }, typing: () => shows, checkPlan: async () => { limited ??= used; }, resumed, now: () => now,
   });
 });

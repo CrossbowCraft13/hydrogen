@@ -1,4 +1,4 @@
-import type { ChatPlatform, LibraryItem, Mode, Order, ProviderId, Settings, Snapshot, SystemStats } from './types';
+import type { ChatPlatform, LibraryItem, Mode, Order, ProviderId, Settings, Snapshot, SystemStats, Task } from './types';
 
 export interface IdentityDraft { name: string; description: string; keywords: string[]; avatarSvg: string; bannerSvg: string }
 export type Link = 'google-apis' | 'google-audience' | 'google-client' | 'create-channel' | 'channel-studio' | 'claude-usage';
@@ -72,6 +72,8 @@ export interface Api {
   providerForget(id: ProviderId): Promise<void>;
   /** Tries the chosen or automatic model again. */
   providerCheck(id: ProviderId, model: string | null): Promise<void>;
+  /** The model for one task. null lets Hydrogen choose. */
+  providerTask(id: ProviderId, task: Task, model: string | null): Promise<void>;
   providerKeyPage(id: ProviderId): Promise<void>;
   /** Sets Hermes up when the owner works without a Claude plan. */
   agentsSetUp(): Promise<void>;
@@ -90,6 +92,6 @@ export const API_NAMES = [
   'state', 'settings', 'claudeSignIn', 'claudeCode', 'claudeCancel', 'googleClient', 'youtubeConnect', 'youtubeCancel', 'youtubeDisconnect', 'youtubeCheck',
   'identityDraft', 'identityPicture', 'identityApply', 'finishOnYouTube', 'installStudio', 'finish', 'mode', 'pause', 'approve', 'change', 'discard', 'noticesRead',
   'refresh', 'link', 'openUrl', 'showFiles', 'channelAdd', 'channelSelect', 'channelRemove', 'singleAdd', 'singleOrder', 'singleMedia', 'singleMediaRemove', 'singleStart', 'singleRetry', 'singleRemove', 'download', 'library', 'libraryDelete', 'nudge', 'nudgeRemove', 'referenceAdd', 'referenceRemove', 'commentsCheck', 'commentShow', 'commentRemove', 'system', 'updateCheck', 'updateInstall',
-  'providerConnect', 'providerForget', 'providerCheck', 'providerKeyPage', 'agentsSetUp', 'messagingConnect', 'messagingHelp', 'messagingTest', 'messagingDisconnect',
+  'providerConnect', 'providerForget', 'providerCheck', 'providerTask', 'providerKeyPage', 'agentsSetUp', 'messagingConnect', 'messagingHelp', 'messagingTest', 'messagingDisconnect',
   'powerAllowWake', 'stayAwake', 'keptRemove', 'styleSet',
 ] as const satisfies readonly (keyof Api)[];

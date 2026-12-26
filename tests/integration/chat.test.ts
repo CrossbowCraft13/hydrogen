@@ -48,7 +48,7 @@ beforeAll(async () => {
       id: 'main', name: 'Midnight Zone', db, hermes, ready: true, progress: () => null, kept: () => [],
       engine: { status: () => ({ phase: 'producing', text: 'Claude is animating', until: null }), nextWork: () => null, pause, approve: vi.fn(), requestChanges: vi.fn(), discard: vi.fn(), edit: vi.fn(), drop: vi.fn(), nudge: vi.fn(), setMode: vi.fn(), refresh: async () => {}, startNext: () => null },
     }],
-    open: () => 'main', router: { pick: () => via, limited: () => {}, nextFree: () => 0, explain: (_r, e) => e }, history: { get: () => history, set: (h) => { history = h; } },
+    open: () => 'main', router: { pick: () => via, limited: () => {}, unwell: () => {}, nextFree: () => 0, explain: (_r, e) => e }, history: { get: () => history, set: (h) => { history = h; } },
     app: () => [], settings: () => db.settings(), setApp: async () => {}, send: (t, p) => messenger.send(t, p), typing: () => messenger.typing(), checkPlan: async () => {}, resumed: () => {},
   });
   // The channel's own work goes on in the same memory at the same time.

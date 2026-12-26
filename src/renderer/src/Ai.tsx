@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import type { Effort, ProviderId, ProviderView, Snapshot } from '../../shared/types';
+import type { Effort, ProviderId, ProviderView, Snapshot, Task } from '../../shared/types';
+import { TASKS } from '../../shared/tasks';
 import { h, useAction } from './bridge';
 import { when } from './format';
 import { Button, Choices, Icon, Problem, Row, Select, Switch } from './ui';
@@ -43,7 +44,33 @@ export function Model({ s, p }: { s: Snapshot; p: ProviderView }) {
   </>;
 }
 
-type Slot = 'provider' | 'hermesProvider' | 'fallback';
+/** Which model does which task. Closed until asked for, with what is chosen in one line. */
+export function TaskModels({ p }: { p: ProviderView }) {
+  const a = useAction();
+  const [open, setOpen] = useState(false);
+  const [trying, setTrying] = useState<Task | null>(null);
+  const plan = p.id === 'claude';
+  if (p.models.length < 2 || !p.tasks.length) return null;
+  const nice = (m: string) => (plan ? m[0].toUpperCase() + m.slice(1) : m);
+  const pick = async (task: Task, model: string) => { setTrying(task); await a.run(() => h.providerTask(p.id, task, model || null)); setTrying(null); };
+  const used = [...new Set(p.tasks.map((t) => t.model))];
+  return <>
+    <Row title="Models for single tasks" note={used.length > 1 ? plan ? p.tasks.map((t) => `${TASKS.find((x) => x.task === t.task)!.title}: ${nice(t.model)}.`).join(' ') : `${p.name} works with ${used.length} models: ${used.map(nice).join(', ')}.` : plan ? `${nice(used[0])} directs and builds the scenes. With Sonnet for the scenes, your plan lasts longer.` : `${nice(used[0])} does everything. Some models are better at one thing than at another.`}>
+      <Button onClick={() => setOpen(!open)}>{open ? 'Close' : 'Choose'}</Button>
+    </Row>
+    {open && <div className="tasks">
+      {TASKS.flatMap(({ task, title, note }) => {
+        const t = p.tasks.find((x) => x.task === task);
+        return t ? [<Row key={task} title={title} note={a.busy && trying === task ? 'Trying it out' : note}>
+          <Select label={`${title} with ${p.name}`} value={t.chosen ?? ''} disabled={a.busy} options={[{ value: '', label: t.chosen ? 'Automatic' : `Automatic (${nice(t.model)})` }, ...[...new Set([...(t.chosen ? [t.chosen] : []), ...p.models])].map((m) => ({ value: m, label: nice(m) }))]} onChange={(m) => pick(task, m)} />
+        </Row>] : [];
+      })}
+    </div>}
+    <Problem text={a.error} />
+  </>;
+}
+
+type Slot = 'provider' | 'hermesProvider' | 'backup';
 
 /** The AI part of the settings. Choosing one that is not connected yet asks for its key first, and only then changes anything. */
 export function AiSettings({ s, claude }: { s: Snapshot; claude: ReactNode }) {
@@ -51,42 +78,53 @@ export function AiSettings({ s, claude }: { s: Snapshot; claude: ReactNode }) {
   const [again, setAgain] = useState(false);
   const { settings: set, providers } = s;
   const find = (id: ProviderId | null) => providers.find((p) => p.id === id);
+  const backups = set.backups.flatMap((id) => { const p = find(id); return p && id !== set.provider ? [p] : []; });
+  const order = (ids: ProviderId[]) => void h.settings({ backups: ids });
+  const use = (slot: Slot, id: string) => { if (slot !== 'backup') void h.settings({ [slot]: id }); else if (id) order([...backups.map((b) => b.id), id]); };
   const pick = (slot: Slot, id: string) => {
     setAgain(false);
     const p = find(id);
     if (p && !p.ready && id !== 'claude') { setPending({ slot, id }); return; }
     setPending(null);
-    void h.settings({ [slot]: id || null });
+    use(slot, id);
   };
   const waiting = (slot: Slot) => {
     const p = pending?.slot === slot ? find(pending.id) : null;
-    return p && <Connect p={p} onDone={() => { void h.settings({ [slot]: p.id }); setPending(null); }} />;
+    return p && <Connect p={p} onDone={() => { use(slot, p.id); setPending(null); }} />;
   };
   const off = (p: ProviderView) => p.hasKey && <button type="button" className="link small" aria-label={p.id === 'deepai' ? undefined : `Disconnect ${p.name}`} onClick={() => h.providerForget(p.id)}>{p.id === 'deepai' ? 'Disconnect and delete its sign-in' : 'Disconnect'}</button>;
   const value = (slot: Slot, now: string) => (pending?.slot === slot ? pending.id : now);
   const main = find(set.provider)!;
-  const backup = find(set.fallback);
-  const limited = main.limitedUntil ? `At its limit until ${when(main.limitedUntil)}.${s.using.claude && s.using.claude !== main.id ? ` ${find(s.using.claude)?.name} works until then.` : ''}` : undefined;
+  const rests = (p: ProviderView) => (p.limitedUntil ? p.down ? `Not working right now. Hydrogen tries it again ${when(p.limitedUntil)}.` : `At its limit until ${when(p.limitedUntil)}.` : undefined);
+  const limited = main.limitedUntil ? `${rests(main)}${s.using.claude && s.using.claude !== main.id ? ` ${find(s.using.claude)?.name} works until then.` : ''}` : undefined;
   return (
     <div className="rows">
       <Row title="Claude Code uses" note={limited ?? (main.id === 'claude' ? undefined : 'Claude Code does the work, with this AI behind it.')}>
         <Select label="Claude Code uses" value={value('provider', set.provider)} groups={groupsOf(providers)} onChange={(id) => pick('provider', id)} />
       </Row>
       {waiting('provider')}
-      {[main, find(set.hermesProvider === 'same' ? null : set.hermesProvider), backup].some((p) => p?.id === 'claude') && claude}
+      {[main, find(set.hermesProvider === 'same' ? null : set.hermesProvider), ...backups].some((p) => p?.id === 'claude') && claude}
       {main.id === 'claude'
-        ? <Row title="Model" note="Opus makes better videos. Sonnet uses less of your Claude plan."><Choices label="Animator" value={set.model} options={[{ value: 'opus', label: 'Opus' }, { value: 'sonnet', label: 'Sonnet' }]} onChange={(model) => h.settings({ model })} /></Row>
-        : main.ready && <><Model s={s} p={main} />{again ? <Connect p={main} action="Save" onDone={() => setAgain(false)} /> : <div className="links"><button type="button" className="link small" onClick={() => setAgain(true)}>{main.kind === 'local' ? 'Check it again' : 'Change the key'}</button>{off(main)}</div>}</>}
+        ? <><Row title="Model" note="Opus makes better videos. Sonnet uses less of your Claude plan."><Choices label="Animator" value={set.model} options={[{ value: 'opus', label: 'Opus' }, { value: 'sonnet', label: 'Sonnet' }]} onChange={(model) => h.settings({ model })} /></Row><TaskModels p={main} /></>
+        : main.ready && <><Model s={s} p={main} /><TaskModels p={main} />{again ? <Connect p={main} action="Save" onDone={() => setAgain(false)} /> : <div className="links"><button type="button" className="link small" onClick={() => setAgain(true)}>{main.kind === 'local' ? 'Check it again' : 'Change the key'}</button>{off(main)}</div>}</>}
       <Row title="Effort" note="How long it thinks. More takes longer and uses more."><Select label="Effort" value={set.effort} options={EFFORTS} onChange={(effort) => h.settings({ effort: effort as Effort })} /></Row>
       <Row title="Hermes uses">
         <Select label="Hermes uses" value={value('hermesProvider', set.hermesProvider)} options={[{ value: 'same', label: 'The same' }]} groups={groupsOf(providers)} onChange={(id) => pick('hermesProvider', id)} />
       </Row>
       {waiting('hermesProvider')}
-      <Row title="Backup" note="Takes over while the first one is at its limit, and steps back when the limit ends.">
-        <Select label="Backup" value={value('fallback', set.fallback ?? '')} options={[{ value: '', label: 'None' }]} groups={groupsOf(providers.filter((p) => p.id !== set.provider))} onChange={(id) => pick('fallback', id)} />
+      <Row title="Backups" note={backups.length ? 'They take over from the top while the AI above is at its limit or does not answer. As soon as your Claude plan has room again, the work goes back to it, even in the middle of a video.' : 'Take over while the first AI is at its limit or does not answer, and step back when it can work again. You can add several.'}>
+        <Select label="Add a backup" value={pending?.slot === 'backup' ? pending.id : ''} options={[{ value: '', label: backups.length ? 'Add another' : 'Add a backup' }]} groups={groupsOf(providers.filter((p) => p.id !== set.provider && !backups.includes(p)))} onChange={(id) => pick('backup', id)} />
       </Row>
-      {waiting('fallback')}
-      {backup && backup.id !== 'claude' && backup.id !== set.provider && backup.ready && <><Model s={s} p={backup} /><div className="links">{off(backup)}</div></>}
+      {waiting('backup')}
+      {backups.length > 0 && <ol className="backups" aria-label="Backups">
+        {backups.map((p, n) => <li key={p.id} aria-label={p.name}>
+          <Row title={`${n + 1}. ${p.name}`} note={!p.ready ? 'Not connected.' : rests(p) ?? (s.using.claude === p.id ? 'At work right now.' : undefined)}>
+            {n > 0 && <Button kind="quiet" aria-label={`Move ${p.name} up`} onClick={() => order(backups.map((b, m) => (m === n - 1 ? p : m === n ? backups[n - 1] : b).id))}>Move up</Button>}
+            <Button kind="quiet" aria-label={`Remove ${p.name} from the backups`} onClick={() => order(backups.filter((b) => b !== p).map((b) => b.id))}>Remove</Button>
+          </Row>
+          {p.id !== 'claude' && (p.ready ? <><Model s={s} p={p} /><TaskModels p={p} /><div className="links">{off(p)}</div></> : <Connect p={p} onDone={() => {}} />)}
+        </li>)}
+      </ol>}
       <Row title="Claude team" note="One Claude leads, and specialists each make one part of the video at the same time. Faster, but reaches your limit sooner. When off, a single Claude makes everything.">
         <Switch label="Claude team" on={set.agents !== 1} onChange={(on) => h.settings({ agents: on ? null : 1 })} />
       </Row>

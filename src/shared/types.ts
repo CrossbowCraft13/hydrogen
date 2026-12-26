@@ -7,6 +7,8 @@ export type View = 'simple' | 'advanced';
 
 /** Who answers for Claude Code and Hermes. `claude` is the owner's own Claude plan; the others are listed in main/providers/presets.ts. */
 export type ProviderId = 'claude' | (string & {});
+/** What an AI is asked to do. Each can have its own model of the same AI. Listed with their words in shared/tasks.ts. */
+export type Task = 'lead' | 'build' | 'words' | 'quick' | 'look';
 /** How much of the computer Hydrogen takes. See main/gear.ts. */
 export type Gear = 'low' | 'normal' | 'full';
 export type Effort = 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -57,10 +59,12 @@ export interface Settings {
   /** Which AI does Claude Code's work. */
   provider: ProviderId;
   hermesProvider: ProviderId | 'same';
-  /** Takes over while the first choice is at its limit. */
-  fallback: ProviderId | null;
+  /** Take over while the first choice is at its limit or does not answer. The first of them that can work does. */
+  backups: ProviderId[];
   /** The owner's pick per provider. Missing means Hydrogen chooses. */
   models: Record<string, string>;
+  /** The owner's pick for single tasks, per provider. Missing means Hydrogen chooses. */
+  taskModels: Record<string, Partial<Record<Task, string>>>;
   effort: Effort;
   /** How many specialists work on one video at the same time. null means Hydrogen decides from the computer. */
   agents: number | null;
@@ -89,7 +93,7 @@ export interface Settings {
 
 /** Settings of the app itself. All the others belong to one channel. */
 export const APP_SETTINGS = ['skin', 'theme', 'launchAtLogin', 'hardwareAcceleration', 'view', 'liveBackground', 'glass', 'glassClear', 'showcase', 'autoUpdate',
-  'provider', 'hermesProvider', 'fallback', 'models', 'effort', 'agents', 'powerControl', 'sleepAnyway', 'powerPriority', 'backupKeepsAwake',
+  'provider', 'hermesProvider', 'backups', 'models', 'taskModels', 'effort', 'agents', 'powerControl', 'sleepAnyway', 'powerPriority', 'backupKeepsAwake',
   'tellNeedsYou', 'tellPlanned', 'tellUploaded', 'tellPosted', 'tellResults', 'tellSleep', 'tellWake', 'tellProblems', 'tellLimit', 'tellUpdates', 'tellDaily'] as const satisfies readonly (keyof Settings)[];
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -126,8 +130,9 @@ export const DEFAULT_SETTINGS: Settings = {
   autoUpdate: true,
   provider: 'claude',
   hermesProvider: 'same',
-  fallback: null,
+  backups: [],
   models: {},
+  taskModels: {},
   effort: 'auto',
   agents: null,
   powerControl: false,
@@ -458,7 +463,11 @@ export interface ProviderView {
   model: string | null; models: string[];
   /** From Hydrogen's own check: can the model see pictures? null before the check. */
   sees: boolean | null;
+  /** The model for each task that can have its own. `chosen` is the owner's pick, null means automatic. */
+  tasks: { task: Task; model: string; chosen: string | null }[];
   limitedUntil: number | null;
+  /** It rests until then for another reason than a usage limit, because it does not answer for example. */
+  down: boolean;
 }
 
 export type ChatPlatform = 'telegram' | 'discord' | 'slack';

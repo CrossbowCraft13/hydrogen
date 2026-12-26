@@ -97,14 +97,15 @@ function OtherAiStep({ s, next }: StepProps) {
 function Backup({ s }: { s: Snapshot }) {
   const [open, setOpen] = useState(false);
   const [id, setId] = useState('openrouter-free');
-  const now = s.providers.find((p) => p.id === s.settings.fallback);
+  const now = s.providers.find((p) => p.id === s.settings.backups[0]);
+  const add = (backup: string) => void h.settings({ backups: [...new Set([...s.settings.backups, backup])] });
   if (now?.ready) return <p className="ok"><Icon name="check" /> {now.name} takes over when your Claude limit is reached.</p>;
   if (!open) return <button type="button" className="link" onClick={() => setOpen(true)}>Add a free backup for when your limit is reached</button>;
   const list = s.providers.filter((p) => FREE.includes(p.kind));
   const p = list.find((x) => x.id === id)!;
   return <div className="stack wide">
     <Choices label="Backup" value={id} options={list.map((x) => ({ value: x.id as string, label: short(x.name) }))} onChange={setId} />
-    {p.ready ? <Button onClick={() => h.settings({ fallback: p.id })}>Use {p.name}</Button> : <Connect key={id} p={p} onDone={() => void h.settings({ fallback: id })} />}
+    {p.ready ? <Button onClick={() => add(p.id)}>Use {p.name}</Button> : <Connect key={id} p={p} onDone={() => add(id)} />}
   </div>;
 }
 
