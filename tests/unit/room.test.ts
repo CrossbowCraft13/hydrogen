@@ -12,7 +12,7 @@ let free: number;
 let waits: number;
 const room = (maxMs = 60_000) => makeRoom(maxMs, () => { waits++; }, { dir, free: () => free, total: 32 * GB, pollMs: 5 });
 /** Blenders that have been open for a while show in the free memory already. */
-const grown = () => { for (const f of readdirSync(dir)) utimesSync(join(dir, f), 1, 1); };
+const grown = () => { for (const f of readdirSync(dir)) writeFileSync(join(dir, f), '1'); };
 const soon = () => new Promise((r) => setTimeout(r, 60));
 
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'hydrogen-room-')); free = 20 * GB; waits = 0; });
@@ -58,6 +58,16 @@ describe('room for one more Blender', () => {
 
   it('forgets a Blender whose process is gone', async () => {
     writeFileSync(join(dir, `${spawnSync(process.execPath, ['-e', '']).pid}-0`), '');
+    free = 1 * GB;
+    await room();
+    expect(waits).toBe(0);
+    expect(readdirSync(dir)).toHaveLength(1);
+  });
+
+  it('forgets one that was cut off, although another program has its number now', async () => {
+    const file = join(dir, `${process.pid}-old`);
+    writeFileSync(file, '1');
+    utimesSync(file, 1, 1);
     free = 1 * GB;
     await room();
     expect(waits).toBe(0);

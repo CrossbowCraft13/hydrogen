@@ -8,9 +8,9 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { paceOf, readGear } from '../gear';
-import { govern, killAll, run, stepBack } from '../proc';
+import { govern, killAll, run, stepBack, type Stall, type Watch } from '../proc';
 import { AMOUNTS, fetchFootage, findFootage, reach, type FootageJob } from './footage';
-import { FrameCounter, Notes } from './notes';
+import { beat, frameIn, FrameCounter, GAVE_UP, Notes, type Doing } from './notes';
 import { withEncoder } from './hardware';
 import { checkVideo, probe, type MediaTools } from './media';
 import { folderOf } from './pieces';
@@ -50,11 +50,23 @@ interface Tool {
   name: string;
   description: string;
   inputSchema: { type: 'object'; properties: Record<string, unknown>; required?: string[] };
-  run: (args: Args, progress: (text: string) => void) => Promise<Content[]>;
+  run: (args: Args, progress: (text: string, doing?: Doing) => void) => Promise<Content[]>;
 }
 
 /** The longest a render waits for its turn. After that it starts anyway, so nothing can block for good. */
 const TURN_MINUTES = 45;
+/** When a tool gives a program up, in milliseconds. In the low gear it takes three times as long. */
+export const PATIENCE = {
+  /** ffmpeg without progress and without using the processor. */
+  idle: 10 * 60_000,
+  /** A script in Blender without a word, such as a loop over every pixel of a picture. */
+  script: 10 * 60_000,
+  /** The same while a frame renders, or a file is encoded. */
+  render: 30 * 60_000,
+  /** So much rendering is enough to tell how long the whole scene would take. */
+  forecast: 10 * 60_000,
+  everyMs: 60_000,
+};
 /** Tools a specialist does not need. Fewer of them make it quicker and cheaper. */
 const FOOTAGE = ['find_footage', 'fetch_footage'];
 const WITHOUT: Record<Role, string[]> = {
@@ -87,7 +99,8 @@ export function checkFfmpegArgs(dir: string, args: string[]) {
 /** Blender's own builds ignore PYTHONPATH, so the project folder is put on the module path from inside. */
 export const blenderArgs = (dir: string, script: string, blend?: string) => [
   '--background', '--factory-startup', ...(blend ? [blend] : []), '--python-exit-code', '1',
-  '--python-expr', `import sys; sys.path.insert(0, ${JSON.stringify(dir)})`, '--python', script,
+  // What a script prints is seen at once, and not only when it ends.
+  '--python-expr', `import sys; sys.path.insert(0, ${JSON.stringify(dir)}); sys.stdout.reconfigure(line_buffering=True)`, '--python', script,
 ];
 
 /** A frame in numbers, for a model that cannot see pictures: how bright each part is, and how much is going on there. */
@@ -112,8 +125,13 @@ export async function describeFrame(media: MediaTools, file: string): Promise<st
   return `average color and detail (0 is flat, over 40 is busy): ${cells.join('; ')}`;
 }
 
-export function makeTools(job: Job): Tool[] {
+const minutes = (ms: number) => { const n = Math.max(1, Math.round(ms / 60_000)); return n >= 120 ? `${(n / 60).toFixed(1)} hours` : `${n} minute${n === 1 ? '' : 's'}`; };
+
+export function makeTools(job: Job, patience: Partial<typeof PATIENCE> = {}): Tool[] {
   const { dir, media } = job;
+  const wait = { ...PATIENCE, ...patience };
+  /** How often each script was given up. */
+  const given = new Map<string, number>();
   const notes = new Notes(dir, job.part);
   const files = () => new Map(
     (readdirSync(dir, { recursive: true }) as string[]).flatMap((f) => {
@@ -146,29 +164,59 @@ export function makeTools(job: Job): Tool[] {
       run: async (a, progress) => {
         const script = inside(dir, a.script);
         if (!existsSync(script)) throw new Error(`${a.script} does not exist.`);
-        const leave = await makeRoom(TURN_MINUTES * 60_000, () => progress('Waiting for free memory'), { alone: () => readGear(job.gear) === 'low' });
+        const leave = await makeRoom(TURN_MINUTES * 60_000, () => progress('Waiting for free memory', 'waiting'), { alone: () => readGear(job.gear) === 'low' });
         const threads = readGear(job.gear) === 'full' ? job.cores ?? job.threads : job.threads;
         const before = files();
         let last = 0;
         const frames = new FrameCounter(notes, String(a.script));
+        progress('Working', 'working');
+        const limit = (Math.min(Number(a.timeout_minutes ?? 60), 360) + (job.renders ? TURN_MINUTES : 0)) * 60_000;
+        let doing: Doing = 'working';
+        let whole = 0; // Frames of the scene that renders right now.
+        let done = new Set<string>();
+        let [ran, rendered] = [0, 0];
+        let tooSlow = '';
+        const watch: Watch = {
+          everyMs: wait.everyMs,
+          look: (s) => {
+            ran += s.paced;
+            if (doing === 'rendering') rendered += s.paced;
+            // Cut off at the time limit, a scene would be lost after hours. That it cannot be done by then is known much earlier.
+            const left = (rendered / Math.max(1, done.size)) * (whole - done.size);
+            if (whole && done.size >= 3 && rendered >= wait.forecast && left > (limit - ran) * 1.3) {
+              tooSlow = `after ${minutes(ran)} it has ${done.size} of ${whole} frames, and at this pace the rest takes another ${minutes(left)}, more than the time limit allows`;
+              return 'stuck';
+            }
+            // A graphics card can work on one frame for long without the processor, so only the time counts.
+            return s.quiet >= (doing === 'rendering' ? wait.render : wait.script) ? 'stuck' : null;
+          },
+        };
         const r = await run(blender, [
           ...(threads ? ['--threads', String(threads)] : []), ...blenderArgs(dir, script, a.blend ? inside(dir, a.blend) : undefined), '--', ...((a.args as string[] | undefined) ?? []).map(String),
         ], {
           cwd: dir,
           env: { ...process.env, HYDROGEN_FORMAT: job.format, HYDROGEN_GPU: job.gpu ? '1' : '0', HYDROGEN_RENDERS: String(job.renders ?? 0), HYDROGEN_TURN_MINUTES: String(TURN_MINUTES), HYDROGEN_GEAR: job.gear ?? '' },
-          timeoutMs: (Math.min(Number(a.timeout_minutes ?? 60), 360) + (job.renders ? TURN_MINUTES : 0)) * 60_000,
+          timeoutMs: limit,
+          watch,
           onLine: (line) => {
             frames.read(line);
-            if (line.startsWith('hydrogen_kit: waiting')) progress('Waiting for its turn to render');
-            const m = /^Fra:\s*(\d+)/.exec(line) ?? /frame[ :]+(\d+)/i.exec(line);
-            if (m && Date.now() - last > 5000) { last = Date.now(); progress(`Rendering frame ${m[1]}`); }
+            const kit = /^hydrogen_kit: (waiting|rendering|rendered)(?: (\d+) frames)?/.exec(line);
+            if (kit) {
+              doing = kit[1] === 'rendered' ? 'working' : kit[1] as Doing;
+              if (kit[1] !== 'rendering') whole = 0; else if (kit[2]) { whole = Number(kit[2]); done = new Set(); rendered = 0; }
+              progress(doing === 'waiting' ? 'Waiting for its turn to render' : doing === 'rendering' ? 'Rendering' : 'Working', doing);
+            }
+            const m = frameIn(line);
+            if (m) done.add(m);
+            if (m && Date.now() - last > 5000) { last = Date.now(); progress(`Rendering frame ${m}`); }
           },
         }).finally(leave);
         frames.end();
         const changed = [...files()].filter(([f, t]) => before.get(f) !== t && mine(f)).map(([f]) => f);
         const shown = changed.length > 30 ? [...changed.slice(0, 30), `and ${changed.length - 30} more`] : changed;
         // Per-frame lines would bury the traceback.
-        const log = (r.stdout + r.stderr).split(/\r?\n/).filter((l) => !/^(Fra:|\s*Time:|Saved:|$)/.test(l)).join('\n');
+        const log = (r.stdout + r.stderr).split(/\r?\n/).filter((l) => !/^(Fra:|\s*Time:|Saved:|hydrogen_kit: (waiting|resting|render)|$)/.test(l) && !frameIn(l)).join('\n');
+        if (r.stalled) throw new Error(`${blenderStall(String(a.script), r.stalled, tooSlow, given)}\n\nThe end of its log:\n${tail(log, 2500) || 'It printed nothing.'}`);
         const head = r.timedOut ? 'Stopped: it ran out of time.' : r.code === 0 ? 'Finished.' : `Failed with exit code ${r.code}.`;
         if (r.code !== 0) throw new Error(`${head}\n${tail(log)}`);
         return text(`${head}\nFiles written: ${shown.join(', ') || 'none'}\n\n${tail(log, 2500)}`);
@@ -243,12 +291,27 @@ export function makeTools(job: Job): Tool[] {
     name: 'ffmpeg',
     description: 'Run ffmpeg with a list of arguments (without the word ffmpeg). Use it to join clips, mix sound and encode. Paths are relative to the project folder. Encode video with "-c:v auto": it uses the graphics card when it can, at high quality.',
     inputSchema: { type: 'object', properties: { args: { type: 'array', items: { type: 'string' } } }, required: ['args'] },
-    run: async (a) => {
+    run: async (a, progress) => {
       const args = (a.args as unknown[]).map(String);
       checkFfmpegArgs(dir, args);
       let log = '';
+      progress('Encoding', 'rendering');
+      const out = args.at(-1) ?? '';
       for (const variant of withEncoder(args, job.encoders)) {
-        const r = await run(media.ffmpeg, ['-y', '-hide_banner', '-nostats', '-nostdin', '-progress', 'pipe:1', ...variant], { cwd: dir, timeoutMs: 90 * 60_000, onLine: (line) => notes.encoding(args.at(-1) ?? '', line) });
+        let written = '';
+        const seconds = () => Number(written) / 1e6;
+        const endless = () => seconds() > Math.max(3600, job.targetSeconds * 20);
+        const r = await run(media.ffmpeg, ['-y', '-hide_banner', '-nostats', '-nostdin', '-progress', 'pipe:1', ...variant], {
+          cwd: dir, timeoutMs: 90 * 60_000, onLine: (line) => notes.encoding(out, line),
+          watch: {
+            everyMs: wait.everyMs,
+            // It reports twice a second, also while it stands still.
+            news: (line) => { const t = /^out_time_us=(\d+)/.exec(line)?.[1]; if (!t || t === written) return false; written = t; return true; },
+            look: (s) => (endless() || s.idle >= wait.idle || s.quiet >= wait.render ? 'stuck' : null),
+          },
+        });
+        if (r.stalled && endless()) throw new Error(`${GAVE_UP} ffmpeg: it had written ${minutes(seconds() * 1000)} of ${out} and would never have ended. An input has no end, such as -loop 1, a color or sound source without a duration, or apad. Give it a length with -t or duration, or add -shortest.`);
+        if (r.stalled) log = `${GAVE_UP} ffmpeg: it made no progress on ${out} for ${minutes(r.stalled.minutes * 60_000)}. Do it in smaller steps.`;
         if (r.code === 0) return text(`Finished.\n${tail(r.stderr, 1200)}`);
         log ||= r.stderr; // The best encoder's own message is the useful one.
       }
@@ -294,8 +357,22 @@ export function makeTools(job: Job): Tool[] {
   return job.role ? tools.filter((t) => !WITHOUT[job.role!].includes(t.name)) : tools;
 }
 
+/** What Claude hears about a script that was given up: what happened, and how to find out why before it runs again. */
+function blenderStall(script: string, s: Stall, tooSlow: string, given: Map<string, number>): string {
+  const times = (given.get(script) ?? 0) + 1;
+  given.set(script, times);
+  const what = `${GAVE_UP} ${script}: ${tooSlow || (s.busy ? `it worked for ${minutes(s.minutes * 60_000)} without printing anything or finishing a frame` : `it stood still for ${minutes(s.minutes * 60_000)}, without using the processor`)}.`;
+  const advice = tooSlow
+    ? 'Do not start it again as it is. Find out what makes a frame this slow with one still at full size, and change that: fewer samples, Eevee instead of Cycles, fewer bounces, volumes, subdivisions or lights, simpler models. Or render the scene in parts.'
+    : `Do not start it again as it is. Find out what took so long first: read the script and time its parts on something small. Usual reasons are a Python loop over single pixels or vertices (read them all at once with hk.pixels or foreach_get, and use numpy), a heavy modifier or simulation, and a loop that never ends. If it really needs longer, let it print how far it is every minute.`;
+  return `${what} ${advice}${times > 1 ? ` This was time ${times}, so do it in another way.` : ''}`;
+}
+
 export function serve(job: Job, input: NodeJS.ReadableStream, output: NodeJS.WritableStream) {
   const tools = makeTools(job);
+  /** What each call that is still open is doing. */
+  const open = new Map<number | string, Doing>();
+  const alive = () => { const all = [...open.values()]; if (all.length) beat(job.dir, job.part, all.includes('working') ? 'working' : all.includes('rendering') ? 'rendering' : 'waiting'); };
   const send = (m: object) => output.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`);
 
   const handle = async (m: { id?: number | string; method: string; params?: Record<string, any> }) => {
@@ -311,14 +388,17 @@ export function serve(job: Job, input: NodeJS.ReadableStream, output: NodeJS.Wri
         if (!tool) return send({ id: m.id, error: { code: -32602, message: `Unknown tool ${m.params?.name}` } });
         const token = m.params?._meta?.progressToken;
         let step = 0;
-        const progress = (message: string) => { if (token !== undefined) send({ method: 'notifications/progress', params: { progressToken: token, progress: ++step, message } }); };
+        const id = m.id;
+        const progress = (message: string, doing?: Doing) => { if (doing && open.get(id) !== doing) { open.set(id, doing); alive(); } if (token !== undefined) send({ method: 'notifications/progress', params: { progressToken: token, progress: ++step, message } }); };
         // A long render sends nothing for a while. A steady pulse keeps the client from giving up on it.
-        const pulse = setInterval(() => progress('Working'), 20_000);
+        const pulse = setInterval(() => { progress('Working'); alive(); }, 20_000);
+        open.set(id, 'working');
+        alive();
         try {
           send({ id: m.id, result: { content: await tool.run(m.params?.arguments ?? {}, progress) } });
         } catch (e) {
           send({ id: m.id, result: { content: text((e as Error).message), isError: true } });
-        } finally { clearInterval(pulse); }
+        } finally { clearInterval(pulse); open.delete(id); }
         return;
       }
       default: return send({ id: m.id, error: { code: -32601, message: 'Not supported' } });

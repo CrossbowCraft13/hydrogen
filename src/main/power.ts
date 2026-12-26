@@ -1,4 +1,4 @@
-import { run } from './proc';
+import { powershellEnv, run } from './proc';
 import type { PowerStatus } from '../shared/types';
 
 /** What Windows can do on this computer. */
@@ -224,6 +224,3 @@ if ($LASTEXITCODE -ne 0) { throw 'powercfg failed' }
 powercfg /setactive scheme_current`); },
   };
 }
-
-/** PowerShell 5 stumbles over the module folders of a newer PowerShell. */
-const powershellEnv = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() !== 'psmodulepath'));

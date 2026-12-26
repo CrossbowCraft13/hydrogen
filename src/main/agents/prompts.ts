@@ -4,6 +4,7 @@ import { nudgeLength, PICTURE_PROGRAMS } from '../../shared/types';
 import type { TrendItem } from '../youtube';
 import { fileOf, folderOf, spoken, timeline } from '../studio/pieces';
 import { appList, appsOf, nameOf, sceneApps } from './apps';
+import type { StalledError } from './errors';
 import { factList, type Fact } from './evidence';
 
 // What the agents must return. Limits here are kept loose; YouTube's own are applied before upload.
@@ -446,7 +447,7 @@ function toolList(i: ProduceInput, role?: Role): string {
   const { video: v, craft, sees, blender } = i;
   const last = [!role && 'check_final is the final test.', role && 'probe tells you the length and size of a file.'].filter(Boolean).join(' ');
   return `# Your tools
-${blender ? `- blender runs a Python script in Blender. hydrogen_kit.py in this folder has helpers for setup, motion, text, cameras, light, music and sound effects. Read it first. It is a starting point: write your own bpy for anything special.${role === 'sound' ? '' : ' Render whole scenes with hk.render: it waits for its turn when the computer is busy. Stills never wait.'}
+${blender ? `- blender runs a Python script in Blender. hydrogen_kit.py in this folder has helpers for setup, motion, text, cameras, light, music and sound effects. Read it first. It is a starting point: write your own bpy for anything special. A script that prints nothing for 10 minutes is ended, so read pictures and meshes as a whole (hk.pixels, foreach_get, numpy) and never value by value in a loop.${role === 'sound' ? '' : ' Render whole scenes with hk.render: it waits for its turn when the computer is busy. Stills never wait.'}
 ` : ''}- ${role || v.order?.narration === false ? '' : 'narrate records speech. '}ffmpeg joins, mixes and encodes ("-c:v auto" picks the fastest good encoder). ${role === 'sound' ? '' : `look ${sees ? 'shows you frames' : 'describes frames in numbers, because you cannot see pictures. Place things by calculation, keep compositions simple, and check colors and detail with it'}. `}${last}
 ${role && role !== 'scene' ? '' : footageList(i)}${appList(craft, v.dir, blender)}`;
 }
@@ -720,6 +721,18 @@ export function inspectionPrompt(problems: string[]): string {
 
 export function fixPrompt(problems: string[]): string {
   return `The finished files did not pass the check:\n${problems.map((p) => `- ${p}`).join('\n')}\nFix them, look at the result, and run check_final until it passes.`;
+}
+
+/** After Claude was stopped because it got nowhere. The point is to find out why before going on, not to do the same again. */
+export function rethinkPrompt(e: StalledError, fresh: boolean): string {
+  const files = 'Look at what is already in the folder first. Everything that is good stays.';
+  if (e.kind === 'ai') return `You were cut off, because your answer did not arrive. ${files} Then continue from there.`;
+  return `${fresh ? 'Someone else began this and was stopped' : 'You were stopped'}: ${e.kind === 'program' ? `${e.what} did not get anywhere for ${e.minutes} minutes, so it was ended.` : `after ${e.minutes} minutes this is still not done. That is several times what it usually takes.`}
+Before you go on, think about it anew:
+1. ${files}
+2. Find out what took the time. ${e.kind === 'program' ? `What exactly was ${e.what} asked to do, and which part of it was too much?` : 'Was it a slow script or render, the same detail changed again and again, or a tool that keeps failing?'}
+3. Choose a simpler way that surely gets done, and leave out what is not needed. Do not repeat what was slow or failed${e.kind === 'program' ? `, and do that step without ${e.what} if there is another way` : ''}.
+Then finish the task. A good result soon is better than a perfect one that never comes.`;
 }
 
 export const continuePrompt = 'You were interrupted. Look at what is already in the folder, continue from there, and finish the video. Run check_final until it passes.';

@@ -46,6 +46,9 @@ function sizeOf(key: string, v: Video, p?: Pick<Piece, 'seconds'>): number {
   return ['voice', 'sound', 'join', 'revise'].includes(key) ? minutes ** .5 : 1;
 }
 
+/** A first guess at how long one piece takes, or the whole video with one Claude. For telling when something takes much too long. */
+export const guessFor = (v: Video, p?: Piece) => { const key = p ? keyOf(p) : 'solo'; return GUESS[key] * sizeOf(key, v, p); };
+
 /** What is left of something that usually takes `usual` and has already run for `ran`. The longer it is overdue, the longer it is likely to go on. */
 export const rest = (usual: number, ran: number) => Math.max(usual - ran, ran * .2, usual * .08);
 

@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { freemem, tmpdir, totalmem } from 'node:os';
 import { join } from 'node:path';
 
@@ -6,6 +6,9 @@ const GB = 1024 ** 3;
 /** What a Blender needs that has only just started and does not show in the free memory yet. */
 const COMING = 2 * GB;
 const YOUNG_MS = 20_000;
+/** Each open Blender's file is touched this often. Windows gives the number of an ended process to another one, so that it is alive says little. */
+const TOUCH_MS = 30_000;
+const GONE_MS = 5 * TOUCH_MS;
 
 export interface Room { dir: string; free: () => number; total: number; pollMs: number; /** One at a time, however much memory there is. */ alone: () => boolean }
 const HERE: Room = { dir: join(tmpdir(), 'hydrogen-blenders'), free: freemem, total: totalmem(), pollMs: 1000, alone: () => false };
@@ -19,9 +22,10 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catc
 function others(dir: string): number[] {
   return readdirSync(dir).flatMap((name) => {
     const file = join(dir, name);
-    if (!alive(Number(name.split('-')[0]))) { rmSync(file, { force: true }); return []; }
     const s = statSync(file, { throwIfNoEntry: false });
-    return s ? [Date.now() - s.mtimeMs] : [];
+    if (!s) return [];
+    if (!alive(Number(name.split('-')[0])) || Date.now() - s.mtimeMs > GONE_MS) { rmSync(file, { force: true }); return []; }
+    try { return [Date.now() - Number(readFileSync(file, 'utf8'))]; } catch { return []; }
   });
 }
 
@@ -41,6 +45,9 @@ export async function makeRoom(maxMs: number, waiting: () => void, room: Partial
     await new Promise((r) => setTimeout(r, pollMs));
   }
   const mine = join(dir, `${process.pid}-${next++}`);
-  writeFileSync(mine, '');
-  return () => rmSync(mine, { force: true });
+  const since = String(Date.now());
+  writeFileSync(mine, since);
+  const touch = setInterval(() => { try { utimesSync(mine, new Date(), new Date()); } catch { try { writeFileSync(mine, since); } catch { /* The next one. */ } } }, TOUCH_MS);
+  touch.unref();
+  return () => { clearInterval(touch); rmSync(mine, { force: true }); };
 }

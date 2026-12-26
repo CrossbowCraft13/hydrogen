@@ -77,9 +77,9 @@ describe('asking Wikimedia Commons', () => {
 
   it('asks again when it was too busy, and does not take that for an empty answer', async () => {
     const busy = { error: { code: 'ratelimited', info: 'Too many requests.' } };
-    answers(busy, { query: { pages: [] } });
+    answers(busy, busy, busy, { query: { pages: [] } });
     expect(await json('https://commons.wikimedia.org/')).toEqual({ query: { pages: [] } });
-    answers(busy, busy);
+    answers(busy, busy, busy, busy);
     await expect(json('https://commons.wikimedia.org/')).rejects.toThrow('Too many requests.');
     answers({ batchcomplete: true }); // Nothing found.
     expect(await json('https://commons.wikimedia.org/')).toEqual({ batchcomplete: true });

@@ -113,6 +113,8 @@ export class Router {
 
   private limits(): Record<string, number> { return this.d.get<Record<string, number>>('aiLimits') ?? {}; }
   limitedUntil(id: ProviderId): number | null { const t = this.limits()[id] ?? 0; return t > this.now() ? t : null; }
+  /** The same, but only for a usage limit. An AI that does not answer has room, and is still no use. */
+  spentUntil(id: ProviderId): number | null { const t = this.d.get<Record<string, number>>('aiSpent')?.[id] ?? 0; return t > this.now() ? t : null; }
   /** Remembers that an AI is at its limit, or cannot be used for another reason until then. Every channel shares it. */
   limited(id: ProviderId, until: number, why: 'limit' | 'access' = 'limit') {
     this.d.set('aiLimits', { ...this.limits(), [id]: until });

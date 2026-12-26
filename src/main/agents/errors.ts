@@ -28,6 +28,17 @@ export class BackError extends Error {
   constructor() { super('Claude can work again.'); }
 }
 
+/** Claude's work was stopped, because it got nowhere or took much too long. It goes on after thinking again. */
+export class StalledError extends Error {
+  constructor(
+    /** The AI gave no answer, a program stood still, or everything moves but never gets done. */
+    readonly kind: 'ai' | 'program' | 'long',
+    readonly minutes: number, /** Which program it was. */ readonly what = '',
+  ) {
+    super(kind === 'ai' ? `No answer for ${minutes} minutes` : kind === 'program' ? `${what} got nowhere for ${minutes} minutes` : `Not done after ${minutes} minutes of work`);
+  }
+}
+
 /** It has to do with who answers, not with the work itself. The same step goes on with whoever can. */
 export const aboutAi = (e: unknown): boolean =>
   [LimitError, SignedOutError, KeyError, DownError, BackError].some((x) => e instanceof x);

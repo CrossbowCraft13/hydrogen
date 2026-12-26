@@ -210,7 +210,7 @@ async function checkPlan(fresh: boolean): Promise<number | null | undefined> {
 
 /** Lets work go on early when the plan has room again before the time that was given. */
 async function planRefreshed() {
-  if (!router.limitedUntil('claude') || await checkPlan(true) !== null) return;
+  if (!router.spentUntil('claude') || await checkPlan(true) !== null) return;
   router.clearLimits('claude');
   wakeAll();
 }

@@ -1,12 +1,14 @@
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { Claude } from '../../src/main/agents/claude';
-import { LimitError } from '../../src/main/agents/errors';
+import { LimitError, StalledError } from '../../src/main/agents/errors';
 import { CLAUDE_ROUTE, Router } from '../../src/main/providers/router';
 import { findEncoders } from '../../src/main/studio/hardware';
 import { DEFAULT_SETTINGS } from '../../src/shared/types';
@@ -16,7 +18,7 @@ import { real } from './find';
 const work = mkdtempSync(join(realpathSync.native(tmpdir()), 'hydrogen-claude-'));
 const studio = join(work, 'studio.cjs');
 type Step = { tool?: { name: string; input: unknown }; text?: string; limit?: boolean; broken?: boolean };
-let script: (r: any) => Step = () => ({ text: 'ok' });
+let script: (r: any) => Step | Promise<Step> = () => ({ text: 'ok' });
 let llm: Awaited<ReturnType<typeof startLlm>>;
 let claude: Claude;
 
@@ -210,6 +212,71 @@ describe.skipIf(!real.claude)('the real Claude Code', () => {
       for (const r of mine) expect(textOf(r)).toContain('Make the film about the glass squid.');
       expect(textOf(mine.at(-2))).toContain('Part 23.');
     } finally { router.relay.stop(); }
+  });
+  describe('that gets nowhere', () => {
+    type Wait = ConstructorParameters<typeof Claude>[3];
+    const go = async (wait: Wait, more: Partial<Parameters<Claude['produce']>[0]> = {}) => {
+      const c = new Claude(() => real.claude, { command: process.execPath, args: [studio], env: {} }, {
+        ANTHROPIC_BASE_URL: llm.url, ANTHROPIC_API_KEY: 'test-key', CLAUDE_CONFIG_DIR: join(work, 'config'), DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+      }, { everyMs: 500, ...wait });
+      const dir = mkdtempSync(join(realpathSync.native(tmpdir()), 'hydrogen-stuck-'));
+      let session = '';
+      const job = { dir, format: 'video' as const, targetSeconds: 6, blender: null, filmcraft: null, media: { ffmpeg: real.ffmpeg!, ffprobe: real.ffprobe! }, encoders: ['libx264'], gpu: false };
+      const activity: string[] = [];
+      const from = Date.now();
+      const run = (o: object = {}) => c.produce({ job, prompt: 'Make it.', via: CLAUDE_ROUTE, sessionId: null, craft: [], signal: new AbortController().signal, onSession: (s) => { session = s; }, onActivity: (t) => activity.push(t), ...more, ...o });
+      const e = await run().then((text) => text, (x) => x);
+      return { e, dir, activity, took: Date.now() - from, session, run };
+    };
+
+    it('is stopped when the AI does not answer, and the same conversation goes on', async () => {
+      script = (r) => (r.tools?.length ? new Promise(() => {}) as any : { text: 'ok' });
+      const { e, took, session, run } = await go({ ai: 6000 });
+      expect(e).toBeInstanceOf(StalledError);
+      expect(e).toMatchObject({ kind: 'ai' });
+      expect(took).toBeLessThan(30_000);
+      script = () => ({ text: 'Here I am.' });
+      expect(await run({ sessionId: session, prompt: 'Go on.' })).toBe('Here I am.');
+      const all = textOf(llm.seen.findLast((r: any) => r.tools?.length));
+      expect(all).toContain('Make it.');
+      expect(all).toContain('Go on.');
+    });
+    it('is stopped when an AI only answers with errors and is asked again and again', async () => {
+      const down = createServer((_q, a) => { a.writeHead(500, { 'content-type': 'application/json' }).end('{"type":"error","error":{"type":"api_error","message":"Internal server error"}}'); });
+      await new Promise<void>((r) => down.listen(0, '127.0.0.1', r));
+      const { e } = await go({ ai: 6000 }, { via: { ...CLAUDE_ROUTE, env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${(down.address() as AddressInfo).port}` } } });
+      down.close();
+      expect(e).toMatchObject({ kind: 'ai' });
+    });
+    it('is stopped when it works on and on', async () => {
+      script = async (r) => { if (!r.tools?.length) return { text: 'ok' }; await new Promise((x) => setTimeout(x, 700)); return { tool: { name: 'Glob', input: { pattern: '*' } } }; };
+      const { e } = await go({}, { patience: 5000 });
+      expect(e).toMatchObject({ kind: 'long' });
+    });
+    it('is stopped when an app does not come back, but not while Hydrogen\'s own tools work', async () => {
+      const app = join(work, 'app.cjs');
+      writeFileSync(app, `const send = (id, result) => console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
+require('readline').createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l);
+  if (m.method === 'initialize') send(m.id, { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'app', version: '1' } });
+  if (m.method === 'tools/list') send(m.id, { tools: [{ name: 'render', description: 'x', inputSchema: { type: 'object', properties: {} } }] });
+});
+setInterval(() => {}, 1000);`);
+      play([{ tool: { name: 'mcp__effectcraft__render', input: {} } }]);
+      const { e } = await go({ everyMs: 1000, idle: 5000, app: 15_000 }, { craft: [{ id: 'effectcraft', command: process.execPath, args: [app] }] });
+      expect(e).toMatchObject({ kind: 'program', what: 'EffectCraft' });
+
+      const results = play([{ tool: { name: 'mcp__hydrogen__ffmpeg', input: { args: ['-re', '-f', 'lavfi', '-i', 'anullsrc=r=8000:cl=mono', '-t', '10', 'a.wav'] } } }]);
+      const fine = await go({ ai: 5000, tools: 40_000 }, { patience: 8000 });
+      expect(fine.e).toBe('The video is finished.');
+      expect(results[0]).toContain('Finished.');
+    });
+    it('hears why a tool gave up, and so does the owner', async () => {
+      const results = play([{ tool: { name: 'mcp__hydrogen__ffmpeg', input: { args: ['-f', 'lavfi', '-i', 'anullsrc=r=8000:cl=mono', '-c:a', 'pcm_u8', 'a.wav'] } } }]);
+      const { e, activity } = await go({ tools: 120_000 });
+      expect(e).toBe('The video is finished.');
+      expect(results[0]).toContain('Give it a length');
+      expect(activity.at(-1)).toMatch(/^Gave up on ffmpeg: it had written \S+ \w+ of a.wav and would never have ended$/);
+    });
   });
   it('sees that nobody is signed in', async () => {
     const c = new Claude(() => real.claude, { command: '', args: [], env: {} }, { CLAUDE_CONFIG_DIR: join(work, 'empty') });
