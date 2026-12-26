@@ -104,11 +104,12 @@ export async function processorTime(pid: number): Promise<number | null> {
 function observe(pid: number, w: Watch, stuck: (s: Stall) => void) {
   const every = w.everyMs ?? 60_000;
   let [wall, quiet, idle] = [0, 0, 0];
+  let compared = 0; // How much of `quiet` the processor time is known for.
   let used: { at: number; seconds: number } | null = null;
   let last = Date.now();
   let over = false;
   let timer: NodeJS.Timeout;
-  const heard = () => { wall = quiet = idle = 0; used = null; };
+  const heard = () => { wall = quiet = idle = compared = 0; used = null; };
   const look = async () => {
     // A computer that slept did not stand still.
     const passed = Math.min(Date.now() - last, 2 * every);
@@ -120,12 +121,13 @@ function observe(pid: number, w: Watch, stuck: (s: Stall) => void) {
       const seconds = await processorTime(pid);
       if (over) return;
       const now = Date.now();
+      if (seconds !== null && used) compared += step;
       // Something that was running has ended when it is less than before.
       if (seconds !== null && used && seconds >= used.seconds && seconds - used.seconds < ((now - used.at) / 1000) * IDLE_SHARE) idle += step; else if (used || seconds === null) idle = 0;
       used = seconds === null ? null : { at: now, seconds };
     }
     const what = w.look({ wall, quiet, idle, passed, step, paced: passed * pace() });
-    if (what === 'stuck') { over = true; stuck({ minutes: Math.round(wall / 60_000), busy: idle < quiet / 2 }); return; }
+    if (what === 'stuck') { over = true; stuck({ minutes: Math.round(wall / 60_000), busy: !compared || idle < compared / 2 }); return; }
     if (what === 'news') heard();
     timer = setTimeout(look, every);
   };

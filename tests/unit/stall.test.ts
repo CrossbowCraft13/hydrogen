@@ -95,7 +95,7 @@ describe.skipIf(!real.blender)('Blender', () => {
   };
 
   it('is ended when a script says nothing for long, with a hint at what to do instead', async () => {
-    const { go } = blender("print('reading')\nwhile True: pass\n", { script: 6000 });
+    const { go } = blender("print('reading')\nwhile True: pass\n", { script: 15_000 });
     const first = await go();
     expect(first).toMatch(/^Gave up on s\.py: it worked for/);
     expect(first).toContain('hk.pixels');
@@ -104,7 +104,7 @@ describe.skipIf(!real.blender)('Blender', () => {
   });
 
   it('goes on while a script says how far it is', async () => {
-    const { go } = blender("import time\nfor i in range(8):\n    print('part', i)\n    time.sleep(1)\nprint('THE END')\n", { script: 5000 });
+    const { go } = blender("import time\nfor i in range(20):\n    print('part', i)\n    time.sleep(1)\nprint('THE END')\n", { script: 12_000 });
     expect(await go()).toContain('THE END');
   });
 

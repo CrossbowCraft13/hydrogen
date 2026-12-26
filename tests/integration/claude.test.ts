@@ -242,7 +242,7 @@ describe.skipIf(!real.claude)('the real Claude Code', () => {
       expect(all).toContain('Go on.');
     });
     it('is stopped when an AI only answers with errors and is asked again and again', async () => {
-      const down = createServer((_q, a) => { a.writeHead(529, { 'content-type': 'application/json' }).end('{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'); });
+      const down = createServer((_q, a) => { a.writeHead(500, { 'content-type': 'application/json' }).end('{"type":"error","error":{"type":"api_error","message":"Internal server error"}}'); });
       await new Promise<void>((r) => down.listen(0, '127.0.0.1', r));
       const { e } = await go({ ai: 6000 }, { via: { ...CLAUDE_ROUTE, env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${(down.address() as AddressInfo).port}` } } });
       down.close();
