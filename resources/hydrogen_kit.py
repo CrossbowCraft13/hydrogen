@@ -233,6 +233,20 @@ def picture(path, at=(0, 0, 0), width=4.0, glow=1.0):
     return o
 
 
+def pixels(path):
+    """A picture as a numpy array of height x width x 4 values from 0 to 1, top row first.
+
+    Measure colours with this. Reading image.pixels value by value takes half an hour for one picture.
+    """
+    img = bpy.data.images.load(os.path.abspath(path))
+    w, h = img.size
+    data = np.empty(w * h * img.channels, np.float32)
+    img.pixels.foreach_get(data)
+    data = data.reshape(h, w, img.channels)[::-1].copy()
+    bpy.data.images.remove(img)
+    return data
+
+
 def lights(key=900, fill=250, rim=600, warm='#ffe2c0', cool='#9dc4ff', around=(0, 0, 1)):
     """A three-point set of soft area lights aimed at a spot."""
     for name, pos, power, color, size in (('Key', (5, -6, 6), key, warm, 4), ('Fill', (-7, -5, 3), fill, cool, 6), ('Rim', (-2, 7, 6), rim, cool, 3)):
@@ -350,11 +364,23 @@ def render(path):
     f.constant_rate_factor, f.ffmpeg_preset = 'HIGH', 'GOOD'
     s.render.filepath = os.path.abspath(path)
     turn = _turn()
+    _say('rendering %d frames' % len(range(s.frame_start, s.frame_end + 1, s.frame_step)))
     try:
         bpy.ops.render.render(animation=True)
     finally:
         if turn:
             turn.close()
+
+
+_told = 0.0
+
+
+def _say(what, every=0):
+    """Tells Hydrogen what is going on, at most once in so many seconds. A Blender that says nothing for long is taken for stuck."""
+    global _told
+    if time.time() - _told >= every:
+        _told = time.time()
+        print('hydrogen_kit: ' + what, flush=True)
 
 
 def _turn():
@@ -386,9 +412,8 @@ def _turn():
                 return f
             except OSError:
                 f.close()
-        if not said:
-            said = True
-            print('hydrogen_kit: waiting for a turn to render', flush=True)
+        _say('waiting for a turn to render', 60 if said else 0)
+        said = True
         time.sleep(.5)
     return None
 
@@ -407,6 +432,20 @@ def _low():
 _began = 0.0
 
 
+#: The longest rest. A frame during which the computer slept would otherwise be followed by hours of it.
+LONGEST_REST = 300
+
+
+@bpy.app.handlers.persistent
+def _render_begins(*_):
+    _say('rendering')
+
+
+@bpy.app.handlers.persistent
+def _render_ends(*_):
+    _say('rendered')
+
+
 @bpy.app.handlers.persistent
 def _frame_begins(*_):
     global _began
@@ -416,11 +455,15 @@ def _frame_begins(*_):
 @bpy.app.handlers.persistent
 def _frame_ends(*_):
     """Rests twice as long as the frame took. The graphics card has no processors that could be left free, only time."""
-    end = time.time() + 2 * (time.time() - _began)
+    end = time.time() + min(LONGEST_REST, 2 * (time.time() - _began))
     while time.time() < end and _low():
+        _say('resting', 60)
         time.sleep(.2)
 
 
+bpy.app.handlers.render_init.append(_render_begins)
+bpy.app.handlers.render_complete.append(_render_ends)
+bpy.app.handlers.render_cancel.append(_render_ends)
 if GPU and GEAR:
     bpy.app.handlers.render_pre.append(_frame_begins)
     bpy.app.handlers.render_post.append(_frame_ends)

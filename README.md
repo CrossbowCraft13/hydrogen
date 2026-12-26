@@ -35,6 +35,19 @@ On the last step Hydrogen downloads Blender, yt-dlp, FilmCraft, EffectCraft, Ani
 
 **Which program does what.** The supervisor chooses a program for every scene: Blender where depth, light or a moving camera matter, EffectCraft for words, numbers, charts and maps, AniCraft for drawn characters. EffectCraft also finishes the scenes that come from Blender. SoundCraft makes the music and the mix, PhotoCraft the thumbnail, and FilmCraft the narration and the edit. A plan that uses only Blender is questioned once.
 
+**When something gets stuck.** Hydrogen looks after everyone at work, once a minute. A long render that goes on is left alone. What gets nowhere is stopped:
+
+| What | Stopped after |
+| --- | --- |
+| A script in Blender that prints nothing and renders nothing | 10 minutes |
+| A single frame, or an encode, without any progress | 30 minutes |
+| A scene that cannot be finished within its time limit | About 10 minutes of rendering, when the pace is known |
+| An ArtCraft app that does not come back | 10 minutes if it stands still, 45 if it still works |
+| An AI that does not answer | 20 minutes, or 60 for one on your own computer |
+| A piece of work that is never done | About 4 times what it usually takes, such as 40 minutes for a thumbnail |
+
+Claude then hears what was too slow, and has to find out why and choose a simpler way before it goes on. If it gets stuck again, a new Claude starts with fresh eyes. After that the supervisor decides about the piece. When an AI does not answer twice in a row, the next one takes over. Nothing that is already made gets lost, waiting for a turn does not count, and neither does time that the computer slept. In the low gear of [power priority](#using-the-computer-meanwhile), programs get three times as long.
+
 **Honest ratings.** Hermes has to name the fact behind every remark: something a frame shows, something Hydrogen measured, or a number from YouTube. Hydrogen throws away any remark without one.
 
 **What stays.** Claude offers characters, sets and music from each video. Hermes keeps the ones that turned out well, and later videos use them instead of building them again. Hermes also writes down the channel's look and holds every video to it. Both are in the settings.

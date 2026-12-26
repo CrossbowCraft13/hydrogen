@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ProduceOptions } from '../../src/main/agents/claude';
 import { appList } from '../../src/main/agents/apps';
-import { LimitError } from '../../src/main/agents/errors';
+import { DownError, LimitError, StalledError } from '../../src/main/agents/errors';
 import { Db } from '../../src/main/db';
-import { Maker } from '../../src/main/maker';
+import { Maker, patienceFor } from '../../src/main/maker';
 import { CLAUDE_ROUTE } from '../../src/main/providers/router';
 import type { Video } from '../../src/shared/types';
 import { real } from '../integration/find';
@@ -345,5 +345,46 @@ describe('a supervisor with specialists', () => {
     await run();
     expect(names()).toEqual(['join']);
     expect(calls[0].o.sessionId).toBe('old');
+  });
+});
+
+describe('work that gets nowhere', () => {
+  /** Stops the first runs of one piece. */
+  const stop = (piece: string, times: number, e: () => Error) => { act = (w, o, n) => { if (w === piece && n <= times) throw e(); return normal(w, o); }; };
+
+  it('goes on in the same conversation, with a question about what took so long', async () => {
+    stop('the-light', 1, () => new StalledError('long', 95));
+    await run();
+    expect(call('the-light', 1)).toMatchObject({ sessionId: expect.stringMatching(/^s-the-light/) });
+    expect(call('the-light', 1).prompt).toMatch(/^You were stopped: after 95 minutes/);
+    expect(call('the-light', 1).prompt).toContain('Find out what took the time');
+    expect(states()['the-light']).toBe('done');
+    expect(log()).toContain('the light: Not done after 95 minutes of work. Stopped it, and Claude thinks again about how to do it');
+  });
+
+  it('is begun by someone new the second time, and then the supervisor decides', async () => {
+    stop('the-light', 3, () => new StalledError('program', 12, 'EffectCraft'));
+    await run();
+    expect(call('the-light', 2).sessionId).toBe(null);
+    expect(call('the-light', 2).prompt).toContain('Someone else began this and was stopped: EffectCraft did not get anywhere for 12 minutes');
+    expect(call('the-light', 2).prompt).toContain('Something moves slowly');
+    expect(calls.filter((c) => c.who === 'the-light')).toHaveLength(3);
+    expect(log().some((t) => /^the light: This did not work out .*The supervisor decides$/.test(t))).toBe(true);
+    // The others were not held up.
+    expect(states()['deep-water']).toBe('done');
+  });
+
+  it('is asked once more when the AI does not answer, and then another AI takes over without a lost attempt', async () => {
+    stop('fish', 2, () => new StalledError('ai', 20));
+    await expect(run()).rejects.toBeInstanceOf(DownError);
+    expect(calls.filter((c) => c.who === 'fish')).toHaveLength(2);
+    expect(states().fish).toBe('working'); // It goes on from there.
+  });
+
+  it('has a time that fits the work, and never ends the supervisor for good', () => {
+    const piece = (role: 'thumbnail' | 'scene', seconds = 8) => ({ id: 'x', role, name: 'x', task: '', needs: [], seconds, state: 'working' as const, sessionId: null, via: null });
+    const minutes = (ms: number | undefined) => ms && Math.round(ms / 60_000);
+    expect([piece('thumbnail'), piece('scene'), piece('scene', 30)].map((p) => minutes(patienceFor(v, p, true, 0)))).toEqual([40, 104, 230]);
+    expect([0, 2].map((n) => minutes(patienceFor(v, undefined, true, n)))).toEqual([90, undefined]);
   });
 });

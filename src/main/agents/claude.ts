@@ -3,10 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { agentEnv, killTree, run, start } from '../proc';
+import { preset } from '../providers/presets';
 import { CLAUDE_ROUTE, type Route } from '../providers/router';
 import type { Job } from '../studio/mcp';
+import { GAVE_UP, readPulse } from '../studio/notes';
 import { nameOf } from './apps';
-import { classify, LimitError } from './errors';
+import { classify, LimitError, StalledError } from './errors';
 
 export interface ClaudeAccount { signedIn: boolean; email: string | null; plan: string | null }
 
@@ -22,6 +24,8 @@ export interface ProduceOptions {
   sessionId: string | null;
   craft: CraftServer[];
   signal: AbortSignal;
+  /** Milliseconds of work after which Claude is stopped to think again. Rendering counts a third, waiting for a turn not at all. */
+  patience?: number;
   onSession: (id: string) => void;
   onActivity: (text: string) => void;
 }
@@ -30,6 +34,18 @@ export interface ProduceOptions {
 const QUIET = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };
 const MIN = 60_000;
 const HOUR = 60 * MIN;
+/** How long nothing may happen while Claude works, in milliseconds. */
+const PATIENCE = {
+  /** For the first word of an answer, or the next one. An AI on the owner's own computer reads slowly. */
+  ai: 20 * MIN, local: 60 * MIN,
+  /** Hydrogen's own tools give a sign of life all the time, and watch over Blender and ffmpeg themselves. */
+  tools: 10 * MIN,
+  /** An ArtCraft app that does not use the processor, and one that does. */
+  idle: 10 * MIN, app: 45 * MIN,
+  /** Claude has said its last word, but something it started does not end. */
+  ending: 2 * MIN,
+  everyMs: MIN,
+};
 /** The tools have limits of their own, and those run slower while Hydrogen holds back. */
 const LONG = String(48 * HOUR);
 
@@ -66,6 +82,7 @@ export class Claude {
     /** How to start the studio tools: Hydrogen's own executable running as Node. */
     private readonly studio: { command: string; args: string[]; env: Record<string, string> },
     private readonly env: NodeJS.ProcessEnv = {},
+    private readonly patience: Partial<typeof PATIENCE> = {},
   ) {}
 
   private command(): string {
@@ -167,7 +184,7 @@ export class Claude {
     }));
 
     const args = [
-      '-p', '--output-format', 'stream-json', '--verbose', '--model', o.via.model, ...effortArgs(o.via),
+      '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', o.via.model, ...effortArgs(o.via),
       '--tools', 'Read,Write,Edit,Glob,Grep',
       // No shell. Anything that is not listed is refused without asking.
       '--permission-mode', 'dontAsk',
@@ -179,6 +196,16 @@ export class Claude {
     let result: Ending | null = null;
     let resetsAt: number | undefined;
     let session = o.sessionId;
+    const wait = { ...PATIENCE, ...this.patience };
+    const ai = ['local', 'custom'].includes(preset(o.via.id)?.kind ?? '') ? wait.local : wait.ai;
+    /** The tools that Claude is waiting for, by the id of the call. */
+    const open = new Map<string, string>();
+    const apps = () => [...open.values()].filter((t) => t.startsWith('mcp__'));
+    const own = () => apps().some((t) => t.startsWith('mcp__hydrogen__'));
+    let pulse = readPulse(dir, o.job.part)?.at;
+    let [worked, passed] = [0, 0];
+    let stuck = 'program' as StalledError['kind'];
+    const stop = (kind: StalledError['kind']) => { stuck = kind; return 'stuck' as const; };
     // When the plan is used up, Claude Code can go on with extra usage, which costs money. Hydrogen waits for the plan instead.
     const paid = new AbortController();
     const r = await run(this.command(), args, {
@@ -187,6 +214,23 @@ export class Claude {
       input: o.prompt,
       timeoutMs: 10 * 3_600_000,
       signal: AbortSignal.any([o.signal, paid.signal]),
+      watch: {
+        everyMs: wait.everyMs,
+        // While it asks again and again, Claude Code only reports that it is asking.
+        news: (line) => line.startsWith('{') && !/^\{"type":"system","subtype":"(?:status|api_retry)"/.test(line),
+        processor: () => apps().length > 0 && !own(),
+        look: (s) => {
+          if (result) return s.wall >= wait.ending ? 'stuck' : null;
+          const p = own() ? readPulse(dir, o.job.part) : null;
+          passed += s.passed;
+          worked += s.step * (p?.doing === 'waiting' ? 0 : p?.doing === 'rendering' ? 1 / 3 : 1);
+          if (p && p.at !== pulse) { pulse = p.at; return 'news'; }
+          if (own()) return s.wall >= wait.tools ? stop('program') : null;
+          if (apps().length) return s.idle >= wait.idle || s.quiet >= wait.app ? stop('program') : null;
+          if (s.wall >= ai) return stop('ai');
+          return o.patience && worked >= o.patience ? stop('long') : null;
+        },
+      },
       onLine: (line, stream) => {
         if (stream !== 'out' || !line.startsWith('{')) return;
         let e: any;
@@ -201,17 +245,27 @@ export class Claude {
           if (extra) paid.abort();
         }
         if (e.type === 'assistant' && !e.parent_tool_use_id) {
-          for (const c of e.message?.content ?? []) if (c.type === 'tool_use') { const t = describeTool(c.name, c.input ?? {}); if (t) o.onActivity(t); }
+          for (const c of e.message?.content ?? []) if (c.type === 'tool_use') { const t = describeTool(c.name, c.input ?? {}); open.set(c.id, c.name); if (t) o.onActivity(t); }
+        }
+        if (e.type === 'user') for (const c of Array.isArray(e.message?.content) ? e.message.content : []) if (c.type === 'tool_result') {
+          open.delete(c.tool_use_id);
+          const said = typeof c.content === 'string' ? c.content : (c.content ?? []).map((x: { text?: string }) => x.text ?? '').join('\n');
+          // The first sentence is for the owner. The advice after it is for Claude.
+          if (c.is_error && said.startsWith(GAVE_UP)) o.onActivity(said.split(/\.(?:\s|$)/)[0].slice(0, 300));
         }
       },
     }).catch((e) => { throw paid.signal.aborted && !o.signal.aborted ? new LimitError(resetsAt && resetsAt > Date.now() ? resetsAt : Date.now() + HOUR) : e; });
     const final = result as Ending | null;
+    if (r.stalled && !final) throw new StalledError(stuck, stuck === 'long' ? Math.round(passed / MIN) : r.stalled.minutes, [...new Set(apps().map(programOf))].join(' and '));
     if (!final) throw classify(r.stderr || (r.timedOut ? 'Claude ran out of time.' : r.stdout.slice(-600)), Date.now(), resetsAt);
     // What went wrong before the first answer, such as a conversation that is gone, is only in `errors`.
     if (final.is_error) throw classify(final.result || final.errors?.join('\n') || r.stderr, Date.now(), resetsAt);
     return String(final.result ?? '');
   }
 }
+
+/** The program behind a tool. */
+const programOf = (tool: string) => { const [, server, name] = tool.split('__'); return server === 'hydrogen' ? { blender: 'Blender', narrate: 'FilmCraft', find_footage: 'yt-dlp', fetch_footage: 'yt-dlp' }[name] ?? 'ffmpeg' : nameOf(server); };
 
 /** A tool call in plain words, for the activity list. */
 export function describeTool(name: string, input: Record<string, any>): string | null {

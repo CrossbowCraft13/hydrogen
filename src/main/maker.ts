@@ -3,11 +3,12 @@ import { join } from 'node:path';
 import type { z } from 'zod';
 import type { Kept, Piece, Point, ProviderId, Settings, Task, Video } from '../shared/types';
 import type { Claude, CraftServer } from './agents/claude';
-import { aboutAi, BackError, LimitError } from './agents/errors';
+import { aboutAi, BackError, DownError, LimitError, StalledError } from './agents/errors';
 import { frameFacts, measureFacts, type Fact } from './agents/evidence';
 import { craftFor, nameOf, sceneApps } from './agents/apps';
 import * as P from './agents/prompts';
 import type { Db } from './db';
+import { guessFor } from './eta';
 import type { Route, Router } from './providers/router';
 import { checkVideo, type Measures, type MediaTools } from './studio/media';
 import { linksOf, rulesOf } from './studio/footage';
@@ -53,7 +54,17 @@ export interface MakerDeps {
 /** Whose conversation it is: the supervisor's is kept with the video, a specialist's with its piece. */
 interface Holder { sessionId: string | null; via?: ProviderId | null }
 
-interface Work { v: Video; holder: Holder; signal: AbortSignal; /** The whole assignment, for a new conversation. */ start: string; /** The same for a conversation that knows the video already. */ next?: string; piece?: Piece; begun: boolean }
+interface Work { v: Video; holder: Holder; signal: AbortSignal; /** The whole assignment, for a new conversation. */ start: string; /** The same for a conversation that knows the video already. */ next?: string; piece?: Piece; begun: boolean; /** How often it was stopped already because it got nowhere. */ stalls?: number }
+
+const MIN = 60_000;
+/**
+ * How long one run may take before Claude has to think again, in milliseconds: several times the usual. After two such stops
+ * somebody else decides about a piece. Nobody can do that for the supervisor, so it then goes on.
+ */
+export function patienceFor(v: Video, p: Piece | undefined, crew: boolean, stalls: number): number | undefined {
+  if (p) return Math.max(30 * MIN, 4 * guessFor(v, p));
+  return stalls >= 2 ? undefined : crew ? 90 * MIN : Math.max(180 * MIN, 2 * guessFor(v));
+}
 
 /** These the supervisor looks at. A voice it cannot hear, and a model it sees in the scenes. */
 const SHOWN: Piece['role'][] = ['scene', 'thumbnail'];
@@ -174,7 +185,7 @@ export class Maker {
         ...(piece ? { part: piece.id, role: piece.role } : {}),
         threads: threadsFor(this.d.cores, crew ? this.d.renders : 1), cores: this.d.cores, gear: this.d.gear,
       },
-      prompt: text, via: piece?.role === 'voice' ? { ...via, model: via.quick } : via, folder: piece && folderOf(piece), sessionId: holder.sessionId, craft: piece ? craftFor(piece, craft) : craft, signal: lent ? AbortSignal.any([w.signal, lent.signal]) : w.signal,
+      prompt: text, via: piece?.role === 'voice' ? { ...via, model: via.quick } : via, folder: piece && folderOf(piece), sessionId: holder.sessionId, patience: patienceFor(v, piece, crew, w.stalls ?? 0), craft: piece ? craftFor(piece, craft) : craft, signal: lent ? AbortSignal.any([w.signal, lent.signal]) : w.signal,
       onSession: (id) => { holder.sessionId = id; db.saveVideo(v); },
       onActivity: (t) => { db.addActivity('claude', name ? `${name}: ${t}` : t, v.id); this.d.changed(); },
     });
@@ -189,8 +200,25 @@ export class Maker {
       }
     } catch (e) {
       if (w.signal.aborted) throw e;
+      if (e instanceof StalledError && !lent?.signal.aborted) { if (lent) this.lent.delete(lent); return await this.rethink(w, e, via, name); }
       throw lent?.signal.aborted ? new BackError() : this.d.router.explain(via, e as Error);
     } finally { if (lent) this.lent.delete(lent); }
+  }
+
+  /**
+   * Goes on after a run that got nowhere. First Claude thinks again about what took so long, in the same conversation. The second
+   * time someone new does, without the failed attempts in mind. After that it is not tried in the same way again.
+   */
+  private async rethink(w: Work, e: StalledError, via: Route, name: string | null): Promise<string> {
+    const stalls = (w.stalls ?? 0) + 1;
+    const goOn = stalls <= (e.kind === 'ai' ? 1 : 2);
+    this.d.db.addActivity('hydrogen', `${name ? `${name}: ` : ''}${e.message}. ${!goOn ? 'Stopped it' : e.kind === 'ai' ? 'Asking again' : stalls === 1 ? 'Stopped it, and Claude thinks again about how to do it' : 'Stopped it, and a new Claude starts with fresh eyes'}`, w.v.id);
+    this.d.changed();
+    if (!goOn) throw e.kind === 'ai' ? new DownError(via.id, via.name, via.id === 'claude' ? null : via.model, `${e.message}.`) : e;
+    if (stalls === 2) w.holder.sessionId = null;
+    const note = P.rethinkPrompt(e, stalls === 2);
+    // Who does it is decided again, too. By now the owner's first choice may be free.
+    return this.work({ ...w, start: `${w.start}\n\n${note}`, next: note, begun: false, stalls });
   }
 
   /** The supervisor's plan. False when the video cannot be shared out, which is fine: then one Claude makes it all. */

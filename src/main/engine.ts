@@ -559,6 +559,8 @@ export class Engine {
   }
 
   private async produce(v: Video) {
+    // The tools and the helpers belong together. After an update, a video that was begun before gets the new ones.
+    copyFileSync(this.d.kit, join(v.dir, 'hydrogen_kit.py'));
     await this.maker.make(v, this.abort!.signal);
     v.feedback = null;
     v.error = null;
