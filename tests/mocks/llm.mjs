@@ -2,7 +2,7 @@
 // so everything except the model's own writing is exercised for real.
 import { createServer } from 'node:http';
 
-/** script(request) gets {system, messages, tools, api} and returns {text?, tool?: {name, input}, limit?}. */
+/** script(request) gets {system, messages, tools, api} and returns {text?, tool?: {name, input}, limit?, broken?}. */
 export function startLlm(script, port = 0) {
   const seen = [];
   const server = createServer(async (req, res) => {
@@ -19,6 +19,7 @@ export function startLlm(script, port = 0) {
     seen.push(request);
     const a = await script(request);
     if (a.limit) { res.statusCode = 429; res.setHeader('content-type', 'application/json'); res.setHeader('x-should-retry', 'false'); res.end(JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'You have hit your usage limit' } })); return; }
+    if (a.broken) { res.statusCode = 502; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ error: { message: 'This model is temporarily overloaded' } })); return; }
     const id = `m${seen.length}`;
     const sse = (o, event) => res.write(`${event ? `event: ${event}\n` : ''}data: ${typeof o === 'string' ? o : JSON.stringify(o)}\n\n`);
     if (api === 'anthropic') {

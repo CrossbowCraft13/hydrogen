@@ -1,9 +1,9 @@
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { z } from 'zod';
-import type { Kept, Piece, Point, ProviderId, Settings, Video } from '../shared/types';
+import type { Kept, Piece, Point, ProviderId, Settings, Task, Video } from '../shared/types';
 import type { Claude, CraftServer } from './agents/claude';
-import { KeyError, LimitError, SignedOutError } from './agents/errors';
+import { aboutAi, BackError, LimitError } from './agents/errors';
 import { frameFacts, measureFacts, type Fact } from './agents/evidence';
 import { craftFor, nameOf, sceneApps } from './agents/apps';
 import * as P from './agents/prompts';
@@ -68,8 +68,8 @@ const SUPERVISOR = 'Supervisor';
 const REVIEW = 'review.json';
 const NOT_THERE = 'It is not there.';
 const INTERRUPTED = 'You were interrupted while doing this. Look at what is already in the folder and continue from there.';
-/** Problems that have nothing to do with the work itself. */
-const outside = (e: unknown) => e instanceof LimitError || e instanceof SignedOutError || e instanceof KeyError;
+/** Whose work a piece is. Reading out a given text needs no big model. */
+const taskOf = (p?: Piece): Task => (!p ? 'lead' : p.role === 'voice' ? 'quick' : 'build');
 
 export const measuresOf = (dir: string): Measures | null => { try { return JSON.parse(readFileSync(join(dir, 'measures.json'), 'utf8')); } catch { return null; } };
 
@@ -79,7 +79,15 @@ export const measuresOf = (dir: string): Measures | null => { try { return JSON.
  * Every step is saved, and none of them can repeat without end.
  */
 export class Maker {
+  /** Runs that a backup does now, and could do for hours. */
+  private readonly lent = new Set<AbortController>();
+
   constructor(private readonly d: MakerDeps) {}
+
+  /** A backup is at work instead of the Claude plan. */
+  get away() { return this.lent.size > 0; }
+  /** Stops what the backups do, so that Claude can go on with it. What is in the folder stays. */
+  comeBack() { for (const l of this.lent) l.abort(); }
 
   async make(v: Video, signal: AbortSignal): Promise<void> {
     const { db } = this.d;
@@ -130,8 +138,8 @@ export class Maker {
     }
   }
 
-  private route(): Route {
-    const via = this.d.router.pick('claude', this.d.db.settings().model);
+  private route(task: Task = 'lead'): Route {
+    const via = this.d.router.pick('claude', task, this.d.db.settings().model);
     if (!via) throw new LimitError(this.d.router.nextFree('claude'));
     return via;
   }
@@ -151,7 +159,8 @@ export class Maker {
   private async work(w: Work): Promise<string> {
     const { v, holder, piece } = w;
     const { db } = this.d;
-    const via = this.route();
+    const via = this.route(taskOf(piece));
+    const lent = via.id === 'claude' ? null : new AbortController();
     const studio = allowed(await this.d.studio(), v, this.d.db.settings());
     if ((holder.via ?? 'claude') !== via.id) holder.sessionId = null;
     holder.via = via.id;
@@ -165,12 +174,12 @@ export class Maker {
         ...(piece ? { part: piece.id, role: piece.role } : {}),
         threads: threadsFor(this.d.cores, crew ? this.d.renders : 1), cores: this.d.cores, gear: this.d.gear,
       },
-      // Reading out a given text needs no big model.
-      prompt: text, via: piece?.role === 'voice' ? { ...via, model: via.quick } : via, folder: piece && folderOf(piece), sessionId: holder.sessionId, craft: piece ? craftFor(piece, craft) : craft, signal: w.signal,
+      prompt: text, via: piece?.role === 'voice' ? { ...via, model: via.quick } : via, folder: piece && folderOf(piece), sessionId: holder.sessionId, craft: piece ? craftFor(piece, craft) : craft, signal: lent ? AbortSignal.any([w.signal, lent.signal]) : w.signal,
       onSession: (id) => { holder.sessionId = id; db.saveVideo(v); },
       onActivity: (t) => { db.addActivity('claude', name ? `${name}: ${t}` : t, v.id); this.d.changed(); },
     });
     const again = (text: string) => (w.begun ? `${text}\n\n${INTERRUPTED}` : text);
+    if (lent) this.lent.add(lent);
     try {
       try { return await run(holder.sessionId ? (w.next === P.continuePrompt ? w.next : again(w.next ?? w.start)) : again(w.start)); } catch (e) {
         // The saved conversation can be gone, after Claude Code was reinstalled for example. The files are still here.
@@ -178,7 +187,10 @@ export class Maker {
         holder.sessionId = null;
         return await run(`${w.start}\n\n${INTERRUPTED}`);
       }
-    } catch (e) { throw w.signal.aborted ? e : this.d.router.explain(via, e as Error); }
+    } catch (e) {
+      if (w.signal.aborted) throw e;
+      throw lent?.signal.aborted ? new BackError() : this.d.router.explain(via, e as Error);
+    } finally { if (lent) this.lent.delete(lent); }
   }
 
   /** The supervisor's plan. False when the video cannot be shared out, which is fine: then one Claude makes it all. */
@@ -303,7 +315,7 @@ export class Maker {
     p.state = 'working';
     db.saveVideo(v);
     try {
-      const task = P.piecePrompt(i, p, pieces, lines);
+      const task = P.piecePrompt({ ...i, sees: this.route(taskOf(p)).sees }, p, pieces, lines);
       const [start, next] = p.note ? [`${task}\n\n${P.pieceChangePrompt(p)}`, P.pieceChangePrompt(p)] : [task, undefined];
       let report = await this.work({ v, holder: p, piece: p, signal, start, next, begun });
       for (let round = 0; ; round++) {
@@ -318,7 +330,7 @@ export class Maker {
       p.state = SHOWN.includes(p.role) && !p.returned ? 'ready' : 'done';
       db.addActivity('claude', `${p.name}: ${p.role === 'scene' ? 'Finished the scene' : 'Finished'}`, v.id);
     } catch (e) {
-      if (signal.aborted || outside(e)) throw e;
+      if (signal.aborted || aboutAi(e)) throw e;
       // One piece that will not work must not hold up the others.
       if (p.note && existsSync(safe)) {
         copyFileSync(safe, file);
@@ -342,7 +354,7 @@ export class Maker {
       await this.work({ v, holder: v, signal, start: P.reportsPrompt(i, come, also, true), next: P.reportsPrompt(i, come, also, false), begun: false });
       this.sendBack(v, come);
     } catch (e) {
-      if (signal.aborted || outside(e)) throw e;
+      if (signal.aborted || aboutAi(e)) throw e;
       this.d.db.addActivity('hydrogen', `The supervisor could not look at some pieces (${(e as Error).message.slice(0, 200)})`, v.id);
     }
     for (const p of come) if (p.state === 'ready') p.state = p.problem ? 'missing' : 'done';
@@ -425,7 +437,7 @@ export class Maker {
       for (const f of files) if (existsSync(join(v.dir, f))) copyFileSync(join(v.dir, f), join(safe, f));
     }
     try { await this.change(v, studio, signal, text, 2); } catch (e) {
-      if (signal.aborted || outside(e)) throw e;
+      if (signal.aborted || aboutAi(e)) throw e;
       for (const f of files) if (existsSync(join(safe, f))) copyFileSync(join(safe, f), join(v.dir, f));
       this.d.db.addActivity('hydrogen', 'The change made it worse, so the version before it is used', v.id);
     }

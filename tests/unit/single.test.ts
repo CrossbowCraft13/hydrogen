@@ -51,7 +51,7 @@ const video = () => db.videos()[0];
 function open(): Engine {
   return new Engine({
     db, youtube, now: () => now, single: { order: () => order, media: join(home, 'media') }, videosDir: join(home, 'videos'), kit: 'resources/hydrogen_kit.py', region: 'US', team: () => team, renders: 2, cores: 8,
-    router: { pick: () => (now < limit ? null : CLAUDE_ROUTE), limited: (_id, until) => { limit = until; }, limitedUntil: () => (limit > now ? limit : null), nextFree: () => limit, explain: (r, e) => { if (e instanceof LimitError) e.route = r.id; return e; } }, checkPlan: async () => { if (used > now) limit = used; }, kept: new KeptLibrary(join(home, 'kept'), db),
+    router: { pick: () => (now < limit ? null : CLAUDE_ROUTE), limited: (_id, until) => { limit = until; }, unwell: () => {}, limitedUntil: () => (limit > now ? limit : null), nextFree: () => limit, explain: (r, e) => { if (e instanceof LimitError) e.route = r.id; return e; } }, checkPlan: async () => { if (used > now) limit = used; }, kept: new KeptLibrary(join(home, 'kept'), db),
     channelName: () => 'none', blocked: () => null, changed: () => {}, signedOut: () => {}, keyRefused: () => {}, youtubeLost: () => {},
     studio: async () => ({ blender: 'b', filmcraft: 'f', media: tools, encoders: ['libx264'], gpu: false, craft: () => ['filmcraft', 'effectcraft', 'soundcraft', 'photocraft'].map((id) => ({ id, command: 'x', args: [] })) }),
     hermes: { writeSoul: (t) => { soul = t; }, ask: async (prompt, schema) => {

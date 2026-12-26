@@ -31,6 +31,11 @@ function withTheme({ accent, background, ...saved }: Partial<Settings> & { accen
   return { ...saved, skin: colors[accent ?? ''] ?? backgrounds[background ?? ''] ?? 'hydrogen' };
 }
 
+/** Up to 1.7.0 there was only one backup. */
+function withBackups({ fallback, ...saved }: Partial<Settings> & { fallback?: string | null }): Partial<Settings> {
+  return fallback && !saved.backups ? { ...saved, backups: [fallback] } : saved;
+}
+
 export class Db {
   private readonly db: DatabaseSync;
 
@@ -56,7 +61,7 @@ export class Db {
     this.db.prepare('INSERT INTO kv VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
   }
 
-  settings(): Settings { return { ...DEFAULT_SETTINGS, ...withTheme(this.get<Partial<Settings>>('settings') ?? {}) }; }
+  settings(): Settings { return { ...DEFAULT_SETTINGS, ...withBackups(withTheme(this.get<Partial<Settings>>('settings') ?? {})) }; }
 
   updateSettings(patch: Partial<Settings>): Settings {
     const next = { ...this.settings(), ...patch };

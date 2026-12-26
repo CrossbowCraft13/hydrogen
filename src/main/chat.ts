@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EngineStatus, Kept, Settings, Video, VideoProgress } from '../shared/types';
-import { KeyError, LimitError, SignedOutError } from './agents/errors';
+import { DownError, KeyError, LimitError, SignedOutError } from './agents/errors';
 import type { Hermes } from './agents/hermes';
 import { orderSoul, soul } from './agents/prompts';
 import { clock, closeUp, plainValue, TALK_SETTINGS, TalkSchema, talkPrompt, type Deed, type Labels, type Said, type Talk } from './agents/talk';
@@ -28,7 +28,7 @@ export interface ChatDeps {
   channels: () => Channel[];
   /** The channel that is open in the window. */
   open: () => string;
-  router: Pick<Router, 'pick' | 'limited' | 'nextFree' | 'explain'>;
+  router: Pick<Router, 'pick' | 'limited' | 'unwell' | 'nextFree' | 'explain'>;
   history: { get: () => Said[]; set: (h: Said[]) => void };
   /** What is worth knowing about the app and the computer, one fact per line. */
   app: () => string[];
@@ -233,6 +233,9 @@ export class Chat {
       const why = this.d.router.explain(via, e as Error);
       // The channels should not run into the same limit.
       if (why instanceof LimitError) this.d.router.limited(why.route ?? via.id, Math.max(this.now() + MIN, why.until));
+      if (why instanceof DownError) this.d.router.unwell(why);
+      // Somebody else may be able to answer.
+      if ((why instanceof LimitError || why instanceof DownError) && this.d.router.pick('hermes')) return this.ask(c, prompt);
       throw why;
     }
   }

@@ -5,7 +5,7 @@ import type { z } from 'zod';
 import type { NewsKey } from '../shared/news';
 import { NUDGE_LENGTHS, type Brief, type Details, type EngineStatus, type Metrics, type Mode, type Nudge, type Order, type Point, type Reference, type Settings, type Strategy, type Video } from '../shared/types';
 import type { Claude } from './agents/claude';
-import { KeyError, LimitError, SignedOutError } from './agents/errors';
+import { aboutAi, BackError, DownError, KeyError, LimitError, SignedOutError } from './agents/errors';
 import { frameFacts, measureFacts, numberFacts, proven, type Fact } from './agents/evidence';
 import type { Hermes } from './agents/hermes';
 import * as P from './agents/prompts';
@@ -22,7 +22,7 @@ export interface EngineDeps {
   db: Db;
   hermes: Pick<Hermes, 'ask' | 'writeSoul'>;
   claude: Pick<Claude, 'produce' | 'look'>;
-  router: Pick<Router, 'pick' | 'limited' | 'limitedUntil' | 'nextFree' | 'explain'>;
+  router: Pick<Router, 'pick' | 'limited' | 'limitedUntil' | 'unwell' | 'nextFree' | 'explain'>;
   /** Asks how full the owner's Claude plan is, and tells the router when it is used up. `fresh` does not accept an answer from a moment ago. */
   checkPlan?: (fresh: boolean) => Promise<unknown>;
   kept: Pick<KeptLibrary, 'list' | 'give' | 'take' | 'used'>;
@@ -118,6 +118,17 @@ export class Engine {
 
   /** Stops the current work. It continues from where it was on the next kick. */
   stop() { this.abort?.abort(); }
+
+  /** A backup makes the video right now. */
+  get away() { return this.maker.away; }
+
+  /** Takes the work back from a backup as soon as the Claude plan has room again, also in the middle of a long step. */
+  async backToClaude(): Promise<void> {
+    const free = () => this.away && this.d.router.pick('claude')?.id === 'claude';
+    if (!free()) return;
+    await this.d.checkPlan?.(true); // One limit has ended, but another one may still be reached.
+    if (free()) this.maker.comeBack();
+  }
 
   /** Once nothing runs any more. */
   async settled(): Promise<void> { while (this.busy) await new Promise((r) => setTimeout(r, 50)); }
@@ -327,7 +338,8 @@ export class Engine {
     const { db } = this.d;
     if (this.abort?.signal.aborted) return false;
     const wait = (ms: number, why: string, forAi = false) => { db.set('waitUntil', this.now() + ms); db.set('waitWhy', why); db.set('waitForAi', forAi); this.set('waiting', why, this.now() + ms); return false; };
-    if (e instanceof LimitError || e instanceof SignedOutError || e instanceof KeyError) {
+    if (e instanceof BackError) { db.addActivity('hydrogen', 'Your Claude plan has room again, so Claude takes over from the backup', active?.id ?? null); return true; }
+    if (e instanceof LimitError || e instanceof SignedOutError || e instanceof KeyError || e instanceof DownError) {
       const { router } = this.d;
       // Without a route nobody was asked, because everyone is at a limit that the router knows already.
       const id = e.route ?? (e instanceof LimitError ? null : 'claude');
@@ -339,15 +351,16 @@ export class Engine {
       }
       if (e instanceof SignedOutError) { this.d.signedOut(); router.limited('claude', this.now() + 10 * MIN, 'access'); }
       if (e instanceof KeyError) { this.d.keyRefused(e.route); router.limited(e.route, this.now() + DAY, 'access'); }
+      if (e instanceof DownError) { router.unwell(e); db.addActivity('hydrogen', e.message, active?.id ?? null); }
       const [maker, chief] = [router.pick('claude'), router.pick('hermes')];
       if (maker && chief) { // The backup, or the first choice again.
-        if (id) db.addActivity('hydrogen', `${maker.name} takes over`, active?.id ?? null);
+        if (id) db.addActivity('hydrogen', maker.id === id ? `Another model of ${maker.name} takes over` : `${maker.name} takes over`, active?.id ?? null);
         if (id && e instanceof LimitError) this.d.limited?.(router.limitedUntil(id) ?? e.until, maker.name);
         return true;
       }
       const until = Math.max(maker ? 0 : router.nextFree('claude'), chief ? 0 : router.nextFree('hermes'));
       if (e instanceof LimitError) this.d.limited?.(until, null);
-      return wait(Math.max(MIN, until - this.now()), e instanceof SignedOutError ? 'Claude needs you to sign in again' : e instanceof KeyError ? `${e.provider} needs a new key` : router.limitedUntil('claude') ? 'Claude\'s usage limit is reached. Work continues' : 'The limit of your AI is reached. Work continues', e instanceof LimitError);
+      return wait(Math.max(MIN, until - this.now()), e instanceof SignedOutError ? 'Claude needs you to sign in again' : e instanceof KeyError ? `${e.provider} needs a new key` : e instanceof DownError ? `${e.provider} is not answering. Trying again` : router.limitedUntil('claude') ? 'Claude\'s usage limit is reached. Work continues' : 'The limit of your AI is reached. Work continues', e instanceof LimitError || e instanceof DownError);
     }
     if (e instanceof ReconnectError) { this.d.youtubeLost(); return wait(MIN, 'YouTube needs to be connected again'); }
     if (e instanceof YouTubeError && e.temporary) return wait(/upload|quota/i.test(e.reason) ? 6 * HOUR : 15 * MIN, 'YouTube is not accepting requests right now. Trying again');
@@ -447,7 +460,7 @@ export class Engine {
     const { db } = this.d;
     for (const n of nudges) {
       const who = n.reference === undefined ? channelIn(n.text) : null;
-      const via = who ? this.d.router.pick('claude') : null;
+      const via = who ? this.d.router.pick('claude', 'look') : null;
       if (!who || !via?.sees) continue;
       this.set('planning', `Looking at ${who}`);
       try {
@@ -459,7 +472,7 @@ export class Engine {
       } catch (e) {
         if (this.abort?.signal.aborted || e instanceof ReconnectError) throw e;
         const why = this.d.router.explain(via, e as Error);
-        if (why instanceof LimitError || why instanceof SignedOutError || why instanceof KeyError) throw why;
+        if (aboutAi(why)) throw why;
         db.addActivity('hydrogen', `${who} could not be looked at: ${(e as Error).message}`);
       }
     }
@@ -492,9 +505,9 @@ export class Engine {
   /** Looks at one channel that the owner wants this one to feel like. False when there is none left to look at. */
   private async getFeel(): Promise<boolean> {
     const { db, router } = this.d;
-    if (!this.toLookAt(router.pick('claude'))) return false;
+    if (!this.toLookAt(router.pick('claude', 'look'))) return false;
     await this.ready();
-    const via = router.pick('claude')!;
+    const via = router.pick('claude', 'look')!;
     const r = this.toLookAt(via);
     if (!r) return false;
     this.set('learning', `Getting a feel for ${r.title}`);
@@ -510,7 +523,7 @@ export class Engine {
     } catch (e) {
       if (this.abort?.signal.aborted || e instanceof ReconnectError) throw e;
       const why = router.explain(via, e as Error);
-      if (why instanceof LimitError || why instanceof SignedOutError || why instanceof KeyError) throw why;
+      if (aboutAi(why)) throw why;
       db.updateReference(r.id, { problem: { at: this.now(), text: (e as Error).message } });
       db.addActivity('hydrogen', `${r.title} could not be looked at: ${(e as Error).message}`);
     }
@@ -594,7 +607,7 @@ export class Engine {
     const words = join(v.dir, 'frames.md');
     if (existsSync(words) && statSync(words).mtimeMs >= statSync(file).mtimeMs) return readFileSync(words, 'utf8');
     await contactSheet(media, file, out, measuresOf(v.dir)?.seconds ?? v.brief.targetSeconds);
-    const via = this.d.router.pick('claude');
+    const via = this.d.router.pick('claude', 'look');
     if (!via) throw new LimitError(this.d.router.nextFree('claude'));
     if (!via.sees) return '';
     let text: string;
@@ -711,7 +724,7 @@ export class Engine {
       const kept = this.d.kept.take(v.dir, r.keep.filter((n) => names.has(n)), v.id);
       if (kept.length) db.addActivity('hermes', `Keeps for later videos: ${kept.map((k) => k.name).join(', ')}`, v.id);
     } catch (e) {
-      if (!this.abort?.signal.aborted && !(e instanceof LimitError || e instanceof SignedOutError || e instanceof KeyError)) db.set(`critique:${v.id}`, (db.get<number>(`critique:${v.id}`) ?? 0) + 1);
+      if (!this.abort?.signal.aborted && !aboutAi(e)) db.set(`critique:${v.id}`, (db.get<number>(`critique:${v.id}`) ?? 0) + 1);
       throw e;
     }
     this.d.kept.used(v.dir);

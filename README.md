@@ -98,7 +98,9 @@ Claude Code makes the videos, and Hermes runs the channel. The AI behind each of
 | Free | Ollama, LM Studio | Run on your computer without a limit. Need a strong graphics card |
 | Your own key | Claude API, OpenAI, OpenRouter, DeepSeek, Z.ai, Kimi, Grok, Groq, Mistral, or any other address | You pay the maker for what you use |
 
-- **Backup.** A second AI that takes over while the first is at its limit, and steps back when the limit ends.
+- **Backups.** As many other AIs as you like, in the order you choose. The first one that can work takes over while your main AI is at its limit. If a backup does not answer, the next one goes on, and Hydrogen tries the silent one again after 15 minutes. This never counts against the video. Each service can be in the list once.
+- **Back to Claude.** When your Claude plan has room again, Claude takes over within about a minute, even in the middle of a long step. What is finished stays. While a backup works, Hydrogen also asks every 5 minutes if the plan was refreshed early.
+- **Models for single tasks.** One AI can use several of its models at the same time: one that directs, one for the scenes, one for Hermes, one for small tasks, and one that looks at the finished video. With DeepAI, OpenRouter, Gemini, OpenAI and the Claude API, Hydrogen looks for suitable ones by itself and tries each out first. You can choose them in Settings. With your Claude plan you can have Opus direct and Sonnet build the scenes.
 - **At the limit of your Claude plan** nothing is begun until it refreshes. Before it starts something, Hydrogen asks Claude Code how full the plan is, so it also notices what you used yourself. It never goes on with extra usage, which costs money. A finished video still goes out.
 - **Model.** Hydrogen tries the models out with one small question and picks one that can use tools and see pictures. You can pick another.
 - **Effort.** How long the AI thinks, or automatic.
@@ -118,7 +120,7 @@ The program keeps your DeepAI sign-in in `%APPDATA%\Hydrogen\deepai`, not encryp
 
 The power button in the top bar. When it is lit, the computer goes to sleep once everything is done or every AI is at its limit, and wakes by itself for the next piece of work. It does not sleep while someone uses the computer, while another program keeps the screen on, as for a film, or when Windows could not wake it again. Many programs ask Windows to stay awake without a pause, such as audio tools and games. Music and downloads do too. For those it waits for 30 minutes without mouse or keyboard instead of 5. The dashboard says what it is waiting for. In Settings you can let it sleep without waiting for other programs. There is a one-minute countdown first.
 
-In Settings you choose whether a backup AI keeps the computer awake at your Claude limit, or whether it sleeps until the limit ends. While a video waits for your answer from the phone, the computer wakes every 45 minutes to look for it.
+In Settings you choose whether the backups keep the computer awake at your Claude limit, or whether it sleeps until the limit ends. While a video waits for your answer from the phone, the computer wakes every 45 minutes to look for it.
 
 ## Comments
 

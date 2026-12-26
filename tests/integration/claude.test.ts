@@ -15,7 +15,7 @@ import { real } from './find';
 
 const work = mkdtempSync(join(realpathSync.native(tmpdir()), 'hydrogen-claude-'));
 const studio = join(work, 'studio.cjs');
-type Step = { tool?: { name: string; input: unknown }; text?: string; limit?: boolean };
+type Step = { tool?: { name: string; input: unknown }; text?: string; limit?: boolean; broken?: boolean };
 let script: (r: any) => Step = () => ({ text: 'ok' });
 let llm: Awaited<ReturnType<typeof startLlm>>;
 let claude: Claude;
@@ -184,6 +184,9 @@ describe.skipIf(!real.claude)('the real Claude Code', () => {
       const e = await other.ask('Name it.', z.object({ name: z.string() }), via).catch((x) => router.explain(via, x));
       expect(e).toBeInstanceOf(LimitError);
       expect(router.relay.limitedUntil('custom')).toBeGreaterThan(Date.now());
+      script = () => ({ broken: true });
+      const down = await other.produce({ job, prompt: 'Make it.', via, sessionId: null, craft: [], signal: new AbortController().signal, onSession: () => {}, onActivity: () => {} }).catch((x) => router.explain(via, x));
+      expect(down).toMatchObject({ route: 'custom', model: 'other-model', message: expect.stringContaining('is not answering') });
     } finally { router.relay.stop(); }
   });
   it('gets through long work with an AI that forgets the start of long requests', async () => {

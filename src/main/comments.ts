@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { COMMENT_KINDS, type CommentCare, type CommentKind, type CommentRules, type HiddenComment } from '../shared/types';
 import type { Claude } from './agents/claude';
-import { KeyError, LimitError, SignedOutError } from './agents/errors';
+import { DownError, KeyError, LimitError, SignedOutError } from './agents/errors';
 import type { Db } from './db';
 import type { Router } from './providers/router';
 import { ReconnectError, YouTubeError, type Comment, type YouTube } from './youtube';
@@ -76,7 +76,7 @@ export interface ModeratorDeps {
   db: Db;
   youtube: Pick<YouTube, 'threads' | 'replies' | 'moderate'>;
   claude: Pick<Claude, 'ask'>;
-  router: Pick<Router, 'pick' | 'limited' | 'nextFree' | 'explain'>;
+  router: Pick<Router, 'pick' | 'limited' | 'unwell' | 'nextFree' | 'explain'>;
   /** Asks how full the owner's Claude plan is, so that no work begins on one that is used up. */
   checkPlan: () => Promise<unknown>;
   /** The id and name of the channel, or null while YouTube or an AI is not connected. */
@@ -152,7 +152,7 @@ export class Moderator {
   private explain(e: Error): { text: string; until: number } {
     const wait = (text: string, ms: number) => ({ text, until: this.now() + ms });
     if (e instanceof LimitError) return { text: 'New comments wait until the limit of your AI ends.', until: Math.max(e.until, this.now() + MIN) };
-    if (e instanceof SignedOutError || e instanceof KeyError) return wait('New comments wait until your AI is connected again.', 10 * MIN);
+    if (e instanceof SignedOutError || e instanceof KeyError || e instanceof DownError) return wait('New comments wait until your AI is connected again.', 10 * MIN);
     if (e instanceof ReconnectError) { this.d.youtubeLost(); return wait('YouTube needs to be connected again.', MIN); }
     if (e instanceof YouTubeError && /quota/i.test(e.reason)) return wait('Google\'s daily allowance is used up. Hydrogen looks again later.', 6 * HOUR);
     return wait(`The comments could not be checked: ${e.message}`, EVERY);
@@ -203,7 +203,7 @@ export class Moderator {
   private async judge(list: Comment[], channel: string, signal: AbortSignal) {
     const { router } = this.d;
     if (router.pick('claude')?.id === 'claude') await this.d.checkPlan();
-    const via = router.pick('claude');
+    const via = router.pick('claude', 'quick');
     if (!via) throw new LimitError(router.nextFree('claude'));
     try {
       return flagged(await this.d.claude.ask(judgePrompt(list, channel, this.d.titleOf), JudgeSchema, via, signal), list, this.d.db.settings().commentRules);
@@ -211,6 +211,7 @@ export class Moderator {
       const why = router.explain(via, e as Error);
       // The videos should not run into the same limit.
       if (why instanceof LimitError && !signal.aborted) router.limited(why.route ?? via.id, Math.max(this.now() + MIN, why.until));
+      if (why instanceof DownError && !signal.aborted) router.unwell(why);
       throw why;
     }
   }

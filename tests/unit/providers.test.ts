@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { KeyError, LimitError, SignedOutError } from '../../src/main/agents/errors';
+import { DownError, KeyError, LimitError, SignedOutError } from '../../src/main/agents/errors';
 import { renderRoom, teamSize, threadsFor } from '../../src/main/maker';
 import { PRESETS, preset, rank } from '../../src/main/providers/presets';
 import { resetOf } from '../../src/main/providers/relay';
@@ -192,14 +192,14 @@ describe('the door between the agents and another AI', () => {
 
   it('picks who works, and says when someone can again', async () => {
     kv.set('ai:custom', { url, auto: 'big' });
-    settings = { ...settings, fallback: 'custom' };
+    settings = { ...settings, backups: ['custom'] };
     expect(router.pick('claude')?.id).toBe('claude');
     router.limited('claude', now + 5 * HOUR);
     expect(router.pick('claude')?.id).toBe('custom');
     router.limited('custom', now + 2 * HOUR);
     expect(router.pick('claude')).toBeNull();
     expect(router.nextFree('claude')).toBe(now + 2 * HOUR);
-    settings = { ...settings, hermesProvider: 'custom', fallback: null };
+    settings = { ...settings, hermesProvider: 'custom', backups: [] };
     expect(router.pick('hermes')).toBeNull();
     now += 3 * HOUR;
     expect(router.pick('hermes')?.id).toBe('custom');
@@ -209,6 +209,90 @@ describe('the door between the agents and another AI', () => {
     expect(router.missing()).toBeNull();
     router.forget('custom');
     expect(router.missing()).toContain('not connected');
+  });
+
+  it('tries the backups in the order of the owner', () => {
+    kv.set('ai:custom', { url, auto: 'big' });
+    kv.set('ai:gemini', { url, auto: 'g' });
+    secrets.set('aiKey:gemini', 'k');
+    settings = { ...settings, backups: ['openai', 'gemini', 'custom'] }; // The first one is not connected.
+    router.limited('claude', now + 5 * HOUR);
+    expect(router.pick('claude')?.id).toBe('gemini');
+    router.limited('gemini', now + HOUR);
+    expect(router.pick('hermes')?.id).toBe('custom');
+    router.unwell(new DownError('custom', 'x', 'big', 'error 500'));
+    expect(router.pick('claude')).toBeNull();
+    expect(router.nextFree('claude')).toBe(now + HOUR / 4);
+    expect(router.views().filter((v) => v.limitedUntil).map((v) => [v.id, v.down])).toEqual([['claude', false], ['gemini', false], ['custom', true]]);
+    settings = { ...settings, powerControl: true, backupKeepsAwake: false };
+    expect(router.nextFree('claude')).toBe(now + 5 * HOUR);
+  });
+
+  it('tells an AI that is down from work that went wrong', async () => {
+    kv.set('ai:custom', { url, auto: 'big' });
+    await router.relay.start();
+    const via = router.route('custom');
+    const ask = () => post('/v1/messages', { model: 'big', messages: [{ role: 'user', content: 'hi' }] });
+    const failed = new Error('API Error');
+    handle = (_r, _b, res) => json(res, { error: { message: 'oops' } }, 503);
+    await ask();
+    expect(router.explain(via, failed)).toMatchObject({ route: 'custom', model: 'big', message: 'Another address is not answering: error 503' });
+    handle = (_r, _b, res) => json(res, { error: { message: 'too long' } }, 400);
+    kv.set('ai:custom', { url, auto: 'other' });
+    expect(router.explain(router.route('custom'), failed)).toBe(failed);
+    kv.set('ai:custom', { url, auto: 'big' });
+    handle = (_r, _b, res) => json(res, answer());
+    await ask();
+    expect(router.explain(via, failed)).toBe(failed);
+    kv.set('ai:custom', { url: 'http://127.0.0.1:9', auto: 'big' });
+    await ask();
+    expect(router.explain(via, failed)).toMatchObject({ model: null });
+    now += HOUR;
+    expect(router.explain(via, failed)).toBe(failed); // Long ago.
+  });
+
+  it('gives each task the model that suits it, and does without one that fails', async () => {
+    kv.set('ai:deepai', { url, auto: 'glm-9-flash', models: ['glm-9-flash', 'mimo-9-flash', 'deepseek-9-pro', 'deepseek-9-flash'].map((id) => ({ id })) });
+    secrets.set('aiKey:deepai', 'k');
+    settings = { ...settings, provider: 'deepai' };
+    expect(router.route('deepai', 'build').model).toBe('glm-9-flash');
+    expect(router.unshared()).toEqual(['deepai']);
+    handle = (_r, body, res) => (body.model === 'deepseek-9-pro' ? json(res, { error: { message: 'no' } }, 403) : json(res, answer()));
+    await router.share('deepai');
+    expect(router.unshared()).toEqual([]);
+    const models = () => Object.fromEntries(router.views().find((v) => v.id === 'deepai')!.tasks.map((t) => [t.task, t.model]));
+    expect(models()).toEqual({ lead: 'glm-9-flash', build: 'mimo-9-flash', words: 'glm-9-flash', quick: 'deepseek-9-flash' });
+    expect(router.pick('claude', 'build')).toMatchObject({ model: 'mimo-9-flash', quick: 'deepseek-9-flash' });
+    // The owner's word counts more.
+    settings = { ...settings, taskModels: { deepai: { build: 'deepseek-9-flash' } } };
+    expect(models().build).toBe('deepseek-9-flash');
+    settings = { ...settings, taskModels: {}, models: { deepai: 'deepseek-9-flash' } };
+    expect(new Set(Object.values(models()))).toEqual(new Set(['deepseek-9-flash']));
+    settings = { ...settings, models: {} };
+    // One that fails is replaced by the others, until none is left.
+    const via = router.pick('claude', 'build')!;
+    router.unwell(new DownError(via.id, via.name, via.model, 'error 500'));
+    expect(router.pick('claude', 'build')?.model).toBe('glm-9-flash');
+    router.unwell(new DownError(via.id, via.name, 'glm-9-flash', 'error 500'));
+    expect(router.pick('claude', 'lead')?.model).toBe('deepseek-9-flash');
+    router.unwell(new DownError(via.id, via.name, 'deepseek-9-flash', 'error 500'));
+    expect(router.pick('claude', 'lead')).toBeNull();
+    now += HOUR;
+    expect(router.pick('claude', 'build')?.model).toBe('mimo-9-flash');
+  });
+
+  it('lets another model look at pictures when the main one cannot see', async () => {
+    kv.set('ai:custom', { url, auto: 'blind', sees: { blind: false }, models: [{ id: 'blind' }, { id: 'guesses' }, { id: 'sees' }] });
+    handle = (_r, body, res) => json(res, answer(body.model === 'guesses' ? 'red' : 'blue'));
+    await router.share('custom');
+    expect(router.route('custom', 'look')).toMatchObject({ model: 'sees', quick: 'sees', sees: true });
+    expect(router.route('custom', 'lead')).toMatchObject({ model: 'blind', sees: false });
+  });
+
+  it('can spare the Claude plan with Sonnet for the scenes', () => {
+    settings = { ...settings, taskModels: { claude: { build: 'sonnet' } } };
+    expect(router.pick('claude', 'lead', 'opus')?.model).toBe('opus');
+    expect(router.pick('claude', 'build', 'opus')?.model).toBe('sonnet');
   });
 
   it('gives models on this computer enough room, and refuses ones that are too small', async () => {

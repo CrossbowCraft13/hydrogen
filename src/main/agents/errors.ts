@@ -15,6 +15,23 @@ export class KeyError extends Error {
   constructor(readonly route: string, readonly provider: string) { super(`${provider} no longer accepts the saved key.`); }
 }
 
+/** Another AI than the owner's Claude plan does not answer: it is unreachable or answers with errors. */
+export class DownError extends Error {
+  constructor(readonly route: string, readonly provider: string, /** The model that failed, or null when nothing of this AI can be reached. */ readonly model: string | null, why: string) {
+    super(`${provider} is not answering: ${why}`);
+  }
+}
+
+/** Not a problem: a backup was stopped in the middle of its work, because the Claude plan has room again. */
+export class BackError extends Error {
+  readonly back = true;
+  constructor() { super('Claude can work again.'); }
+}
+
+/** It has to do with who answers, not with the work itself. The same step goes on with whoever can. */
+export const aboutAi = (e: unknown): boolean =>
+  [LimitError, SignedOutError, KeyError, DownError, BackError].some((x) => e instanceof x);
+
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
