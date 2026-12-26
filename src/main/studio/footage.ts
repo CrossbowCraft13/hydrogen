@@ -96,8 +96,11 @@ export function reach(ytdlp: string, media: MediaTools, pause = 3000): Reach {
   const base = ['--ignore-config', '--no-plugin-dirs', '--no-playlist', '--no-warnings', '--no-progress', '--socket-timeout', '30', '--no-js-runtimes', '--js-runtimes', `node:${process.execPath}`, ...(isAbsolute(media.ffmpeg) ? ['--ffmpeg-location', dirname(media.ffmpeg)] : [])];
   return {
     ytdlp: (args, cwd) => run(ytdlp, [...base, ...args], { cwd, timeoutMs: 20 * 60_000, maxOutput: 30_000_000 }),
-    // Often busy for a moment, so it is asked twice.
-    json: (url) => ask(url).catch(() => sleep(pause).then(() => ask(url))),
+    // Often busy, for a moment or for half a minute. Every wait is longer than the one before.
+    json: async (url) => {
+      for (const wait of [pause, pause * 3, pause * 9]) try { return await ask(url); } catch { await sleep(wait); }
+      return ask(url);
+    },
   };
 }
 
